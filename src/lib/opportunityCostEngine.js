@@ -21,7 +21,8 @@ import {
   // getAI picks up App Check automatically because it shares the same Firebase app.
   const ai = getAI(app, { backend: new GoogleAIBackend() });
   
-  const ON_DEVICE_TIMEOUT_MS = 6_000;
+  const ON_DEVICE_SETUP_TIMEOUT_MS = 30_000; // initializing (or loading) Gemini Nano
+  const ON_DEVICE_TIMEOUT_MS = 6_000; // waiting for a Nano answer before falling back to the cloud
   const CLOUD_TIMEOUT_MS = 60_000;
   const DAYS_PER_MONTH = 30.44;
   
@@ -116,8 +117,8 @@ import {
       }
       const start = performance.now();
       try {
-        await withTimeout(warmUpOnDevice(), ON_DEVICE_TIMEOUT_MS, 'Gemini Nano setup');
-        await withTimeout(getOnDeviceModel().generateContent('Reply with OK.'), ON_DEVICE_TIMEOUT_MS, 'Gemini Nano preload');
+        await withTimeout(warmUpOnDevice(), ON_DEVICE_SETUP_TIMEOUT_MS, 'Gemini Nano setup');
+        await withTimeout(getOnDeviceModel().generateContent('Reply with OK.'), ON_DEVICE_SETUP_TIMEOUT_MS, 'Gemini Nano preload');
         console.info(`[engine] Gemini Nano preloaded in ${elapsed(start)} ms`);
       } catch (err) {
         console.info('[engine] Gemini Nano preload skipped:', err?.message ?? err);
@@ -224,7 +225,7 @@ import {
   async function runOnDevice(prompt) {
     const model = getOnDeviceModel();
     // Normally already started by warmUpOnDevice() on the click.
-    await withTimeout(warmUpOnDevice(), ON_DEVICE_TIMEOUT_MS, 'Gemini Nano setup');
+    await withTimeout(warmUpOnDevice(), ON_DEVICE_SETUP_TIMEOUT_MS, 'Gemini Nano setup');
     const result = await withTimeout(model.generateContent(prompt), ON_DEVICE_TIMEOUT_MS, 'Gemini Nano');
     const text = cleanMessage(result.response.text());
     if (!text) throw new Error('Gemini Nano returned an empty message');
