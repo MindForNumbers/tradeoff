@@ -3,6 +3,7 @@ import { signInWithPopup, signOut } from 'firebase/auth';
 import { auth, googleProvider } from '../lib/firebase';
 import { useAuth } from '../hooks/useAuth';
 import { GOAL_TYPES, createGoal, deleteGoal, subscribeToGoals } from '../lib/goals';
+import EngineLab from './EngineLab';
 
 /* ---------- helpers ---------- */
 
@@ -258,6 +259,10 @@ function DashboardView({ user }) {
           <div className="lg:col-span-3">
             <GoalList uid={user.uid} goals={goals} loading={loading} onError={setError} />
           </div>
+        </div>
+
+        <div className="mt-6">
+          <EngineLab goals={goals} loading={loading} />
         </div>
       </main>
     </Backdrop>
