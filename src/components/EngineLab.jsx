@@ -1,5 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { getOnDeviceStatus, runOpportunityCostEngine, warmUpOnDevice } from '../lib/opportunityCostEngine';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  getOnDeviceStatus,
+  preloadOnDevice,
+  runOpportunityCostEngine,
+  warmUpOnDevice,
+} from '../lib/opportunityCostEngine';
 
 const ARRIVAL_SOURCES = [
   { value: 'clicked an ad', label: 'Clicked an ad' },
@@ -50,6 +55,15 @@ export default function EngineLab({ goals, loading }) {
   const [running, setRunning] = useState(false);
   const [result, setResult] = useState(null);
   const [error, setError] = useState('');
+
+  // Load Gemini Nano into memory on the first interaction with the form,
+  // so it is warm by the time the user clicks Run.
+  const preloadStarted = useRef(false);
+  const handleFirstInteraction = useCallback(() => {
+    if (preloadStarted.current) return;
+    preloadStarted.current = true;
+    preloadOnDevice();
+  }, []);
 
   const refreshStatus = useCallback(() => {
     getOnDeviceStatus().then(setNanoStatus);
@@ -137,7 +151,13 @@ export default function EngineLab({ goals, loading }) {
       ) : (
         <div className="mt-6 grid gap-6 lg:grid-cols-5">
           {/* Inputs */}
-          <form onSubmit={handleRun} noValidate className="space-y-4 lg:col-span-2">
+          <form
+            onSubmit={handleRun}
+            onPointerDown={handleFirstInteraction}
+            onFocus={handleFirstInteraction}
+            noValidate
+            className="space-y-4 lg:col-span-2"
+          >
             <div>
               <label htmlFor="engineGoal" className="mb-1.5 block text-xs font-medium text-zinc-400">Goal</label>
               <select
