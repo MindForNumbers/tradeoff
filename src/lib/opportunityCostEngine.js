@@ -21,7 +21,7 @@ import {
   // getAI picks up App Check automatically because it shares the same Firebase app.
   const ai = getAI(app, { backend: new GoogleAIBackend() });
   
-  const ON_DEVICE_TIMEOUT_MS = 20_000;
+  const ON_DEVICE_TIMEOUT_MS = 6_000;
   const CLOUD_TIMEOUT_MS = 60_000;
   const DAYS_PER_MONTH = 30.44;
   
