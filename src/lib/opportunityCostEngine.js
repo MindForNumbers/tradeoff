@@ -53,6 +53,8 @@ import {
   let onDeviceModel = null;
   let deviceInitPromise = null;
   let preloadPromise = null;
+  // True from the moment preloadOnDevice() starts until it settles (success or failure).
+  let preloadInProgress = false;
 
   function getOnDeviceModel() {
     if (!onDeviceModel) {
@@ -110,18 +112,23 @@ import {
    */
   export function preloadOnDevice() {
     if (preloadPromise) return preloadPromise;
+    preloadInProgress = true;
     preloadPromise = (async () => {
-      if ((await getOnDeviceStatus()) !== 'available') {
-        preloadPromise = null;
-        return;
-      }
-      const start = performance.now();
       try {
-        await withTimeout(warmUpOnDevice(), ON_DEVICE_SETUP_TIMEOUT_MS, 'Gemini Nano setup');
-        await withTimeout(getOnDeviceModel().generateContent('Reply with OK.'), ON_DEVICE_SETUP_TIMEOUT_MS, 'Gemini Nano preload');
-        console.info(`[engine] Gemini Nano preloaded in ${elapsed(start)} ms`);
-      } catch (err) {
-        console.info('[engine] Gemini Nano preload skipped:', err?.message ?? err);
+        if ((await getOnDeviceStatus()) !== 'available') {
+          preloadPromise = null;
+          return;
+        }
+        const start = performance.now();
+        try {
+          await withTimeout(warmUpOnDevice(), ON_DEVICE_SETUP_TIMEOUT_MS, 'Gemini Nano setup');
+          await withTimeout(getOnDeviceModel().generateContent('Reply with OK.'), ON_DEVICE_SETUP_TIMEOUT_MS, 'Gemini Nano preload');
+          console.info(`[engine] Gemini Nano preloaded in ${elapsed(start)} ms`);
+        } catch (err) {
+          console.info('[engine] Gemini Nano preload skipped:', err?.message ?? err);
+        }
+      } finally {
+        preloadInProgress = false;
       }
     })();
     return preloadPromise;
@@ -293,6 +300,9 @@ import {
       fallbackReason = 'Cloud route forced for testing.';
     } else if (!config.onDeviceEnabled) {
       fallbackReason = 'On-device route is switched off in Remote Config.';
+    } else if (preloadInProgress) {
+      // Don't touch Nano (no warm-up, no prompt) so the preload finishes undisturbed.
+      fallbackReason = 'Gemini Nano is still warming up.';
     } else {
       const status = await getOnDeviceStatus();
       if (status === 'available') {
