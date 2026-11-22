@@ -170,6 +170,39 @@ import {
     const twoSentences = sentences.slice(0, 2).join(' ').trim();
     return twoSentences.slice(0, 400);
   }
+
+  const escapeRegExp = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+  /**
+   * True if the AI message states the computed facts: the cart total exactly as
+   * money.format writes it, the daysDelayed number, and the goal name (any case).
+   */
+  export function validateMessage(text, facts) {
+    const message = String(text ?? '');
+    if (!message.includes(money.format(facts.cartTotal))) return false;
+    // daysDelayed must stand alone: 99 must not match inside "$249.99" or "1990".
+    const days = new RegExp(`(?<![\\d.,])${facts.daysDelayed}(?![\\d]|[.,]\\d)`);
+    if (!days.test(message)) return false;
+    return new RegExp(escapeRegExp(facts.goalName), 'i').test(message);
+  }
+
+  /** Deterministic message built only from computed facts. */
+  function fallbackMessage(facts) {
+    return (
+      `This ${money.format(facts.cartTotal)} purchase delays your ${facts.goalName} goal by ` +
+      `${facts.daysDelayed} days and uses ${facts.percentOfRemaining}% of what you still need. ` +
+      'Close the tab and wait 24 hours before deciding.'
+    );
+  }
+
+  /** Keeps the AI message if it passes validation, otherwise swaps in the fallback. */
+  function finalizeMessage(text, facts, route) {
+    if (validateMessage(text, facts)) return { message: text, validated: true };
+    console.info(`[engine] ${route} message failed validation; using the fallback sentence.`, {
+      rejected: text,
+    });
+    return { message: fallbackMessage(facts), validated: false };
+  }
   
   function impulseLevel(score) {
     if (score >= 70) return 'high';
@@ -316,9 +349,11 @@ import {
             model: elapsed(modelStart),
             total: elapsed(startedAt),
           });
+          const { message, validated } = finalizeMessage(text, facts, 'on-device');
           return {
             route: 'on-device',
-            message: text,
+            message,
+            validated,
             latencyMs: elapsed(startedAt),
             facts,
             tone: config.tone,
@@ -352,15 +387,17 @@ import {
     };
   
     const modelStart = performance.now();
-    const message = await runInCloud(sentToCloud, config.templateId);
+    const cloudText = await runInCloud(sentToCloud, config.templateId);
     console.info('[engine] cloud timings (ms)', {
       config: configMs,
       model: elapsed(modelStart),
       total: elapsed(startedAt),
     });
+    const { message, validated } = finalizeMessage(cloudText, facts, 'cloud');
     return {
       route: 'cloud',
       message,
+      validated,
       latencyMs: elapsed(startedAt),
       facts,
       tone: config.tone,
