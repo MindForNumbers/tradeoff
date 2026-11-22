@@ -10,6 +10,8 @@ import { build, defineConfig } from 'vite'
 //
 // Output:
 //   overlay.html + assets/   the overlay page (React + Tailwind), built as a normal Vite page
+//   offscreen.html + assets/ the offscreen document that hosts the engine (Firebase, Gemini Nano)
+//   background.js            the MV3 service worker (ES module)
 //   content.js               the content script, built as ONE classic IIFE file (content
 //                            scripts can't be ES modules) by a nested build, see contentScript()
 //   manifest.json            copied from extension/manifest.json
@@ -93,7 +95,15 @@ export default defineConfig({
     emptyOutDir: true,
     target: TARGET,
     rolldownOptions: {
-      input: { overlay: path('./extension/overlay.html') },
+      input: {
+        overlay: path('./extension/overlay.html'), // checkout overlay (iframe), no Firebase
+        offscreen: path('./extension/offscreen.html'), // hosts the engine + Firebase
+        background: path('./extension/src/background.js'), // MV3 service worker (type: module)
+      },
+      output: {
+        // The manifest points at background.js, so it must keep a fixed name at the root.
+        entryFileNames: (chunk) => (chunk.name === 'background' ? 'background.js' : 'assets/[name]-[hash].js'),
+      },
     },
   },
 })

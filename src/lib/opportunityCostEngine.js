@@ -46,7 +46,7 @@ import {
   
   // Declaring English in and out stops Chrome warning about the output language.
   // Shared by availability() and the model's createOptions so the two always match.
-  export const ON_DEVICE_LANGUAGE_OPTIONS = {
+  const ON_DEVICE_LANGUAGE_OPTIONS = {
     expectedInputs: [{ type: 'text', languages: ['en'] }],
     expectedOutputs: [{ type: 'text', languages: ['en'] }],
   };

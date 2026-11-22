@@ -1,4 +1,5 @@
 import { detectArrival } from './arrival.js';
+import { MSG_WARM } from './messages.js';
 import { createOverlay } from './overlay.js';
 import { parsePrice } from './price.js';
 import { findStore } from './stores.js';
@@ -119,6 +120,25 @@ function waitForTotal(store) {
   });
 }
 
+/* ---------- engine warm-up ---------- */
+
+/**
+ * Asks the engine (offscreen document, via the background) to load Gemini Nano now,
+ * so it is warm by the time the overlay needs it. Called once per page (main() runs
+ * once per URL). Never throws: warm-up is best effort.
+ */
+function requestWarmUp(pageType) {
+  try {
+    chrome.runtime
+      .sendMessage({ type: MSG_WARM })
+      .then((reply) => console.info(`${LOG} engine warm-up (${pageType} page)`, reply?.ok ? reply.result : reply?.error))
+      .catch((err) => console.info(`${LOG} engine warm-up unavailable:`, err?.message ?? err));
+  } catch (err) {
+    // e.g. "Extension context invalidated" after the extension was reloaded
+    console.info(`${LOG} engine warm-up unavailable:`, err?.message ?? err);
+  }
+}
+
 /* ---------- checkout flow ---------- */
 
 function watchCheckout(store, url) {
@@ -182,6 +202,8 @@ function main() {
   if (!store) return;
 
   const pageType = store.pageType(url);
+  if (pageType === 'product' || pageType === 'checkout') requestWarmUp(pageType);
+
   if (pageType === 'product') {
     console.info(`${LOG} product page detected`, { store: store.name, url: url.href });
   } else if (pageType === 'checkout') {

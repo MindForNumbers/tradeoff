@@ -40,4 +40,16 @@ Start the dev server with `npm run dev`, then open:
 - http://localhost:5173/demo-store/checkout.html: the checkout page ($249.99)
 - http://localhost:5173/demo-store/checkout.html?total=1249.50: the checkout page with a different total
 
-On the checkout page, the overlay opens and the page's DevTools console logs `[TradeOff] checkout detected { total, store, url }`. After "Ignore & Buy", "Place your order" goes through; until then, clicking it reopens the overlay. The extension also runs on Amazon cart and checkout pages, but its Amazon selectors haven't been tested yet.
+On the checkout page, the overlay opens and the page's DevTools console logs `[TradeOff] checkout detected { total, store, url }`. After "Ignore & Buy", "Place your order" goes through; until then, clicking it reopens the overlay. The extension also runs on Amazon product, cart and checkout pages, but its Amazon selectors haven't been tested yet.
+
+**Where the engine runs, and its logs**
+
+The Opportunity Cost Engine (Gemini Nano and the Firebase calls) runs in a hidden offscreen document that stays open for the whole browser session, so Nano stays loaded across pages. The extension asks it to warm Nano up on supported product, cart and checkout pages, before you reach the overlay.
+
+To see the engine's logs (prefix `[TradeOff engine]`: Nano status at warm-up, which route answered, timings):
+
+1. Open `chrome://extensions`.
+2. On the TradeOff card, next to **Inspect views**, click **offscreen.html**. (The link appears once a supported page has been opened.)
+3. In the DevTools window that opens, check the **Console** tab.
+
+The store page's own console shows the content script (`[TradeOff]`), and the background service worker's logs are under **Inspect views: service worker**.

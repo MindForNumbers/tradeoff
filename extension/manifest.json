@@ -3,11 +3,18 @@
   "name": "TradeOff",
   "version": "0.1.0",
   "description": "Calculate your true opportunity cost.",
-  "permissions": ["storage"],
+  "permissions": ["storage", "offscreen"],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
   "content_scripts": [
     {
       "matches": [
         "http://localhost:5173/demo-store/*",
+        "https://www.amazon.com/dp/*",
+        "https://www.amazon.com/*/dp/*",
+        "https://www.amazon.com/gp/product/*",
         "https://www.amazon.com/gp/cart/*",
         "https://www.amazon.com/cart*",
         "https://www.amazon.com/gp/buy/*",
