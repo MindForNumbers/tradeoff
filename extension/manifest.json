@@ -3,7 +3,11 @@
   "name": "TradeOff",
   "version": "0.1.0",
   "description": "Calculate your true opportunity cost.",
-  "permissions": ["storage", "offscreen"],
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAxwaAi9kdt8lMmUbxGyd8nYOdZ7fRZN3hVIGK6J+V5R1z3P47NnVJQNOcrmp1L/kqYFZPnNKgohhiZ/JoZUr1SdIUqCoDYWfAb/DXD6XXw1KYSbyUofIHO6Pt1FcnQOx/ejAncRo5DpTHiAgKMzm0upZpG4BUoyJsSsJ0CQozI2EClr2ceT/9ewcWmeK9hkzW+1SqZIu8Zp4qjizQlDsmxolrKF5NfeR+tJsTsgWBxUP7srDcWyHjQSAlAf86Yc8wVljt1xRf1sb8069Vddl9D0rjvOR2w1/ZfyLIkK0JwAG9fio0w1HAK8MqvzAvIeaYygC7xq4JuYvOKcBNiXaNhQIDAQAB",
+  "permissions": [
+    "storage",
+    "offscreen"
+  ],
   "background": {
     "service_worker": "background.js",
     "type": "module"
@@ -20,14 +24,27 @@
         "https://www.amazon.com/gp/buy/*",
         "https://www.amazon.com/checkout/*"
       ],
-      "js": ["content.js"],
+      "js": [
+        "content.js"
+      ],
       "run_at": "document_idle"
     }
   ],
+  "externally_connectable": {
+    "matches": [
+      "https://opportunity-cost-fe9d6.web.app/*"
+    ]
+  },
   "web_accessible_resources": [
     {
-      "resources": ["overlay.html", "assets/*"],
-      "matches": ["http://localhost:5173/*", "https://www.amazon.com/*"]
+      "resources": [
+        "overlay.html",
+        "assets/*"
+      ],
+      "matches": [
+        "http://localhost:5173/*",
+        "https://www.amazon.com/*"
+      ]
     }
   ]
 }

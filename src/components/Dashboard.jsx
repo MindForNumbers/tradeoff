@@ -3,6 +3,8 @@ import { signInWithPopup, signOut } from 'firebase/auth';
 import { auth, googleProvider } from '../lib/firebase';
 import { useAuth } from '../hooks/useAuth';
 import { GOAL_TYPES, createGoal, deleteGoal, subscribeToGoals } from '../lib/goals';
+import { DEFAULT_MONTHLY_SAVINGS } from '../lib/opportunityMath';
+import { saveMonthlySavings, subscribeToSettings } from '../lib/userSettings';
 import EngineLab from './EngineLab';
 
 /* ---------- helpers ---------- */
@@ -201,6 +203,20 @@ function DashboardView({ user }) {
   const [goals, setGoals] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [settings, setSettings] = useState({ loading: true, monthlySavings: null });
+
+  useEffect(
+    () =>
+      subscribeToSettings(
+        user.uid,
+        (data) => setSettings({ loading: false, ...data }),
+        (err) => {
+          setError(friendlyFirestoreError(err));
+          setSettings((s) => ({ ...s, loading: false }));
+        }
+      ),
+    [user.uid]
+  );
 
   useEffect(() => {
     const unsubscribe = subscribeToGoals(
@@ -252,8 +268,9 @@ function DashboardView({ user }) {
         <TotalSavedCard stats={stats} loading={loading} />
 
         <div className="mt-6 grid gap-6 lg:grid-cols-5">
-          <div className="lg:col-span-2">
+          <div className="space-y-6 lg:col-span-2">
             <GoalForm uid={user.uid} />
+            <MonthlySavingsCard key={settings.loading ? 'loading' : 'loaded'} uid={user.uid} settings={settings} />
           </div>
           <div className="lg:col-span-3">
             <GoalList uid={user.uid} goals={goals} loading={loading} onError={setError} />
@@ -261,7 +278,7 @@ function DashboardView({ user }) {
         </div>
 
         <div className="mt-6">
-          <EngineLab goals={goals} loading={loading} />
+          <EngineLab goals={goals} loading={loading} savedMonthlySavings={settings.monthlySavings} />
         </div>
       </main>
     </Backdrop>
@@ -461,6 +478,66 @@ function GoalForm({ uid }) {
         {status.state === 'saving' ? 'Saving…' : 'Add goal'}
       </button>
 
+      <div aria-live="polite" className="min-h-[1.25rem]">
+        {status.state === 'error' && <p className="mt-3 text-sm text-rose-300">{status.message}</p>}
+        {status.state === 'success' && <p className="mt-3 text-sm text-emerald-300">{status.message}</p>}
+      </div>
+    </form>
+  );
+}
+
+/** Monthly savings (users/{uid}.monthlySavings): used by the Chrome extension's reality check. */
+function MonthlySavingsCard({ uid, settings }) {
+  const saved = settings.monthlySavings;
+  const [value, setValue] = useState(saved == null ? '' : String(saved));
+  const [status, setStatus] = useState({ state: 'idle', message: '' });
+
+  async function handleSubmit(e) {
+    e.preventDefault();
+    if (status.state === 'saving') return;
+    const amount = toMoney(value);
+    if (!(amount > 0)) return setStatus({ state: 'error', message: 'Enter an amount greater than $0.' });
+    if (amount > MAX_AMOUNT) return setStatus({ state: 'error', message: 'That amount is too large.' });
+    setStatus({ state: 'saving', message: '' });
+    try {
+      await saveMonthlySavings(uid, amount);
+      setStatus({ state: 'success', message: 'Saved. The extension uses it from your next checkout.' });
+    } catch (err) {
+      setStatus({ state: 'error', message: friendlyFirestoreError(err) });
+    }
+  }
+
+  const inputClass =
+    'w-full rounded-xl border border-white/10 bg-zinc-950/60 px-3.5 py-2.5 text-sm text-white placeholder:text-zinc-600 transition focus:border-emerald-400/60 focus:outline-none focus:ring-2 focus:ring-emerald-400/20';
+
+  return (
+    <form onSubmit={handleSubmit} noValidate className="rounded-3xl border border-white/10 bg-zinc-900/60 p-6 backdrop-blur-xl">
+      <h2 className="text-lg font-semibold text-white">Monthly savings</h2>
+      <p className="mt-1 text-sm text-zinc-400">
+        How much you put toward your goals each month. The extension uses it to work out how long a purchase delays a goal
+        {saved == null && !settings.loading ? ` (${formatMoney(DEFAULT_MONTHLY_SAVINGS)} until you set it)` : ''}.
+      </p>
+      <div className="mt-5 flex items-end gap-3">
+        <div className="flex-1">
+          <MoneyInput
+            id="monthlySavingsSetting"
+            label="You save / month"
+            placeholder={String(DEFAULT_MONTHLY_SAVINGS)}
+            value={value}
+            onChange={(e) => setValue(e.target.value)}
+            disabled={settings.loading}
+            className={inputClass}
+          />
+        </div>
+        <button
+          type="submit"
+          disabled={settings.loading || status.state === 'saving'}
+          className="flex items-center gap-2 rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-semibold text-zinc-950 transition hover:bg-emerald-400 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300 focus-visible:ring-offset-2 focus-visible:ring-offset-zinc-900 disabled:cursor-not-allowed disabled:opacity-60"
+        >
+          {status.state === 'saving' && <Spinner className="h-4 w-4" />}
+          Save
+        </button>
+      </div>
       <div aria-live="polite" className="min-h-[1.25rem]">
         {status.state === 'error' && <p className="mt-3 text-sm text-rose-300">{status.message}</p>}
         {status.state === 'success' && <p className="mt-3 text-sm text-emerald-300">{status.message}</p>}

@@ -6,6 +6,9 @@
 
 export const DAYS_PER_MONTH = 30.44;
 
+/** Used until the user sets their monthly savings in the dashboard (users/{uid}.monthlySavings). */
+export const DEFAULT_MONTHLY_SAVINGS = 500;
+
 export const money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
 
 /** Goal names are user input: keep them a short, single-line label. */

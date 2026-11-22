@@ -8,8 +8,19 @@
  * 2) chrome.runtime messaging: content script / overlay -> background -> offscreen
  *      { type: 'tradeoff:warm' }                       content script, once per supported page
  *      { type: 'tradeoff:run', payload: RunPayload }   overlay
- *    The background forwards them to the offscreen document with target: 'offscreen'.
+ *      { type: 'tradeoff:context' }                    overlay: sign-in state, goals, monthly savings
+ *      { type: 'tradeoff:sign-out' }                   overlay
+ *      { type: 'tradeoff:sign-in' }                    overlay; the background opens the sign-in page
+ *    The background forwards them to the offscreen document with target: 'offscreen'
+ *    (except sign-in, which it handles itself).
  *    Every reply is { ok: true, result } or { ok: false, error: { name, message } }.
+ *
+ * 3) External messaging: hosted sign-in page (SIGN_IN_URL) -> background -> offscreen
+ *      { type: 'tradeoff:credential', idToken }        after Google sign-in on the hosted page
+ *    Only SIGN_IN_ORIGIN can send it (manifest externally_connectable + sender checks).
+ *
+ * 4) Broadcast: offscreen -> overlay
+ *      { type: 'tradeoff:auth-changed' }               the overlay reloads its context
  */
 
 /* ---------- overlay <-> content script (postMessage) ---------- */
@@ -31,9 +42,24 @@ export const PARAM = {
 
 export const MSG_WARM = 'tradeoff:warm';
 export const MSG_RUN = 'tradeoff:run';
+export const MSG_CONTEXT = 'tradeoff:context';
+export const MSG_SIGN_IN = 'tradeoff:sign-in';
+export const MSG_SIGN_OUT = 'tradeoff:sign-out';
+export const MSG_CREDENTIAL = 'tradeoff:credential';
+export const MSG_AUTH_CHANGED = 'tradeoff:auth-changed';
 export const OFFSCREEN_TARGET = 'offscreen';
 export const OFFSCREEN_PATH = 'offscreen.html';
 export const OVERLAY_PATH = 'overlay.html';
+
+/* ---------- sign-in ---------- */
+
+// Fixed by the "key" in manifest.json, so the hosted sign-in page knows where to send the token.
+export const EXTENSION_ID = 'kcegoipihmgmfdcpflnlbafjcbgbkgnm';
+// The project's default Firebase Hosting site. Must match externally_connectable in manifest.json
+// (the extension build checks this).
+export const SIGN_IN_ORIGIN = `https://${import.meta.env.VITE_FIREBASE_PROJECT_ID}.web.app`;
+export const SIGN_IN_PATH = '/extension-sign-in.html';
+export const SIGN_IN_URL = `${SIGN_IN_ORIGIN}${SIGN_IN_PATH}`;
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const isText = (v, max) => typeof v === 'string' && v.length <= max;
@@ -71,6 +97,55 @@ export function parseRunPayload(payload) {
       store: privateContext.store,
       arrivedVia: privateContext.arrivedVia,
     },
+  };
+}
+
+/** Validates a tradeoff:credential message. Returns { idToken } or null. */
+export function parseCredential(message) {
+  if (!isObject(message) || !isText(message.idToken, 8192) || message.idToken.length < 20) return null;
+  // A Google ID token is a JWT: three base64url parts.
+  if (!/^[\w-]+\.[\w-]+\.[\w-]+$/.test(message.idToken)) return null;
+  return { idToken: message.idToken };
+}
+
+/**
+ * Validates the tradeoff:context reply. Returns a clean copy or null.
+ *   { signedIn: false }
+ *   { signedIn: true, user: { displayName }, goals: [{ id, goalName, goalTarget, goalCurrent }],
+ *     monthlySavings, monthlySavingsIsDefault }
+ */
+export function parseContext(ctx) {
+  if (!isObject(ctx) || typeof ctx.signedIn !== 'boolean') return null;
+  if (!ctx.signedIn) return { signedIn: false };
+  if (
+    !isObject(ctx.user) ||
+    !isText(ctx.user.displayName, 200) ||
+    !Array.isArray(ctx.goals) ||
+    ctx.goals.length > 200 ||
+    !isNumber(ctx.monthlySavings, 0.01, 1e9) ||
+    typeof ctx.monthlySavingsIsDefault !== 'boolean'
+  ) {
+    return null;
+  }
+  const goals = [];
+  for (const g of ctx.goals) {
+    if (
+      !isObject(g) ||
+      !isText(g.id, 200) ||
+      !isText(g.goalName, 200) ||
+      !isNumber(g.goalTarget, 0, 1e9) ||
+      !isNumber(g.goalCurrent, 0, 1e9)
+    ) {
+      return null;
+    }
+    goals.push({ id: g.id, goalName: g.goalName, goalTarget: g.goalTarget, goalCurrent: g.goalCurrent });
+  }
+  return {
+    signedIn: true,
+    user: { displayName: ctx.user.displayName },
+    goals,
+    monthlySavings: ctx.monthlySavings,
+    monthlySavingsIsDefault: ctx.monthlySavingsIsDefault,
   };
 }
 

@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="referrer" content="no-referrer" />
+    <title>Sign in to TradeOff</title>
+  </head>
+  <body class="bg-zinc-950">
+    <main class="mx-auto flex min-h-screen max-w-sm flex-col justify-center px-6 py-10">
+      <div class="flex items-center gap-2.5">
+        <div class="grid h-9 w-9 place-items-center rounded-xl bg-linear-to-br from-emerald-400 to-teal-600">
+          <svg viewBox="0 0 24 24" class="h-5 w-5 text-zinc-950" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4 17l5-5 4 4 7-8" />
+            <path d="M15 8h5v5" />
+          </svg>
+        </div>
+        <span class="text-lg font-semibold tracking-tight text-white">TradeOff</span>
+      </div>
+
+      <h1 class="mt-8 text-2xl font-semibold tracking-tight text-white">Sign in to the TradeOff extension</h1>
+      <p class="mt-2 text-sm leading-relaxed text-zinc-400">
+        Use the Google account you use in the TradeOff dashboard, so the extension can compare purchases with your goals.
+      </p>
+
+      <button
+        id="sign-in"
+        type="button"
+        class="mt-8 w-full rounded-xl bg-white px-4 py-3 text-sm font-medium text-zinc-900 transition hover:bg-zinc-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 focus-visible:ring-offset-2 focus-visible:ring-offset-zinc-950 disabled:cursor-not-allowed disabled:opacity-60"
+      >
+        Continue with Google
+      </button>
+      <p id="status" role="status" aria-live="polite" class="mt-4 text-sm text-zinc-400"></p>
+    </main>
+    <script type="module" src="./sign-in/main.js"></script>
+  </body>
+</html>

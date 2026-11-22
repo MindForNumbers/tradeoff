@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { computeFacts, fallbackMessage, money, sanitizeLabel } from '../../src/lib/opportunityMath.js';
 import { ARRIVAL, ARRIVAL_VALUES } from '../src/arrival.js';
 import { MSG_CLOSE, MSG_DECISION, PARAM } from '../src/messages.js';
-import { TEST_GOAL } from './testGoal.js';
 import { useRealityCheck } from './useRealityCheck.js';
+import { useSelectedGoal, useUserContext } from './useUserContext.js';
 
 /* ---------- inputs (read once from the iframe URL) ---------- */
 
@@ -35,10 +35,6 @@ const ARRIVED_VIA = ARRIVAL_VALUES.includes(params.get(PARAM.arrivedVia))
   : ARRIVAL.direct;
 const PARENT_ORIGIN = readParentOrigin(params.get(PARAM.parentOrigin));
 
-const FACTS =
-  TOTAL &&
-  computeFacts({ cartTotal: TOTAL, goal: TEST_GOAL, monthlySavings: TEST_GOAL.monthlySavings });
-
 function post(message) {
   if (window.parent === window) return; // opened directly, not inside a store page
   window.parent.postMessage(message, PARENT_ORIGIN);
@@ -48,7 +44,7 @@ const close = () => post({ type: MSG_CLOSE });
 
 /* ---------- accessibility helpers ---------- */
 
-const FOCUSABLE = 'button:not([disabled]), summary, a[href], input:not([disabled]), [tabindex]:not([tabindex="-1"])';
+const FOCUSABLE = 'button:not([disabled]), select:not([disabled]), summary, a[href], input:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 /** Keeps Tab and Shift+Tab inside the dialog, and closes it on Escape. */
 function useDialogKeys(ref, onEscape) {
@@ -89,8 +85,17 @@ export default function Overlay() {
   const primaryRef = useRef(null);
 
   useDialogKeys(dialogRef, close);
+
+  // Signed-in user's unfinished goals and monthly savings (from the offscreen document).
+  const user = useUserContext();
+  const [goal, selectGoal] = useSelectedGoal(user.context?.goals);
+  const monthlySavings = user.context?.monthlySavings;
+  const facts = useMemo(
+    () => (TOTAL && goal ? computeFacts({ cartTotal: TOTAL, goal, monthlySavings }) : null),
+    [goal, monthlySavings]
+  );
   // Runs in the background; nothing below waits for it.
-  const engine = useRealityCheck({ facts: FACTS, store: STORE, item: ITEM, arrivedVia: ARRIVED_VIA });
+  const engine = useRealityCheck({ facts, goal, monthlySavings, store: STORE, item: ITEM, arrivedVia: ARRIVED_VIA });
 
   // Move focus into the dialog: the primary action, or Close on the confirmation.
   useEffect(() => {
@@ -138,12 +143,21 @@ export default function Overlay() {
           <div className="relative">
             <Logo />
 
-            {!FACTS ? (
+            {!TOTAL ? (
               <Unreadable primaryRef={primaryRef} onClose={close} />
             ) : view === 'saved' ? (
-              <Saved primaryRef={primaryRef} onClose={close} />
+              <Saved primaryRef={primaryRef} goalName={facts?.goalName} onClose={close} />
             ) : (
-              <Decide primaryRef={primaryRef} engine={engine} onSave={handleSave} onBuy={handleBuy} />
+              <Decide
+                primaryRef={primaryRef}
+                user={user}
+                goal={goal}
+                onSelectGoal={selectGoal}
+                facts={facts}
+                engine={engine}
+                onSave={handleSave}
+                onBuy={handleBuy}
+              />
             )}
           </div>
         </div>
@@ -152,7 +166,7 @@ export default function Overlay() {
   );
 }
 
-function Decide({ primaryRef, engine, onSave, onBuy }) {
+function Decide({ primaryRef, user, goal, onSelectGoal, facts, engine, onSave, onBuy }) {
   return (
     <>
       <h1 id="tradeoff-title" className="mt-6 text-2xl font-semibold tracking-tight text-white">
@@ -165,21 +179,35 @@ function Decide({ primaryRef, engine, onSave, onBuy }) {
           {STORE && <> · {STORE}</>}
         </p>
         <p className="mt-1 text-4xl font-semibold tracking-tight text-white tabular-nums sm:text-5xl">
-          {money.format(FACTS.cartTotal)}
+          {money.format(TOTAL)}
         </p>
-        <p className="mt-2 text-xs text-zinc-500">
-          Compared with your {FACTS.goalName} goal ({money.format(TEST_GOAL.goalCurrent)} of{' '}
-          {money.format(TEST_GOAL.goalTarget)} saved)
-        </p>
+        {user.status === 'ready' && goal && (
+          <GoalChoice goals={user.context.goals} goal={goal} onSelect={onSelectGoal} />
+        )}
       </div>
 
-      <dl className="mt-5 grid grid-cols-3 gap-2.5">
-        <Fact label="Goal delayed" value={`${FACTS.daysDelayed} ${FACTS.daysDelayed === 1 ? 'day' : 'days'}`} />
-        <Fact label="Of what's left" value={`${FACTS.percentOfRemaining}%`} />
-        <Fact label="Still needed" value={money.format(FACTS.remaining)} />
-      </dl>
+      {user.status === 'loading' && <ContextLoading />}
+      {user.status === 'signed-out' && (
+        <SignInCard pending={user.signInPending} error={user.signInError} onSignIn={user.signIn} />
+      )}
+      {user.status === 'error' && <ContextError onRetry={user.reload} />}
+      {user.status === 'ready' && !goal && <NoGoals />}
 
-      <EnginePanel engine={engine} />
+      {facts && (
+        <>
+          <dl className="mt-5 grid grid-cols-3 gap-2.5">
+            <Fact label="Goal delayed" value={`${facts.daysDelayed} ${facts.daysDelayed === 1 ? 'day' : 'days'}`} />
+            <Fact label="Of what's left" value={`${facts.percentOfRemaining}%`} />
+            <Fact label="Still needed" value={money.format(facts.remaining)} />
+          </dl>
+          {user.context.monthlySavingsIsDefault && (
+            <p className="mt-2 text-xs text-zinc-500">
+              Assumes you save {money.format(user.context.monthlySavings)} a month. Set your own amount in the TradeOff dashboard.
+            </p>
+          )}
+          <EnginePanel engine={engine} facts={facts} />
+        </>
+      )}
 
       <div className="mt-6 flex flex-col gap-2.5 sm:flex-row-reverse">
         <button
@@ -198,11 +226,115 @@ function Decide({ primaryRef, engine, onSave, onBuy }) {
           Ignore &amp; Buy
         </button>
       </div>
+
+      {user.status === 'ready' && (
+        <p className="mt-4 text-center text-xs text-zinc-500">
+          Signed in as <span className="text-zinc-400">{user.context.user.displayName}</span> ·{' '}
+          <button
+            type="button"
+            onClick={user.signOut}
+            className={`rounded underline decoration-dotted underline-offset-2 hover:text-zinc-300 ${focusRing}`}
+          >
+            Sign out
+          </button>
+        </p>
+      )}
     </>
   );
 }
 
-function Saved({ primaryRef, onClose }) {
+/* ---------- goals and sign-in ---------- */
+
+function GoalChoice({ goals, goal, onSelect }) {
+  const saved = `${money.format(goal.goalCurrent)} of ${money.format(goal.goalTarget)} saved`;
+  if (goals.length === 1) {
+    return (
+      <p className="mt-2 text-xs text-zinc-500">
+        Compared with your {goal.goalName} goal ({saved})
+      </p>
+    );
+  }
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-zinc-500">
+      <label htmlFor="tradeoff-goal">Compared with</label>
+      <select
+        id="tradeoff-goal"
+        value={goal.id}
+        onChange={(e) => onSelect(e.target.value)}
+        className={`max-w-full rounded-lg border border-white/10 bg-zinc-950/60 px-2 py-1 text-xs text-zinc-200 ${focusRing}`}
+      >
+        {goals.map((g) => (
+          <option key={g.id} value={g.id}>
+            {g.goalName}
+          </option>
+        ))}
+      </select>
+      <span>({saved})</span>
+    </div>
+  );
+}
+
+const card = 'mt-5 rounded-2xl border border-white/10 bg-zinc-950/40 p-4';
+
+function ContextLoading() {
+  return (
+    <div aria-hidden="true" className="mt-5 grid grid-cols-3 gap-2.5">
+      {[0, 1, 2].map((i) => (
+        <div key={i} className="h-[66px] rounded-2xl border border-white/10 bg-white/5 motion-safe:animate-pulse" />
+      ))}
+    </div>
+  );
+}
+
+function SignInCard({ pending, error, onSignIn }) {
+  return (
+    <section aria-labelledby="tradeoff-signin" className={card}>
+      <h2 id="tradeoff-signin" className="text-sm font-medium text-white">
+        See what this costs your goals
+      </h2>
+      <p className="mt-1 text-sm text-zinc-400">
+        Sign in with the Google account you use in the TradeOff dashboard.
+      </p>
+      <button
+        type="button"
+        onClick={onSignIn}
+        className={`mt-3 rounded-xl bg-white px-4 py-2.5 text-sm font-medium text-zinc-900 transition-colors hover:bg-zinc-100 ${focusRing}`}
+      >
+        {pending ? 'Open the sign-in window' : 'Sign in with Google'}
+      </button>
+      <div aria-live="polite">
+        {pending && <p className="mt-2 text-xs text-zinc-400">Finish signing in in the new window. This updates by itself.</p>}
+        {error && <p className="mt-2 text-xs text-rose-300">{error}</p>}
+      </div>
+    </section>
+  );
+}
+
+function ContextError({ onRetry }) {
+  return (
+    <section className={card}>
+      <p className="text-sm text-zinc-300">TradeOff couldn&apos;t load your goals.</p>
+      <button
+        type="button"
+        onClick={onRetry}
+        className={`mt-3 rounded-xl border border-white/10 px-4 py-2 text-sm text-zinc-200 transition-colors hover:bg-white/5 ${focusRing}`}
+      >
+        Try again
+      </button>
+    </section>
+  );
+}
+
+function NoGoals() {
+  return (
+    <section className={card}>
+      <p className="text-sm text-zinc-300">You don&apos;t have an unfinished goal yet.</p>
+      <p className="mt-1 text-sm text-zinc-400">Add one in the TradeOff dashboard to see what purchases cost you.</p>
+    </section>
+  );
+}
+
+function Saved({ primaryRef, goalName, onClose }) {
   return (
     <div role="status" className="mt-6">
       <div className="grid h-11 w-11 place-items-center rounded-full bg-emerald-500/15 text-emerald-300">
@@ -211,7 +343,7 @@ function Saved({ primaryRef, onClose }) {
         </svg>
       </div>
       <h1 id="tradeoff-title" className="mt-4 text-xl font-semibold tracking-tight text-white">
-        Nice. {money.format(FACTS.cartTotal)} stays with your {FACTS.goalName} goal.
+        Nice. {money.format(TOTAL)} {goalName ? <>stays with your {goalName} goal.</> : 'stays in your pocket.'}
       </h1>
       <p id="tradeoff-summary" className="mt-2 text-sm text-zinc-400">
         Come back in 24 hours if you still want it.
@@ -254,7 +386,7 @@ function Unreadable({ primaryRef, onClose }) {
 const pill = 'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs';
 const quietPill = `${pill} border border-white/10 text-zinc-400`;
 
-function EnginePanel({ engine }) {
+function EnginePanel({ engine, facts }) {
   const loading = engine.status === 'loading';
   return (
     <section
@@ -273,7 +405,7 @@ function EnginePanel({ engine }) {
       <div aria-live="polite" className="mt-3">
         {loading && <EngineLoading />}
         {engine.status === 'done' && <EngineResult result={engine.result} />}
-        {engine.status === 'offline' && <EngineOffline />}
+        {engine.status === 'offline' && <EngineOffline facts={facts} />}
       </div>
     </section>
   );
@@ -353,11 +485,11 @@ function CloudPrivacyNote({ sentToCloud }) {
   );
 }
 
-function EngineOffline() {
+function EngineOffline({ facts }) {
   return (
     <div>
       <span className={`${pill} border border-white/10 text-zinc-500`}>Offline</span>
-      <p className="mt-3 text-base leading-relaxed text-white">{fallbackMessage(FACTS)}</p>
+      <p className="mt-3 text-base leading-relaxed text-white">{fallbackMessage(facts)}</p>
       <p className="mt-3 text-xs text-zinc-500">The AI couldn&apos;t be reached, so this was built on this device from the facts above.</p>
     </div>
   );

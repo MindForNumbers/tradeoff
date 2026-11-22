@@ -3,8 +3,12 @@
  * It lives as long as the browser session, so Gemini Nano stays loaded across
  * pages and tabs. It only takes requests forwarded by the background service worker.
  *
- *   tradeoff:warm  -> preloadOnDevice()           (no user gesture needed in an extension page)
- *   tradeoff:run   -> runOpportunityCostEngine()  (existing routing rules unchanged)
+ *   tradeoff:warm        -> preloadOnDevice()           (no user gesture needed in an extension page)
+ *   tradeoff:run         -> runOpportunityCostEngine()  (existing routing rules unchanged)
+ *   tradeoff:context     -> sign-in state, unfinished goals, monthly savings (Firestore)
+ *   tradeoff:credential  -> Firebase sign-in with the Google ID token from the hosted page
+ *   tradeoff:sign-out    -> Firebase sign-out
+ * After a sign-in or sign-out it broadcasts tradeoff:auth-changed so an open overlay reloads.
  *
  * View the logs at chrome://extensions → TradeOff → Inspect views: offscreen.html
  */
@@ -14,12 +18,18 @@ import {
   runOpportunityCostEngine,
 } from '../../src/lib/opportunityCostEngine.js';
 import {
+  MSG_AUTH_CHANGED,
+  MSG_CONTEXT,
+  MSG_CREDENTIAL,
   MSG_RUN,
+  MSG_SIGN_OUT,
   MSG_WARM,
   OFFSCREEN_TARGET,
+  parseCredential,
   parseRunPayload,
   serializeError,
 } from '../src/messages.js';
+import { loadContext, onAuthChange, signInWithGoogleIdToken, signOutUser } from './userData.js';
 
 const LOG = '[TradeOff engine]';
 const extensionOrigin = chrome.runtime.getURL('').replace(/\/$/, '');
@@ -77,6 +87,14 @@ async function run(payload) {
   return result;
 }
 
+/* ---------- sign-in ---------- */
+
+onAuthChange((user) => {
+  console.info(`${LOG} ${user ? 'signed in' : 'signed out'}`);
+  // Tell an open overlay to reload its goals. Nobody listening is fine.
+  chrome.runtime.sendMessage({ type: MSG_AUTH_CHANGED }).catch(() => {});
+});
+
 /* ---------- messaging ---------- */
 
 /** Only the background service worker may talk to this document: our extension, not a tab. */
@@ -105,6 +123,17 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       return false;
     }
     work = run(payload);
+  } else if (message.type === MSG_CONTEXT) {
+    work = loadContext();
+  } else if (message.type === MSG_SIGN_OUT) {
+    work = signOutUser();
+  } else if (message.type === MSG_CREDENTIAL) {
+    const credential = parseCredential(message); // validated again: never trust the hop
+    if (!credential) {
+      sendResponse({ ok: false, error: { name: 'InvalidMessage', message: 'Invalid credential' } });
+      return false;
+    }
+    work = signInWithGoogleIdToken(credential.idToken);
   } else {
     return false;
   }

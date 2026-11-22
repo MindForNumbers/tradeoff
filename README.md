@@ -17,7 +17,7 @@ If you are developing a production application, we recommend using TypeScript wi
 
 ## Chrome extension (in progress)
 
-The TradeOff Chrome extension lives in `extension/` and is built separately from the dashboard. On checkout pages it reads the cart total and shows a "Before you buy…" overlay with the opportunity-cost facts for a hard-coded test goal, and it pauses clicks on the place-order button until you choose "Save for 24 hours" or "Ignore & Buy". It doesn't use Firebase yet.
+The TradeOff Chrome extension lives in `extension/` and is built separately from the dashboard. On checkout pages it reads the cart total and shows a "Before you buy…" overlay that compares the purchase with one of your goals from the dashboard, and it pauses clicks on the place-order button until you choose "Save for 24 hours" or "Ignore & Buy".
 
 **Build it**
 
@@ -53,3 +53,29 @@ To see the engine's logs (prefix `[TradeOff engine]`: Nano status at warm-up, wh
 3. In the DevTools window that opens, check the **Console** tab.
 
 The store page's own console shows the content script (`[TradeOff]`), and the background service worker's logs are under **Inspect views: service worker**.
+
+**Signing in**
+
+The overlay compares a purchase with your own goals, so it needs you signed in with the same Google account as the dashboard. Click **Sign in with Google** in the overlay:
+
+1. A small window opens with TradeOff's sign-in page, `https://opportunity-cost-fe9d6.web.app/extension-sign-in.html`.
+2. Click **Continue with Google** and pick your account.
+3. The page passes Google's sign-in token to the extension, the window closes, and the overlay loads your goals.
+
+You stay signed in across pages and browser restarts. **Sign out** is at the bottom of the overlay.
+
+Why a hosted page: Firebase's Google popup can't open inside an extension's offscreen document, so the popup runs on a normal web page instead. The page keeps no session of its own; it sends only the Google ID token, and only to this extension's ID. The extension accepts that message only from that page (`externally_connectable` in the manifest, plus sender checks in `background.js`).
+
+The overlay uses your newest unfinished goal, and a dropdown lets you switch; it remembers your choice. It uses your **Monthly savings** from the dashboard, or $500 a month until you set it.
+
+The extension's ID is fixed by the `key` in `extension/manifest.json`: `kcegoipihmgmfdcpflnlbafjcbgbkgnm`. The sign-in page sends the token to that ID, so keep the key.
+
+**Deploying the sign-in page**
+
+The sign-in page lives in `hosting/` and is the only thing deployed to Firebase Hosting (the dashboard isn't):
+
+```sh
+npm run build:hosting    # build into hosting-dist/
+npm run deploy:hosting   # build and deploy (needs `npx firebase-tools login`)
+```
+

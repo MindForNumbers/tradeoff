@@ -35,7 +35,7 @@ function toMoney(raw) {
 const inputClass =
   'w-full rounded-xl border border-white/10 bg-zinc-950/60 px-3.5 py-2.5 text-sm text-white placeholder:text-zinc-600 transition focus:border-emerald-400/60 focus:outline-none focus:ring-2 focus:ring-emerald-400/20';
 
-export default function EngineLab({ goals, loading }) {
+export default function EngineLab({ goals, loading, savedMonthlySavings }) {
   const eligibleGoals = useMemo(
     () => goals.filter((g) => Number(g.goalTarget) > Number(g.goalCurrent)),
     [goals]
@@ -43,7 +43,9 @@ export default function EngineLab({ goals, loading }) {
 
   const [goalId, setGoalId] = useState('');
   const [cartTotal, setCartTotal] = useState('249.99');
-  const [monthlySavings, setMonthlySavings] = useState('500');
+  // Defaults to the saved monthly savings until the user types their own value here.
+  const [monthlySavingsInput, setMonthlySavings] = useState(null);
+  const monthlySavings = monthlySavingsInput ?? String(savedMonthlySavings ?? 500);
   const [impulseScore, setImpulseScore] = useState(78);
   const [itemCategory, setItemCategory] = useState('Wireless earbuds');
   const [store, setStore] = useState('amazon.com');

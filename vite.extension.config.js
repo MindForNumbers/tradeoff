@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
-import { build, defineConfig } from 'vite'
+import { build, defineConfig, loadEnv } from 'vite'
 
 // Builds the Chrome extension (separate from the dashboard app in vite.config.js).
 //   npm run build:extension   -> extension-dist/
@@ -28,6 +28,12 @@ function copyManifest() {
     },
     generateBundle() {
       const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) // fail the build on invalid JSON
+      // The hosted sign-in page (messages.js SIGN_IN_ORIGIN) must be allowed to message the extension.
+      const { VITE_FIREBASE_PROJECT_ID: projectId } = loadEnv('extension', path('./'), 'VITE_')
+      const signInMatch = `https://${projectId}.web.app/*`
+      if (!manifest.externally_connectable?.matches?.includes(signInMatch)) {
+        this.error(`manifest.json externally_connectable.matches must include ${signInMatch}`)
+      }
       this.emitFile({
         type: 'asset',
         fileName: 'manifest.json',

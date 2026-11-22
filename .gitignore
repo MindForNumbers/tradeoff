@@ -25,3 +25,7 @@ dist-ssr
 
 # Chrome extension build output
 extension-dist
+
+# Firebase Hosting build output and CLI cache
+hosting-dist
+.firebase
