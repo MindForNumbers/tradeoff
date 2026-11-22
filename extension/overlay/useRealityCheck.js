@@ -1,5 +1,9 @@
 import { useEffect, useState } from 'react';
-import { preloadOnDevice, runOpportunityCostEngine } from '../../src/lib/opportunityCostEngine.js';
+import {
+  ON_DEVICE_LANGUAGE_OPTIONS,
+  preloadOnDevice,
+  runOpportunityCostEngine,
+} from '../../src/lib/opportunityCostEngine.js';
 import { PLACEHOLDER_IMPULSE_SCORE, TEST_GOAL } from './testGoal.js';
 
 /*
@@ -66,6 +70,38 @@ function reportPreload(result, { afterGesture = null } = {}) {
   }
 }
 
+/**
+ * One diagnostic line on open: is the Prompt API delegated to this frame
+ * (iframe allow="language-model"), and what does LanguageModel.availability() say?
+ * Calls availability() directly (same English options as the engine) so a thrown
+ * error is shown as-is instead of being folded into 'unavailable'.
+ */
+async function logNanoDiagnostics() {
+  const policy = document.featurePolicy;
+  const allowsLanguageModel =
+    typeof policy?.allowsFeature === 'function'
+      ? policy.allowsFeature('language-model')
+      : 'n/a (document.featurePolicy.allowsFeature not available)';
+
+  const LM = globalThis.LanguageModel;
+  let availability;
+  if (!LM || typeof LM.availability !== 'function') {
+    availability = 'n/a (no LanguageModel global in this frame)';
+  } else {
+    try {
+      availability = await LM.availability(ON_DEVICE_LANGUAGE_OPTIONS);
+    } catch (err) {
+      availability = `threw ${err?.name ?? 'Error'}: ${err?.message ?? err}`;
+    }
+  }
+
+  console.info(`${LOG} Nano diagnostics on open`, {
+    featurePolicyAllowsLanguageModel: allowsLanguageModel,
+    availability,
+    inIframe: window.parent !== window,
+  });
+}
+
 function logResult(result) {
   console.info(`${LOG} engine answered via ${result.route} in ${result.latencyMs} ms`, {
     route: result.route,
@@ -84,6 +120,8 @@ export function useRealityCheck({ facts, store, item, arrivedVia }) {
   useEffect(() => {
     if (!facts) return undefined;
     let cancelled = false;
+
+    logNanoDiagnostics(); // async, never awaited: it must not delay the preload or the engine
 
     // Start the preload first and synchronously, so the engine sees it in progress
     // and uses the cloud instead of queueing a prompt behind the cold model.

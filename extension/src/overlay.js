@@ -67,6 +67,9 @@ export function createOverlay({ onDecision }) {
     frame.title = 'TradeOff: before you buy';
     frame.setAttribute('style', FRAME_STYLE);
     frame.setAttribute('allowtransparency', 'true');
+    // Delegate the Prompt API (Gemini Nano) to the cross-origin overlay frame. Must be set
+    // before src, because the permissions policy is fixed when the frame starts loading.
+    frame.setAttribute('allow', 'language-model');
     frame.src = `${chrome.runtime.getURL('overlay.html')}?${query}`;
     // Move keyboard focus into the overlay once it has loaded.
     frame.addEventListener('load', () => frame?.focus(), { once: true });
