@@ -1,0 +1,20 @@
+{
+  "manifest_version": 3,
+  "name": "TradeOff",
+  "version": "0.1.0",
+  "description": "Calculate your true opportunity cost.",
+  "permissions": ["storage"],
+  "content_scripts": [
+    {
+      "matches": [
+        "http://localhost:5173/demo-store/*",
+        "https://www.amazon.com/gp/cart/*",
+        "https://www.amazon.com/cart*",
+        "https://www.amazon.com/gp/buy/*",
+        "https://www.amazon.com/checkout/*"
+      ],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

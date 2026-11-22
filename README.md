@@ -14,3 +14,30 @@ The React Compiler is not enabled on this template because of its impact on dev 
 ## Expanding the ESLint configuration
 
 If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.
+
+## Chrome extension (in progress)
+
+The TradeOff Chrome extension lives in `extension/` and is built separately from the dashboard. Right now it only detects checkout pages, reads the cart total and shows a small "TradeOff is watching this checkout" pill. It doesn't use Firebase yet.
+
+**Build it**
+
+```sh
+npm run build:extension   # one-off build into extension-dist/
+npm run watch:extension   # rebuild on every change
+```
+
+**Load it in Chrome**
+
+1. Open `chrome://extensions` and turn on **Developer mode**.
+2. Click **Load unpacked** and choose the `extension-dist/` folder.
+3. After a rebuild, click the reload icon on the TradeOff card, then refresh the page you're testing.
+
+**Try it on the demo store**
+
+Start the dev server with `npm run dev`, then open:
+
+- http://localhost:5173/demo-store/product.html: a product page for a fictional store, Northwind Supply
+- http://localhost:5173/demo-store/checkout.html: the checkout page ($249.99)
+- http://localhost:5173/demo-store/checkout.html?total=1249.50: the checkout page with a different total
+
+On the checkout page, the pill appears in the bottom-right corner and the page's DevTools console logs `[TradeOff] checkout detected { total, store, url }`. The extension also runs on Amazon cart and checkout pages, but its Amazon selectors haven't been tested yet.
