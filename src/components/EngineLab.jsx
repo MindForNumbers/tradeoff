@@ -313,6 +313,17 @@ function EngineResult({ result }) {
           <span className="rounded-full border border-white/10 px-2.5 py-1 text-xs capitalize text-zinc-400">
             {result.tone} tone
           </span>
+          {typeof result.validated === 'boolean' && (
+            <span
+              className={`rounded-full border px-2.5 py-1 text-xs font-medium ${
+                result.validated
+                  ? 'border-emerald-400/30 bg-emerald-500/10 text-emerald-300'
+                  : 'border-amber-400/30 bg-amber-500/10 text-amber-300'
+              }`}
+            >
+              {result.validated ? 'Facts verified ✓' : 'Fallback sentence'}
+            </span>
+          )}
         </div>
 
         <p className="mt-4 text-lg leading-relaxed text-white">{result.message}</p>
