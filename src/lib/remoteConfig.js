@@ -1,5 +1,5 @@
 import { fetchAndActivate, getRemoteConfig, getValue } from 'firebase/remote-config';
-import { app } from './firebase';
+import { app } from './firebaseCore';
 
 export const ENGINE_TONES = ['gentle', 'direct', 'tough'];
 

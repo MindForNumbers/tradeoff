@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { computeFacts, money, sanitizeLabel } from '../../src/lib/opportunityMath.js';
+import { computeFacts, fallbackMessage, money, sanitizeLabel } from '../../src/lib/opportunityMath.js';
+import { ARRIVAL, ARRIVAL_VALUES } from '../src/arrival.js';
 import { MSG_CLOSE, MSG_DECISION, PARAM } from '../src/messages.js';
 import { TEST_GOAL } from './testGoal.js';
+import { useRealityCheck } from './useRealityCheck.js';
 
 /* ---------- inputs (read once from the iframe URL) ---------- */
 
@@ -28,6 +30,9 @@ const label = (raw, max) => (raw && raw.trim() ? sanitizeLabel(raw, max) : '');
 const TOTAL = readTotal(params.get(PARAM.total));
 const STORE = label(params.get(PARAM.store), 60);
 const ITEM = label(params.get(PARAM.item), 120);
+const ARRIVED_VIA = ARRIVAL_VALUES.includes(params.get(PARAM.arrivedVia))
+  ? params.get(PARAM.arrivedVia)
+  : ARRIVAL.direct;
 const PARENT_ORIGIN = readParentOrigin(params.get(PARAM.parentOrigin));
 
 const FACTS =
@@ -43,7 +48,7 @@ const close = () => post({ type: MSG_CLOSE });
 
 /* ---------- accessibility helpers ---------- */
 
-const FOCUSABLE = 'button:not([disabled]), a[href], input:not([disabled]), [tabindex]:not([tabindex="-1"])';
+const FOCUSABLE = 'button:not([disabled]), summary, a[href], input:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 /** Keeps Tab and Shift+Tab inside the dialog, and closes it on Escape. */
 function useDialogKeys(ref, onEscape) {
@@ -84,6 +89,8 @@ export default function Overlay() {
   const primaryRef = useRef(null);
 
   useDialogKeys(dialogRef, close);
+  // Runs in the background; nothing below waits for it.
+  const engine = useRealityCheck({ facts: FACTS, store: STORE, item: ITEM, arrivedVia: ARRIVED_VIA });
 
   // Move focus into the dialog: the primary action, or Close on the confirmation.
   useEffect(() => {
@@ -136,7 +143,7 @@ export default function Overlay() {
             ) : view === 'saved' ? (
               <Saved primaryRef={primaryRef} onClose={close} />
             ) : (
-              <Decide primaryRef={primaryRef} onSave={handleSave} onBuy={handleBuy} />
+              <Decide primaryRef={primaryRef} engine={engine} onSave={handleSave} onBuy={handleBuy} />
             )}
           </div>
         </div>
@@ -145,7 +152,7 @@ export default function Overlay() {
   );
 }
 
-function Decide({ primaryRef, onSave, onBuy }) {
+function Decide({ primaryRef, engine, onSave, onBuy }) {
   return (
     <>
       <h1 id="tradeoff-title" className="mt-6 text-2xl font-semibold tracking-tight text-white">
@@ -172,18 +179,7 @@ function Decide({ primaryRef, onSave, onBuy }) {
         <Fact label="Still needed" value={money.format(FACTS.remaining)} />
       </dl>
 
-      <section
-        aria-labelledby="tradeoff-engine"
-        className="mt-4 rounded-2xl border border-dashed border-white/10 bg-zinc-950/40 p-4"
-      >
-        <h2 id="tradeoff-engine" className="flex items-center gap-2 text-xs font-medium text-zinc-400">
-          Opportunity Cost Engine
-          <span className="rounded-full border border-indigo-400/30 bg-indigo-500/10 px-2 py-0.5 text-[10px] font-medium text-indigo-300">
-            Hybrid AI
-          </span>
-        </h2>
-        <p className="mt-2 text-sm text-zinc-500">Your reality check will appear here.</p>
-      </section>
+      <EnginePanel engine={engine} />
 
       <div className="mt-6 flex flex-col gap-2.5 sm:flex-row-reverse">
         <button
@@ -249,6 +245,120 @@ function Unreadable({ primaryRef, onClose }) {
       >
         Close
       </button>
+    </div>
+  );
+}
+
+/* ---------- Opportunity Cost Engine area ---------- */
+
+const pill = 'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs';
+const quietPill = `${pill} border border-white/10 text-zinc-400`;
+
+function EnginePanel({ engine }) {
+  const loading = engine.status === 'loading';
+  return (
+    <section
+      aria-labelledby="tradeoff-engine"
+      aria-busy={loading}
+      className="mt-4 rounded-2xl border border-white/10 bg-zinc-950/40 p-4"
+    >
+      <h2 id="tradeoff-engine" className="flex items-center gap-2 text-xs font-medium text-zinc-400">
+        Opportunity Cost Engine
+        <span className="rounded-full border border-indigo-400/30 bg-indigo-500/10 px-2 py-0.5 text-[10px] font-medium text-indigo-300">
+          Hybrid AI
+        </span>
+      </h2>
+
+      {/* Announces the result when it arrives, without moving focus. */}
+      <div aria-live="polite" className="mt-3">
+        {loading && <EngineLoading />}
+        {engine.status === 'done' && <EngineResult result={engine.result} />}
+        {engine.status === 'offline' && <EngineOffline />}
+      </div>
+    </section>
+  );
+}
+
+function EngineLoading() {
+  return (
+    <div>
+      <div aria-hidden="true" className="space-y-2">
+        <div className="h-3 w-full rounded-full bg-white/10 motion-safe:animate-pulse" />
+        <div className="h-3 w-2/3 rounded-full bg-white/10 motion-safe:animate-pulse" />
+      </div>
+      <p className="mt-3 text-sm text-zinc-500">Calculating your reality check…</p>
+    </div>
+  );
+}
+
+function EngineResult({ result }) {
+  const onDevice = result.route === 'on-device';
+  return (
+    <div>
+      <div className="flex flex-wrap items-center gap-2">
+        <span
+          className={`${pill} font-semibold ${
+            onDevice ? 'bg-emerald-500/15 text-emerald-300' : 'bg-indigo-500/15 text-indigo-300'
+          }`}
+        >
+          <span aria-hidden="true" className={`h-1.5 w-1.5 rounded-full ${onDevice ? 'bg-emerald-400' : 'bg-indigo-400'}`} />
+          {onDevice ? 'On-device · Gemini Nano' : 'Cloud · Server Prompt Template'}
+        </span>
+        <span className={`${quietPill} tabular-nums`}>{result.latencyMs.toLocaleString()} ms</span>
+        {typeof result.validated === 'boolean' && (
+          <span
+            className={`${pill} border font-medium ${
+              result.validated
+                ? 'border-emerald-400/30 bg-emerald-500/10 text-emerald-300'
+                : 'border-amber-400/30 bg-amber-500/10 text-amber-300'
+            }`}
+          >
+            {result.validated ? 'Facts verified ✓' : 'Fallback sentence'}
+          </span>
+        )}
+      </div>
+
+      <p className="mt-3 text-base leading-relaxed text-white">{result.message}</p>
+
+      {onDevice ? (
+        <p className="mt-3 text-xs text-emerald-300">Nothing left this device.</p>
+      ) : (
+        <CloudPrivacyNote sentToCloud={result.sentToCloud} />
+      )}
+    </div>
+  );
+}
+
+function CloudPrivacyNote({ sentToCloud }) {
+  const entries = Object.entries(sentToCloud ?? {});
+  return (
+    <details className="group mt-3 text-xs text-zinc-500">
+      <summary
+        className={`cursor-pointer list-none rounded-md marker:hidden hover:text-zinc-300 [&::-webkit-details-marker]:hidden ${focusRing}`}
+      >
+        Only {entries.length} sanitized values were sent to the cloud.{' '}
+        <span className="text-zinc-400 underline decoration-dotted underline-offset-2 group-open:hidden">Show</span>
+        <span className="hidden text-zinc-400 underline decoration-dotted underline-offset-2 group-open:inline">Hide</span>
+      </summary>
+      <ul className="mt-2 space-y-1">
+        {entries.map(([key, value]) => (
+          <li key={key} className="flex justify-between gap-4">
+            <span className="font-mono text-zinc-500">{key}</span>
+            <span className="truncate text-zinc-300">{String(value)}</span>
+          </li>
+        ))}
+      </ul>
+      <p className="mt-2">Kept on this device: impulse score, item, store, time and how you arrived.</p>
+    </details>
+  );
+}
+
+function EngineOffline() {
+  return (
+    <div>
+      <span className={`${pill} border border-white/10 text-zinc-500`}>Offline</span>
+      <p className="mt-3 text-base leading-relaxed text-white">{fallbackMessage(FACTS)}</p>
+      <p className="mt-3 text-xs text-zinc-500">The AI couldn&apos;t be reached, so this was built on this device from the facts above.</p>
     </div>
   );
 }

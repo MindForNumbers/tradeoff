@@ -77,7 +77,14 @@ function contentScript() {
 }
 
 export default defineConfig({
+  // MODE === 'extension' switches firebaseCore.js to the App Check debug provider
+  // (reCAPTCHA can't run in an extension page). It's replaced at build time, so the
+  // dashboard build never contains that branch or the debug token.
+  mode: 'extension',
   root: path('./extension'),
+  // Read .env / .env.local from the project root (same values as the dashboard),
+  // not from extension/. Only VITE_* variables are exposed to the bundle.
+  envDir: path('./'),
   base: './', // relative asset URLs inside chrome-extension://<id>/
   publicDir: false, // the dashboard's public/ (demo store, icons) stays out of the extension
   plugins: [react(), tailwindcss(), contentScript(), copyManifest()],

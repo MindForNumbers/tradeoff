@@ -13,5 +13,6 @@ export const PARAM = {
   total: 'total',
   store: 'store',
   item: 'item',
+  arrivedVia: 'arrivedVia', // one of ARRIVAL_VALUES (arrival.js); private, on-device only
   parentOrigin: 'parentOrigin', // where the overlay posts its messages
 };

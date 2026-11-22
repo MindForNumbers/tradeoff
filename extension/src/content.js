@@ -1,3 +1,4 @@
+import { detectArrival } from './arrival.js';
 import { createOverlay } from './overlay.js';
 import { parsePrice } from './price.js';
 import { findStore } from './stores.js';
@@ -132,7 +133,13 @@ function watchCheckout(store, url) {
     },
   });
 
-  const showOverlay = () => overlay.open({ total, store: store.name, item: detectItem(store) });
+  const showOverlay = () =>
+    overlay.open({
+      total,
+      store: store.name,
+      item: detectItem(store),
+      arrivedVia: detectArrival(location.href, document.referrer),
+    });
 
   // Capture phase on window runs before the store's own click handlers.
   window.addEventListener(

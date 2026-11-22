@@ -51,13 +51,14 @@ export function createOverlay({ onDecision }) {
     }
   }
 
-  function open({ total, store, item }) {
+  function open({ total, store, item, arrivedVia }) {
     if (frame) return;
 
     const query = new URLSearchParams({
       [PARAM.total]: String(total),
       [PARAM.store]: store ?? '',
       [PARAM.item]: item ?? '',
+      [PARAM.arrivedVia]: arrivedVia ?? '',
       [PARAM.parentOrigin]: location.origin,
     });
 

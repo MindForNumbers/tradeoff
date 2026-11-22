@@ -36,3 +36,12 @@ export function computeFacts({ cartTotal, goal, monthlySavings }) {
     percentOfRemaining,
   };
 }
+
+/** Deterministic message built only from computed facts (used when the AI can't be trusted or reached). */
+export function fallbackMessage(facts) {
+  return (
+    `This ${money.format(facts.cartTotal)} purchase delays your ${facts.goalName} goal by ` +
+    `${facts.daysDelayed} days and uses ${facts.percentOfRemaining}% of what you still need. ` +
+    'Close the tab and wait 24 hours before deciding.'
+  );
+}

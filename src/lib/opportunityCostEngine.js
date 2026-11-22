@@ -5,9 +5,9 @@ import {
     GoogleAIBackend,
     InferenceMode,
   } from 'firebase/ai';
-  import { app } from './firebase';
+  import { app } from './firebaseCore';
   import { getEngineConfig } from './remoteConfig';
-  import { computeFacts, money, sanitizeLabel } from './opportunityMath';
+  import { computeFacts, fallbackMessage, money, sanitizeLabel } from './opportunityMath';
 
   // Re-exported so existing imports from this module keep working.
   export { computeFacts };
@@ -121,28 +121,57 @@ import {
     return deviceInitPromise;
   }
 
+  /** True if an error looks like Chrome refusing to start the model without a user gesture. */
+  export function isUserActivationError(err) {
+    for (let e = err, depth = 0; e && depth < 4; e = e.cause, depth += 1) {
+      if (e.name === 'NotAllowedError') return true;
+      if (/user (gesture|activation)|NotAllowedError/i.test(String(e.message ?? e))) return true;
+    }
+    return false;
+  }
+
   /**
    * Loads Gemini Nano into memory ahead of the first real request by sending one
-   * throwaway prompt. Safe to call repeatedly: once the preload has started, later
-   * calls return the same promise. If Nano is not 'available' yet, nothing is
-   * started, so a later call can try again. Never rejects.
+   * throwaway prompt. Safe to call repeatedly: while a preload is running, or after
+   * one succeeded, later calls return the same promise. If Nano is not 'available',
+   * or the preload fails, nothing is kept, so a later call can try again.
+   * Never rejects. Resolves with what happened:
+   *   { ok: true, ms }                                   Nano answered the throwaway prompt
+   *   { ok: false, reason: 'not-available', status }     availability was not 'available'
+   *   { ok: false, reason: 'busy' }                      another Nano generation is still running
+   *   { ok: false, reason: 'needs-user-activation', error, ms }
+   *   { ok: false, reason: 'error', error, ms }
    */
   export function preloadOnDevice() {
     if (preloadPromise) return preloadPromise;
     preloadInProgress = true;
     preloadPromise = (async () => {
       try {
-        if ((await getOnDeviceStatus()) !== 'available') {
+        const status = await getOnDeviceStatus();
+        if (status !== 'available') {
           preloadPromise = null;
-          return;
+          return { ok: false, reason: 'not-available', status };
+        }
+        if (onDeviceGenerationsInFlight > 0) {
+          preloadPromise = null; // a new prompt would only queue behind the running one
+          return { ok: false, reason: 'busy' };
         }
         const start = performance.now();
         try {
           await withTimeout(warmUpOnDevice(), ON_DEVICE_SETUP_TIMEOUT_MS, 'Gemini Nano setup');
           await withTimeout(generateOnDevice('Reply with OK.'), ON_DEVICE_SETUP_TIMEOUT_MS, 'Gemini Nano preload');
-          console.info(`[engine] Gemini Nano preloaded in ${elapsed(start)} ms`);
+          const ms = elapsed(start);
+          console.info(`[engine] Gemini Nano preloaded in ${ms} ms`);
+          return { ok: true, ms };
         } catch (err) {
           console.info('[engine] Gemini Nano preload skipped:', err?.message ?? err);
+          preloadPromise = null; // allow a retry, e.g. after a user gesture
+          return {
+            ok: false,
+            reason: isUserActivationError(err) ? 'needs-user-activation' : 'error',
+            error: String(err?.message ?? err),
+            ms: elapsed(start),
+          };
         }
       } finally {
         preloadInProgress = false;
@@ -191,15 +220,6 @@ import {
     const days = new RegExp(`(?<![\\d.,])${facts.daysDelayed}(?![\\d]|[.,]\\d)`);
     if (!days.test(message)) return false;
     return new RegExp(escapeRegExp(facts.goalName), 'i').test(message);
-  }
-
-  /** Deterministic message built only from computed facts. */
-  function fallbackMessage(facts) {
-    return (
-      `This ${money.format(facts.cartTotal)} purchase delays your ${facts.goalName} goal by ` +
-      `${facts.daysDelayed} days and uses ${facts.percentOfRemaining}% of what you still need. ` +
-      'Close the tab and wait 24 hours before deciding.'
-    );
   }
 
   /** Keeps the AI message if it passes validation, otherwise swaps in the fallback. */
