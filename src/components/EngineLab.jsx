@@ -73,14 +73,10 @@ export default function EngineLab({ goals, loading }) {
     refreshStatus();
   }, [refreshStatus]);
 
-  // Keep the selected goal valid as goals change.
-  useEffect(() => {
-    if (!eligibleGoals.some((g) => g.id === goalId)) {
-      setGoalId(eligibleGoals[0]?.id ?? '');
-    }
-  }, [eligibleGoals, goalId]);
-
-  const selectedGoal = eligibleGoals.find((g) => g.id === goalId);
+  // Keep the selected goal valid as goals change: use the picked goal while it is
+  // still eligible, otherwise the first eligible one. Derived during render, so no effect.
+  const selectedGoal = eligibleGoals.find((g) => g.id === goalId) ?? eligibleGoals[0];
+  const selectedGoalId = selectedGoal?.id ?? '';
 
   function handleRun(e) {
     e.preventDefault();
@@ -162,7 +158,7 @@ export default function EngineLab({ goals, loading }) {
               <label htmlFor="engineGoal" className="mb-1.5 block text-xs font-medium text-zinc-400">Goal</label>
               <select
                 id="engineGoal"
-                value={goalId}
+                value={selectedGoalId}
                 onChange={(e) => setGoalId(e.target.value)}
                 className={inputClass}
               >

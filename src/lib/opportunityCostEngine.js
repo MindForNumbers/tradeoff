@@ -327,7 +327,7 @@ import {
     const config = await getEngineConfig();
     const configMs = elapsed(startedAt);
     const facts = computeFacts({ cartTotal, goal, monthlySavings });
-    let fallbackReason = null;
+    let fallbackReason; // every branch below sets it before it is read
   
     if (forceCloud) {
       fallbackReason = 'Cloud route forced for testing.';
