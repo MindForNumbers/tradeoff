@@ -16,5 +16,11 @@
       "js": ["content.js"],
       "run_at": "document_idle"
     }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": ["overlay.html", "assets/*"],
+      "matches": ["http://localhost:5173/*", "https://www.amazon.com/*"]
+    }
   ]
 }

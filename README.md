@@ -17,7 +17,7 @@ If you are developing a production application, we recommend using TypeScript wi
 
 ## Chrome extension (in progress)
 
-The TradeOff Chrome extension lives in `extension/` and is built separately from the dashboard. Right now it only detects checkout pages, reads the cart total and shows a small "TradeOff is watching this checkout" pill. It doesn't use Firebase yet.
+The TradeOff Chrome extension lives in `extension/` and is built separately from the dashboard. On checkout pages it reads the cart total and shows a "Before you buy…" overlay with the opportunity-cost facts for a hard-coded test goal, and it pauses clicks on the place-order button until you choose "Save for 24 hours" or "Ignore & Buy". It doesn't use Firebase yet.
 
 **Build it**
 
@@ -40,4 +40,4 @@ Start the dev server with `npm run dev`, then open:
 - http://localhost:5173/demo-store/checkout.html: the checkout page ($249.99)
 - http://localhost:5173/demo-store/checkout.html?total=1249.50: the checkout page with a different total
 
-On the checkout page, the pill appears in the bottom-right corner and the page's DevTools console logs `[TradeOff] checkout detected { total, store, url }`. The extension also runs on Amazon cart and checkout pages, but its Amazon selectors haven't been tested yet.
+On the checkout page, the overlay opens and the page's DevTools console logs `[TradeOff] checkout detected { total, store, url }`. After "Ignore & Buy", "Place your order" goes through; until then, clicking it reopens the overlay. The extension also runs on Amazon cart and checkout pages, but its Amazon selectors haven't been tested yet.

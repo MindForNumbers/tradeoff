@@ -1,0 +1,38 @@
+/*
+ * Opportunity-cost math, shared by the dashboard's engine and the Chrome extension.
+ * Pure functions only: no Firebase or browser-extension imports, so it can be
+ * bundled anywhere.
+ */
+
+export const DAYS_PER_MONTH = 30.44;
+
+export const money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
+
+/** Goal names are user input: keep them a short, single-line label. */
+export function sanitizeLabel(value, max = 80) {
+  return String(value ?? '')
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/[{}<>`]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, max) || 'your goal';
+}
+
+/* ---------- the numbers (never left to the model) ---------- */
+
+export function computeFacts({ cartTotal, goal, monthlySavings }) {
+  const target = Number(goal?.goalTarget) || 0;
+  const current = Number(goal?.goalCurrent) || 0;
+  const remaining = Math.max(0, Math.round((target - current) * 100) / 100);
+  const dailySavings = monthlySavings / DAYS_PER_MONTH;
+  const daysDelayed = Math.max(1, Math.ceil(cartTotal / dailySavings));
+  const percentOfRemaining = remaining > 0 ? Math.min(999, Math.round((cartTotal / remaining) * 100)) : 0;
+
+  return {
+    cartTotal,
+    goalName: sanitizeLabel(goal?.goalName),
+    remaining,
+    daysDelayed,
+    percentOfRemaining,
+  };
+}

@@ -1,11 +1,22 @@
-import { formatPrice, parsePrice } from './price.js';
-import { showPill } from './pill.js';
+import { createOverlay } from './overlay.js';
+import { parsePrice } from './price.js';
 import { findStore } from './stores.js';
 
 const LOG = '[TradeOff]';
 const RUN_MARKER = 'tradeoffRan'; // data-tradeoff-ran on <html>
 const DETECT_TIMEOUT_MS = 10_000;
 const RETRY_THROTTLE_MS = 250;
+
+/* ---------- reading the page ---------- */
+
+/** querySelectorAll that treats an invalid selector as "no match" instead of throwing. */
+function queryAll(selector) {
+  try {
+    return [...document.querySelectorAll(selector)];
+  } catch {
+    return [];
+  }
+}
 
 /** Reads a price from an element: an explicit data-order-total value first, then its text. */
 function priceFromElement(el) {
@@ -15,12 +26,7 @@ function priceFromElement(el) {
 
 function totalFromSelectors(selectors) {
   for (const selector of selectors) {
-    let el;
-    try {
-      el = document.querySelector(selector);
-    } catch {
-      continue; // an invalid selector should never break detection
-    }
+    const [el] = queryAll(selector);
     const total = el && priceFromElement(el);
     if (total) return total;
   }
@@ -52,6 +58,32 @@ function totalFromOrderTotalLabel() {
 
 function detectTotal(store) {
   return totalFromSelectors(store.totalSelectors) ?? totalFromOrderTotalLabel();
+}
+
+/** First item title on the page, plus "+ N more" when there are several. */
+function detectItem(store) {
+  for (const selector of store.itemSelectors) {
+    const titles = queryAll(selector)
+      .map((el) => el.textContent.replace(/\s+/g, ' ').trim())
+      .filter(Boolean);
+    if (titles.length === 1) return titles[0];
+    if (titles.length > 1) return `${titles[0]} + ${titles.length - 1} more`;
+  }
+  return '';
+}
+
+/** The place-order button (or its wrapper) that a click landed in, if any. */
+function placeOrderTarget(target, store) {
+  if (!(target instanceof Element)) return null;
+  for (const selector of store.placeOrderSelectors) {
+    try {
+      const hit = target.closest(selector);
+      if (hit) return hit;
+    } catch {
+      // invalid selector: skip it
+    }
+  }
+  return null;
 }
 
 /**
@@ -86,7 +118,53 @@ function waitForTotal(store) {
   });
 }
 
-async function main() {
+/* ---------- checkout flow ---------- */
+
+function watchCheckout(store, url) {
+  let total = null;
+  let decision = null; // null until the user picks: 'save' | 'buy'
+
+  const overlay = createOverlay({
+    onDecision(choice) {
+      decision = choice;
+      console.info(`${LOG} decision`, { decision: choice, total, store: store.name });
+      if (choice === 'buy') overlay.close(); // 'save' keeps it open for the confirmation
+    },
+  });
+
+  const showOverlay = () => overlay.open({ total, store: store.name, item: detectItem(store) });
+
+  // Capture phase on window runs before the store's own click handlers.
+  window.addEventListener(
+    'click',
+    (event) => {
+      if (decision === 'buy') return; // after "Ignore & Buy", let place-order clicks through
+      const button = placeOrderTarget(event.target, store);
+      if (!button) return;
+
+      total = detectTotal(store) ?? total; // the total may have changed since load
+      if (!total) return; // without a total there are no facts to show: never block checkout
+
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      console.info(`${LOG} place-order click intercepted`, { total, store: store.name });
+      showOverlay();
+    },
+    true
+  );
+
+  waitForTotal(store).then((found) => {
+    if (!found) {
+      console.warn(`${LOG} cart total detection failed`, { url: url.href });
+      return;
+    }
+    total = found;
+    console.info(`${LOG} checkout detected`, { total, store: store.name, url: url.href });
+    if (decision === null) showOverlay(); // no-op if a click already opened it
+  });
+}
+
+function main() {
   // Don't run twice on the same page (e.g. if the script is injected again).
   const html = document.documentElement;
   if (html.dataset[RUN_MARKER] === location.href) return;
@@ -99,18 +177,13 @@ async function main() {
   const pageType = store.pageType(url);
   if (pageType === 'product') {
     console.info(`${LOG} product page detected`, { store: store.name, url: url.href });
-    return;
+  } else if (pageType === 'checkout') {
+    watchCheckout(store, url);
   }
-  if (pageType !== 'checkout') return;
-
-  const total = await waitForTotal(store);
-  if (!total) {
-    console.warn(`${LOG} cart total detection failed`, { url: url.href });
-    return;
-  }
-
-  console.info(`${LOG} checkout detected`, { total, store: store.name, url: url.href });
-  showPill(`TradeOff is watching this checkout · ${formatPrice(total)}`);
 }
 
-main().catch((err) => console.warn(`${LOG} content script error`, err));
+try {
+  main();
+} catch (err) {
+  console.warn(`${LOG} content script error`, err);
+}

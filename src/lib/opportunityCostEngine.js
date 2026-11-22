@@ -7,6 +7,10 @@ import {
   } from 'firebase/ai';
   import { app } from './firebase';
   import { getEngineConfig } from './remoteConfig';
+  import { computeFacts, money, sanitizeLabel } from './opportunityMath';
+
+  // Re-exported so existing imports from this module keep working.
+  export { computeFacts };
   
   /*
    * The Opportunity Cost Engine
@@ -24,9 +28,6 @@ import {
   const ON_DEVICE_SETUP_TIMEOUT_MS = 30_000; // initializing (or loading) Gemini Nano
   const ON_DEVICE_TIMEOUT_MS = 6_000; // waiting for a Nano answer before falling back to the cloud
   const CLOUD_TIMEOUT_MS = 60_000;
-  const DAYS_PER_MONTH = 30.44;
-  
-  const money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
   
   const TONE_GUIDE = {
     gentle: 'warm and encouraging, like a supportive friend',
@@ -162,16 +163,6 @@ import {
   
   const elapsed = (start) => Math.round(performance.now() - start);
   
-  /** Goal names are user input: keep them a short, single-line label. */
-  function sanitizeLabel(value, max = 80) {
-    return String(value ?? '')
-      .replace(/[\r\n\t]+/g, ' ')
-      .replace(/[{}<>`]/g, '')
-      .replace(/\s+/g, ' ')
-      .trim()
-      .slice(0, max) || 'your goal';
-  }
-  
   /** Plain text, no markdown or wrapping quotes, at most two sentences. */
   function cleanMessage(text) {
     const flat = String(text ?? '')
@@ -224,25 +215,6 @@ import {
     if (score >= 70) return 'high';
     if (score >= 40) return 'medium';
     return 'low';
-  }
-  
-  /* ---------- the numbers (never left to the model) ---------- */
-  
-  export function computeFacts({ cartTotal, goal, monthlySavings }) {
-    const target = Number(goal?.goalTarget) || 0;
-    const current = Number(goal?.goalCurrent) || 0;
-    const remaining = Math.max(0, Math.round((target - current) * 100) / 100);
-    const dailySavings = monthlySavings / DAYS_PER_MONTH;
-    const daysDelayed = Math.max(1, Math.ceil(cartTotal / dailySavings));
-    const percentOfRemaining = remaining > 0 ? Math.min(999, Math.round((cartTotal / remaining) * 100)) : 0;
-  
-    return {
-      cartTotal,
-      goalName: sanitizeLabel(goal?.goalName),
-      remaining,
-      daysDelayed,
-      percentOfRemaining,
-    };
   }
   
   /* ---------- prompts ---------- */

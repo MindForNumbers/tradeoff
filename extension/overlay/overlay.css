@@ -1,0 +1,34 @@
+/* Only scan the overlay's own files for class names (not the whole repo). */
+@import "tailwindcss" source("./");
+
+@theme {
+  --animate-backdrop-in: backdrop-in 200ms ease-out both;
+  --animate-dialog-in: dialog-in 240ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+
+  @keyframes backdrop-in {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+  @keyframes dialog-in {
+    from { opacity: 0; transform: translateY(12px) scale(0.98); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+  }
+}
+
+/*
+ * The overlay is a full-viewport iframe on top of the store page, so the page
+ * itself must stay transparent. Don't set color-scheme here: if it differs from
+ * the store page's, Chrome paints an opaque background behind the iframe.
+ */
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  background: transparent;
+}
+
+body {
+  @apply text-zinc-100 antialiased;
+  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}

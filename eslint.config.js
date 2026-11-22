@@ -20,7 +20,7 @@ export default defineConfig([
   },
   {
     // Chrome extension source: allow the chrome.* extension APIs.
-    files: ['extension/**/*.js'],
+    files: ['extension/**/*.{js,jsx}'],
     languageOptions: {
       globals: { ...globals.browser, ...globals.webextensions },
     },

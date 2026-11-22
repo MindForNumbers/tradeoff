@@ -1,16 +1,24 @@
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { defineConfig } from 'vite'
+import react from '@vitejs/plugin-react'
+import tailwindcss from '@tailwindcss/vite'
+import { build, defineConfig } from 'vite'
 
 // Builds the Chrome extension (separate from the dashboard app in vite.config.js).
 //   npm run build:extension   -> extension-dist/
 //   npm run watch:extension   -> rebuilds on change
-// Content scripts can't be ES modules, so the content script is built as a single
-// classic IIFE file, and manifest.json is copied next to it.
+//
+// Output:
+//   overlay.html + assets/   the overlay page (React + Tailwind), built as a normal Vite page
+//   content.js               the content script, built as ONE classic IIFE file (content
+//                            scripts can't be ES modules) by a nested build, see contentScript()
+//   manifest.json            copied from extension/manifest.json
 
-const manifestPath = fileURLToPath(new URL('./extension/manifest.json', import.meta.url))
+const path = (p) => fileURLToPath(new URL(p, import.meta.url))
+const TARGET = 'chrome120'
 
 function copyManifest() {
+  const manifestPath = path('./extension/manifest.json')
   return {
     name: 'tradeoff-copy-manifest',
     buildStart() {
@@ -27,19 +35,58 @@ function copyManifest() {
   }
 }
 
+/**
+ * Builds extension/src/content.js as a single IIFE with a nested Vite build and
+ * emits it as content.js. Its source files are added to the watch list, so
+ * watch mode rebuilds it when they change.
+ */
+function contentScript() {
+  let code = ''
+  return {
+    name: 'tradeoff-content-script',
+    async buildStart() {
+      const result = await build({
+        configFile: false,
+        logLevel: 'warn',
+        publicDir: false,
+        build: {
+          write: false,
+          emptyOutDir: false,
+          target: TARGET,
+          minify: false, // readable output while the extension is in development
+          lib: {
+            entry: path('./extension/src/content.js'),
+            formats: ['iife'],
+            name: 'TradeOffContent',
+            fileName: () => 'content.js',
+          },
+        },
+      })
+      const outputs = (Array.isArray(result) ? result : [result]).flatMap((r) => r.output)
+      const chunk = outputs.find((file) => file.type === 'chunk' && file.isEntry)
+      if (!chunk) this.error('Content script build produced no entry chunk')
+      code = chunk.code
+      for (const id of chunk.moduleIds ?? Object.keys(chunk.modules ?? {})) {
+        if (!id.startsWith('\0')) this.addWatchFile(id)
+      }
+    },
+    generateBundle() {
+      this.emitFile({ type: 'asset', fileName: 'content.js', source: code })
+    },
+  }
+}
+
 export default defineConfig({
-  publicDir: false, // don't copy the dashboard's public/ (demo store, icons) into the extension
-  plugins: [copyManifest()],
+  root: path('./extension'),
+  base: './', // relative asset URLs inside chrome-extension://<id>/
+  publicDir: false, // the dashboard's public/ (demo store, icons) stays out of the extension
+  plugins: [react(), tailwindcss(), contentScript(), copyManifest()],
   build: {
-    outDir: 'extension-dist',
+    outDir: path('./extension-dist'),
     emptyOutDir: true,
-    target: 'chrome120',
-    minify: false, // readable output while the extension is in development
-    lib: {
-      entry: fileURLToPath(new URL('./extension/src/content.js', import.meta.url)),
-      formats: ['iife'],
-      name: 'TradeOffContent',
-      fileName: () => 'content.js',
+    target: TARGET,
+    rolldownOptions: {
+      input: { overlay: path('./extension/overlay.html') },
     },
   },
 })
