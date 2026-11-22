@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { computeFacts, fallbackMessage, money, sanitizeLabel } from '../../src/lib/opportunityMath.js';
 import { ARRIVAL, ARRIVAL_VALUES } from '../src/arrival.js';
 import { MSG_CLOSE, MSG_DECISION, PARAM } from '../src/messages.js';
+import { recordDecision } from './recordDecision.js';
 import { useRealityCheck } from './useRealityCheck.js';
 import { useSelectedGoal, useUserContext } from './useUserContext.js';
 
@@ -80,7 +81,6 @@ const focusRing =
 /* ---------- UI ---------- */
 
 export default function Overlay() {
-  const [view, setView] = useState('decide'); // 'decide' | 'saved'
   const dialogRef = useRef(null);
   const primaryRef = useRef(null);
 
@@ -97,10 +97,10 @@ export default function Overlay() {
   // Runs in the background; nothing below waits for it.
   const engine = useRealityCheck({ facts, goal, monthlySavings, store: STORE, item: ITEM, arrivedVia: ARRIVED_VIA });
 
-  // Move focus into the dialog: the primary action, or Close on the confirmation.
+  // Move focus into the dialog's primary action.
   useEffect(() => {
     primaryRef.current?.focus();
-  }, [view]);
+  }, []);
 
   // The content script focuses the iframe after it loads, which resets focus inside
   // it to <body>. When this window gains focus, put focus back inside the dialog.
@@ -112,13 +112,15 @@ export default function Overlay() {
     return () => window.removeEventListener('focus', onWindowFocus);
   }, []);
 
-  function handleSave() {
-    post({ type: MSG_DECISION, decision: 'save' });
-    setView('saved');
-  }
-
-  function handleBuy() {
-    post({ type: MSG_DECISION, decision: 'buy' }); // the content script removes the overlay
+  // Both buttons act instantly. When signed in, the choice is also sent off to be
+  // saved (fire and forget: a failed write never blocks checkout or "Save").
+  function decide(choice) {
+    if (user.status === 'ready') {
+      recordDecision({ choice, total: TOTAL, store: STORE, item: ITEM, goal, facts, engine });
+    }
+    // 'save': the content script closes the overlay and shows "Saved $X toward …".
+    // 'buy': it closes the overlay and lets the order through.
+    post({ type: MSG_DECISION, decision: choice, ...(choice === 'save' && facts ? { goalName: facts.goalName } : {}) });
   }
 
   return (
@@ -145,8 +147,6 @@ export default function Overlay() {
 
             {!TOTAL ? (
               <Unreadable primaryRef={primaryRef} onClose={close} />
-            ) : view === 'saved' ? (
-              <Saved primaryRef={primaryRef} goalName={facts?.goalName} onClose={close} />
             ) : (
               <Decide
                 primaryRef={primaryRef}
@@ -155,8 +155,8 @@ export default function Overlay() {
                 onSelectGoal={selectGoal}
                 facts={facts}
                 engine={engine}
-                onSave={handleSave}
-                onBuy={handleBuy}
+                onSave={() => decide('save')}
+                onBuy={() => decide('buy')}
               />
             )}
           </div>
@@ -227,6 +227,9 @@ function Decide({ primaryRef, user, goal, onSelectGoal, facts, engine, onSave, o
         </button>
       </div>
 
+      {user.status === 'signed-out' && (
+        <p className="mt-4 text-center text-xs text-zinc-500">Sign in to track what you save.</p>
+      )}
       {user.status === 'ready' && (
         <p className="mt-4 text-center text-xs text-zinc-500">
           Signed in as <span className="text-zinc-400">{user.context.user.displayName}</span> ·{' '}
@@ -331,32 +334,6 @@ function NoGoals() {
       <p className="text-sm text-zinc-300">You don&apos;t have an unfinished goal yet.</p>
       <p className="mt-1 text-sm text-zinc-400">Add one in the TradeOff dashboard to see what purchases cost you.</p>
     </section>
-  );
-}
-
-function Saved({ primaryRef, goalName, onClose }) {
-  return (
-    <div role="status" className="mt-6">
-      <div className="grid h-11 w-11 place-items-center rounded-full bg-emerald-500/15 text-emerald-300">
-        <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <path d="M5 12l5 5L19 7" />
-        </svg>
-      </div>
-      <h1 id="tradeoff-title" className="mt-4 text-xl font-semibold tracking-tight text-white">
-        Nice. {money.format(TOTAL)} {goalName ? <>stays with your {goalName} goal.</> : 'stays in your pocket.'}
-      </h1>
-      <p id="tradeoff-summary" className="mt-2 text-sm text-zinc-400">
-        Come back in 24 hours if you still want it.
-      </p>
-      <button
-        ref={primaryRef}
-        type="button"
-        onClick={onClose}
-        className={`mt-6 w-full rounded-xl bg-emerald-500 px-4 py-3 text-sm font-semibold text-zinc-950 transition-colors hover:bg-emerald-400 ${focusRing}`}
-      >
-        Close
-      </button>
-    </div>
   );
 }
 

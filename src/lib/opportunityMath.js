@@ -11,14 +11,19 @@ export const DEFAULT_MONTHLY_SAVINGS = 500;
 
 export const money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
 
-/** Goal names are user input: keep them a short, single-line label. */
-export function sanitizeLabel(value, max = 80) {
+/** Page and user text: a short, single-line string with no markup characters. May be ''. */
+export function sanitizeText(value, max = 80) {
   return String(value ?? '')
     .replace(/[\r\n\t]+/g, ' ')
     .replace(/[{}<>`]/g, '')
     .replace(/\s+/g, ' ')
     .trim()
-    .slice(0, max) || 'your goal';
+    .slice(0, max);
+}
+
+/** Goal names are user input: keep them a short, single-line label. */
+export function sanitizeLabel(value, max = 80) {
+  return sanitizeText(value, max) || 'your goal';
 }
 
 /* ---------- the numbers (never left to the model) ---------- */

@@ -3,6 +3,7 @@ import { MSG_WARM } from './messages.js';
 import { createOverlay } from './overlay.js';
 import { parsePrice } from './price.js';
 import { findStore } from './stores.js';
+import { hideSavedToast, showSavedToast } from './toast.js';
 
 const LOG = '[TradeOff]';
 const RUN_MARKER = 'tradeoffRan'; // data-tradeoff-ran on <html>
@@ -146,20 +147,24 @@ function watchCheckout(store, url) {
   let decision = null; // null until the user picks: 'save' | 'buy'
 
   const overlay = createOverlay({
-    onDecision(choice) {
+    onDecision(choice, { goalName }) {
       decision = choice;
       console.info(`${LOG} decision`, { decision: choice, total, store: store.name });
-      if (choice === 'buy') overlay.close(); // 'save' keeps it open for the confirmation
+      overlay.close();
+      // "Save for 24 hours": the order stays unplaced (place-order clicks reopen the overlay).
+      if (choice === 'save') showSavedToast({ total, goalName });
     },
   });
 
-  const showOverlay = () =>
+  const showOverlay = () => {
+    hideSavedToast();
     overlay.open({
       total,
       store: store.name,
       item: detectItem(store),
       arrivedVia: detectArrival(location.href, document.referrer),
     });
+  };
 
   // Capture phase on window runs before the store's own click handlers.
   window.addEventListener(

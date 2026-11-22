@@ -1,0 +1,63 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isOwner(uid) {
+      return request.auth != null && request.auth.uid == uid;
+    }
+
+    function validGoal(d) {
+      return d.keys().hasOnly(['goalName', 'goalType', 'goalTarget', 'goalCurrent', 'createdAt', 'updatedAt'])
+        && d.goalName is string && d.goalName.size() > 0 && d.goalName.size() <= 80
+        && d.goalType in ['savings', 'trip', 'investment']
+        && d.goalTarget is number && d.goalTarget > 0 && d.goalTarget <= 1000000000
+        && d.goalCurrent is number && d.goalCurrent >= 0 && d.goalCurrent <= 1000000000;
+    }
+
+    // A checkout decision from the Chrome extension (users/{uid}/intercepts/{id}).
+    // No impulse or browsing signals: only these fields are allowed.
+    function validIntercept(d) {
+      return d.keys().hasAll(['decision', 'amount', 'goalId', 'goalName', 'store', 'itemName', 'route',
+                              'validated', 'daysDelayed', 'percentOfRemaining', 'createdAt'])
+        && d.keys().hasOnly(['decision', 'amount', 'goalId', 'goalName', 'store', 'itemName', 'route',
+                             'validated', 'daysDelayed', 'percentOfRemaining', 'createdAt', 'revisitAfter'])
+        && d.decision in ['saved', 'bought']
+        && d.amount is number && d.amount > 0 && d.amount <= 1000000000
+        // goalId and goalName are both set, or both null (no goal yet)
+        && ((d.goalId == null && d.goalName == null)
+            || (d.goalId is string && d.goalId.size() > 0 && d.goalId.size() <= 200
+                && d.goalName is string && d.goalName.size() <= 200))
+        && d.store is string && d.store.size() <= 120
+        && d.itemName is string && d.itemName.size() <= 200
+        && d.route in ['on-device', 'cloud', 'fallback']
+        && d.validated is bool
+        && (d.daysDelayed == null || (d.daysDelayed is int && d.daysDelayed >= 0 && d.daysDelayed <= 1000000))
+        && (d.percentOfRemaining == null
+            || (d.percentOfRemaining is number && d.percentOfRemaining >= 0 && d.percentOfRemaining <= 1000000))
+        && d.createdAt == request.time
+        // "Save for 24 hours": revisitAfter is about 24 h from now (an hour either way for clock skew).
+        // "Ignore & Buy" has no revisitAfter.
+        && (d.decision == 'saved'
+            ? ('revisitAfter' in d && d.revisitAfter is timestamp
+               && d.revisitAfter > request.time + duration.value(23, 'h')
+               && d.revisitAfter < request.time + duration.value(25, 'h'))
+            : !('revisitAfter' in d));
+    }
+
+    match /users/{uid} {
+      // The user's own document (monthlySavings).
+      allow read, write: if isOwner(uid);
+
+      match /goals/{goalId} {
+        allow read, delete: if isOwner(uid);
+        allow create, update: if isOwner(uid) && validGoal(request.resource.data);
+      }
+
+      // Decisions are a log: create and delete only, never updated.
+      match /intercepts/{interceptId} {
+        allow read, delete: if isOwner(uid);
+        allow create: if isOwner(uid) && validIntercept(request.resource.data);
+      }
+    }
+  }
+}

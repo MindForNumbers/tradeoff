@@ -3,6 +3,7 @@ import { signInWithPopup, signOut } from 'firebase/auth';
 import { auth, googleProvider } from '../lib/firebase';
 import { useAuth } from '../hooks/useAuth';
 import { GOAL_TYPES, createGoal, deleteGoal, subscribeToGoals } from '../lib/goals';
+import { subscribeToRecentDecisions, subscribeToSavedTotal } from '../lib/intercepts';
 import { DEFAULT_MONTHLY_SAVINGS } from '../lib/opportunityMath';
 import { saveMonthlySavings, subscribeToSettings } from '../lib/userSettings';
 import EngineLab from './EngineLab';
@@ -204,6 +205,34 @@ function DashboardView({ user }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [settings, setSettings] = useState({ loading: true, monthlySavings: null });
+  const [savings, setSavings] = useState({ loading: true, total: 0, count: 0 });
+  const [recent, setRecent] = useState({ loading: true, items: [] });
+
+  // Decisions saved by the Chrome extension (users/{uid}/intercepts), live.
+  useEffect(
+    () =>
+      subscribeToSavedTotal(
+        user.uid,
+        (data) => setSavings({ loading: false, ...data }),
+        (err) => {
+          setError(friendlyFirestoreError(err));
+          setSavings((s) => ({ ...s, loading: false }));
+        }
+      ),
+    [user.uid]
+  );
+  useEffect(
+    () =>
+      subscribeToRecentDecisions(
+        user.uid,
+        (items) => setRecent({ loading: false, items }),
+        (err) => {
+          setError(friendlyFirestoreError(err));
+          setRecent((r) => ({ ...r, loading: false }));
+        }
+      ),
+    [user.uid]
+  );
 
   useEffect(
     () =>
@@ -265,9 +294,9 @@ function DashboardView({ user }) {
           </div>
         )}
 
-        <TotalSavedCard stats={stats} loading={loading} />
+        <TotalSavedCard savings={savings} stats={stats} loading={loading} />
 
-        <div className="mt-6 grid gap-6 lg:grid-cols-5">
+        <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-5">
           <div className="space-y-6 lg:col-span-2">
             <GoalForm uid={user.uid} />
             <MonthlySavingsCard key={settings.loading ? 'loading' : 'loaded'} uid={user.uid} settings={settings} />
@@ -275,6 +304,10 @@ function DashboardView({ user }) {
           <div className="lg:col-span-3">
             <GoalList uid={user.uid} goals={goals} loading={loading} onError={setError} />
           </div>
+        </div>
+
+        <div className="mt-6">
+          <RecentDecisions recent={recent} />
         </div>
 
         <div className="mt-6">
@@ -323,7 +356,7 @@ function Header({ user }) {
   );
 }
 
-function TotalSavedCard({ stats, loading }) {
+function TotalSavedCard({ savings, stats, loading }) {
   return (
     <section className="relative overflow-hidden rounded-3xl border border-emerald-400/20 bg-linear-to-br from-emerald-500/15 via-zinc-900/80 to-zinc-900/80 p-8 shadow-2xl shadow-emerald-950/40 backdrop-blur-xl">
       <div aria-hidden="true" className="absolute -right-16 -top-16 h-56 w-56 rounded-full bg-emerald-400/10 blur-2xl" />
@@ -334,28 +367,155 @@ function TotalSavedCard({ stats, loading }) {
             <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 shadow-[0_0_8px] shadow-emerald-400" />
             Total Money Saved
           </p>
-          {loading ? (
+          {savings.loading ? (
             <div className="mt-3 h-14 w-64 animate-pulse rounded-xl bg-white/5" />
           ) : (
             <p className="mt-2 text-5xl font-semibold tracking-tight text-white tabular-nums md:text-6xl">
-              {formatMoney(stats.saved)}
+              {formatMoney(savings.total)}
             </p>
           )}
           <p className="mt-2 text-sm text-zinc-400">
-            {stats.target > 0
-              ? `of ${formatMoney(stats.target)} across all goals`
-              : 'Add your first goal to start tracking'}
+            {savings.loading
+              ? 'Loading your decisions…'
+              : savings.count > 0
+                ? `From ${savings.count} ${savings.count === 1 ? 'purchase' : 'purchases'} you saved instead of buying`
+                : 'Choose "Save for 24 hours" at a checkout to start counting'}
           </p>
         </div>
 
         <dl className="grid grid-cols-3 gap-3 md:w-96">
+          <Stat label="Saves" value={savings.loading ? '–' : savings.count} />
           <Stat label="Goals" value={stats.count} />
-          <Stat label="Completed" value={stats.completed} />
-          <Stat label="Progress" value={`${Math.round(stats.progress)}%`} />
+          <Stat label="Goal progress" value={`${Math.round(stats.progress)}%`} />
         </dl>
       </div>
 
-      <ProgressBar value={stats.progress} className="relative mt-8 h-2.5" />
+      <div className="relative mt-8">
+        <ProgressBar value={stats.progress} className="h-2.5" />
+        <p className="mt-2 text-xs text-zinc-500">
+          {loading
+            ? 'Loading goals…'
+            : stats.target > 0
+              ? `Goals: ${formatMoney(stats.saved)} of ${formatMoney(stats.target)} put aside`
+              : 'Add your first goal to start tracking'}
+        </p>
+      </div>
+    </section>
+  );
+}
+
+/* ---------- recent decisions ---------- */
+
+const ROUTE_UI = {
+  'on-device': { label: 'On-device', className: 'border-emerald-400/25 text-emerald-300' },
+  cloud: { label: 'Cloud', className: 'border-indigo-400/25 text-indigo-300' },
+  fallback: { label: 'Fallback', className: 'border-white/10 text-zinc-400' },
+};
+
+const relativeFormat = new Intl.RelativeTimeFormat('en', { numeric: 'auto' });
+const UNITS = [
+  ['year', 365 * 24 * 3600],
+  ['month', 30 * 24 * 3600],
+  ['week', 7 * 24 * 3600],
+  ['day', 24 * 3600],
+  ['hour', 3600],
+  ['minute', 60],
+];
+
+function relativeTime(date, now) {
+  if (!date) return 'just now';
+  const seconds = Math.round((date.getTime() - now) / 1000);
+  if (Math.abs(seconds) < 45) return 'just now';
+  for (const [unit, size] of UNITS) {
+    if (Math.abs(seconds) >= size || unit === 'minute') return relativeFormat.format(Math.round(seconds / size), unit);
+  }
+  return 'just now';
+}
+
+/** Re-renders every minute so relative times stay fresh. */
+function useNow(intervalMs = 60_000) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), intervalMs);
+    return () => clearInterval(t);
+  }, [intervalMs]);
+  return now;
+}
+
+function RecentDecisions({ recent }) {
+  const now = useNow();
+  return (
+    <section
+      aria-labelledby="recent-decisions"
+      className="rounded-3xl border border-white/10 bg-zinc-900/60 p-6 backdrop-blur-xl"
+    >
+      <div className="flex items-baseline justify-between gap-4">
+        <h2 id="recent-decisions" className="text-lg font-semibold text-white">Recent decisions</h2>
+        <p className="text-xs text-zinc-500">From the TradeOff extension</p>
+      </div>
+
+      {recent.loading ? (
+        <ul className="mt-5 space-y-2" aria-hidden="true">
+          {[0, 1, 2].map((i) => (
+            <li key={i} className="h-16 animate-pulse rounded-2xl bg-white/5" />
+          ))}
+        </ul>
+      ) : recent.items.length === 0 ? (
+        <div className="mt-5 rounded-2xl border border-dashed border-white/10 px-6 py-10 text-center">
+          <div className="mx-auto grid h-10 w-10 place-items-center rounded-full bg-emerald-500/10 text-emerald-300">
+            <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z" />
+              <path d="M3 6h18" />
+              <path d="M16 10a4 4 0 0 1-8 0" />
+            </svg>
+          </div>
+          <p className="mt-3 text-sm font-medium text-zinc-200">No decisions yet</p>
+          <p className="mt-1 text-sm text-zinc-500">
+            When the extension stops you at a checkout, your choice shows up here.
+          </p>
+        </div>
+      ) : (
+        <ul className="mt-5 divide-y divide-white/5">
+          {recent.items.map((d) => {
+            const route = ROUTE_UI[d.route];
+            const saved = d.decision === 'saved';
+            return (
+              <li key={d.id} className="flex items-center gap-4 py-3.5">
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-medium text-white">{d.itemName || 'A purchase'}</p>
+                  <p className="mt-0.5 truncate text-xs text-zinc-500">
+                    {[d.store, d.goalName && `Goal: ${d.goalName}`].filter(Boolean).join(' · ') || 'No goal'}
+                  </p>
+                  <div className="mt-1.5 flex flex-wrap items-center gap-1.5 sm:hidden">
+                    <span className={`rounded-full border px-2 py-0.5 text-[10px] font-medium ${route.className}`}>{route.label}</span>
+                    <span className="text-[11px] text-zinc-500">{relativeTime(d.createdAt, now)}</span>
+                  </div>
+                </div>
+                <div className="hidden shrink-0 items-center gap-2 sm:flex">
+                  <span className={`rounded-full border px-2 py-0.5 text-[11px] font-medium ${route.className}`}>{route.label}</span>
+                  <time
+                    dateTime={d.createdAt?.toISOString()}
+                    title={d.createdAt?.toLocaleString()}
+                    className="w-24 text-right text-xs text-zinc-500"
+                  >
+                    {relativeTime(d.createdAt, now)}
+                  </time>
+                </div>
+                <div className="flex shrink-0 flex-col items-end gap-1">
+                  <span className="text-sm font-semibold text-white tabular-nums">{formatMoney(d.amount)}</span>
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                      saved ? 'bg-emerald-500/15 text-emerald-300' : 'bg-amber-500/15 text-amber-300'
+                    }`}
+                  >
+                    {saved ? 'Saved' : 'Bought'}
+                  </span>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
     </section>
   );
 }

@@ -15,6 +15,7 @@
 import {
   MSG_CONTEXT,
   MSG_CREDENTIAL,
+  MSG_DECISION,
   MSG_RUN,
   MSG_SIGN_IN,
   MSG_SIGN_OUT,
@@ -25,6 +26,7 @@ import {
   SIGN_IN_ORIGIN,
   SIGN_IN_URL,
   parseCredential,
+  parseDecisionRecord,
   parseRunPayload,
   serializeError,
 } from './messages.js';
@@ -166,6 +168,11 @@ const ROUTES = {
   [MSG_CONTEXT]: (message, sender) => (fromOverlay(sender) ? { forward: { type: MSG_CONTEXT } } : null),
   [MSG_SIGN_OUT]: (message, sender) => (fromOverlay(sender) ? { forward: { type: MSG_SIGN_OUT } } : null),
   [MSG_SIGN_IN]: (message, sender) => (fromOverlay(sender) ? { handle: openSignInWindow } : null),
+  [MSG_DECISION]: (message, sender) => {
+    if (!fromOverlay(sender)) return null;
+    const payload = parseDecisionRecord(message.payload);
+    return payload ? { forward: { type: MSG_DECISION, payload } } : null;
+  },
 };
 
 function reply(sendResponse, work, type) {

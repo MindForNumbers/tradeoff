@@ -70,6 +70,19 @@ The overlay uses your newest unfinished goal, and a dropdown lets you switch; it
 
 The extension's ID is fixed by the `key` in `extension/manifest.json`: `kcegoipihmgmfdcpflnlbafjcbgbkgnm`. The sign-in page sends the token to that ID, so keep the key.
 
+**What gets saved**
+
+When you're signed in, each choice in the overlay is saved to Firestore as `users/{uid}/intercepts/{id}`:
+- **Fields:** decision (`saved` or `bought`), the amount, the goal, the store and item names, which reality check you saw (`on-device`, `cloud` or `fallback`), whether its facts were verified, and the days-delayed and percentage figures.
+- **"Save for 24 hours"** also records `revisitAfter`, 24 hours later. It doesn't change the goal's saved amount, because no money actually moved.
+- **Never saved:** impulse or browsing signals.
+
+The buttons never wait for the save. The offscreen document retries once and logs a failure. When you're signed out, nothing is saved.
+
+The dashboard's **Total Money Saved** is the live sum of your `saved` decisions, and **Recent decisions** lists the last 10.
+
+**Firestore rules** live in `firestore.rules`. Deploy them with `npx firebase-tools deploy --only firestore:rules`.
+
 **Deploying the sign-in page**
 
 The sign-in page lives in `hosting/` and is the only thing deployed to Firebase Hosting (the dashboard isn't):

@@ -8,6 +8,7 @@
  *   tradeoff:context     -> sign-in state, unfinished goals, monthly savings (Firestore)
  *   tradeoff:credential  -> Firebase sign-in with the Google ID token from the hosted page
  *   tradeoff:sign-out    -> Firebase sign-out
+ *   tradeoff:decision    -> save one overlay decision to users/{uid}/intercepts (retry once)
  * After a sign-in or sign-out it broadcasts tradeoff:auth-changed so an open overlay reloads.
  *
  * View the logs at chrome://extensions → TradeOff → Inspect views: offscreen.html
@@ -21,15 +22,17 @@ import {
   MSG_AUTH_CHANGED,
   MSG_CONTEXT,
   MSG_CREDENTIAL,
+  MSG_DECISION,
   MSG_RUN,
   MSG_SIGN_OUT,
   MSG_WARM,
   OFFSCREEN_TARGET,
   parseCredential,
+  parseDecisionRecord,
   parseRunPayload,
   serializeError,
 } from '../src/messages.js';
-import { loadContext, onAuthChange, signInWithGoogleIdToken, signOutUser } from './userData.js';
+import { loadContext, onAuthChange, recordDecision, signInWithGoogleIdToken, signOutUser } from './userData.js';
 
 const LOG = '[TradeOff engine]';
 const extensionOrigin = chrome.runtime.getURL('').replace(/\/$/, '');
@@ -125,6 +128,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     work = run(payload);
   } else if (message.type === MSG_CONTEXT) {
     work = loadContext();
+  } else if (message.type === MSG_DECISION) {
+    const record = parseDecisionRecord(message.payload); // validated again: never trust the hop
+    if (!record) {
+      sendResponse({ ok: false, error: { name: 'InvalidMessage', message: 'Invalid decision' } });
+      return false;
+    }
+    work = recordDecision(record);
   } else if (message.type === MSG_SIGN_OUT) {
     work = signOutUser();
   } else if (message.type === MSG_CREDENTIAL) {

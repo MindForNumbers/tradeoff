@@ -1,4 +1,4 @@
-import { DECISIONS, MSG_CLOSE, MSG_DECISION, PARAM } from './messages.js';
+import { DECISIONS, MSG_CLOSE, MSG_DECISION, PARAM, parseToastGoalName } from './messages.js';
 
 const FRAME_ID = 'tradeoff-overlay-frame';
 
@@ -30,7 +30,8 @@ const extensionOrigin = () => chrome.runtime.getURL('').replace(/\/$/, '');
 /**
  * Shows overlay.html in a full-viewport iframe and relays its messages.
  * Returns { open, close, isOpen }.
- * onDecision(decision) is called with 'save' or 'buy' after verifying the sender.
+ * onDecision(decision, { goalName }) is called with 'save' or 'buy' after verifying the
+ * sender. goalName (save only, may be null) is for the page's "Saved $X toward …" toast.
  */
 export function createOverlay({ onDecision }) {
   let frame = null;
@@ -45,7 +46,7 @@ export function createOverlay({ onDecision }) {
     if (!data || typeof data !== 'object') return;
 
     if (data.type === MSG_DECISION && DECISIONS.includes(data.decision)) {
-      onDecision(data.decision);
+      onDecision(data.decision, { goalName: data.decision === 'save' ? parseToastGoalName(data.goalName) : null });
     } else if (data.type === MSG_CLOSE) {
       close();
     }

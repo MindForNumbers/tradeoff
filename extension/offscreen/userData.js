@@ -13,9 +13,21 @@ import {
   signInWithCredential,
   signOut,
 } from 'firebase/auth/web-extension';
-import { collection, doc, getDoc, getDocs, getFirestore, orderBy, query } from 'firebase/firestore';
+import {
+  Timestamp,
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  getFirestore,
+  orderBy,
+  query,
+  serverTimestamp,
+  setDoc,
+} from 'firebase/firestore';
 import { app } from '../../src/lib/firebaseCore.js';
-import { DEFAULT_MONTHLY_SAVINGS } from '../../src/lib/opportunityMath.js';
+import { DEFAULT_MONTHLY_SAVINGS, sanitizeText } from '../../src/lib/opportunityMath.js';
+import { writeWithOneRetry } from './retry.js';
 
 const auth = getAuth(app);
 const db = getFirestore(app);
@@ -102,3 +114,54 @@ export async function loadContext() {
     monthlySavingsIsDefault: !hasSaved,
   };
 }
+
+/* ---------- decisions ---------- */
+
+const LOG = '[TradeOff engine]';
+const REVISIT_AFTER_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Saves one overlay decision to users/{uid}/intercepts/{id}. `record` comes from
+ * parseDecisionRecord() (already validated); the uid always comes from Auth, never
+ * from the message. Retries once, then logs. Never throws: the overlay doesn't wait.
+ */
+export async function recordDecision(record) {
+  await authReady;
+  const user = auth.currentUser;
+  if (!user) {
+    console.info(`${LOG} decision not saved: signed out`);
+    return { saved: false, reason: 'signed-out' };
+  }
+
+  const data = {
+    decision: record.decision,
+    amount: Math.round(record.amount * 100) / 100,
+    goalId: record.goalId,
+    goalName: record.goalName === null ? null : sanitizeText(record.goalName, 200) || 'your goal',
+    store: sanitizeText(record.store, 120),
+    itemName: sanitizeText(record.itemName, 200),
+    route: record.route,
+    validated: record.validated,
+    daysDelayed: record.daysDelayed,
+    percentOfRemaining: record.percentOfRemaining,
+    createdAt: serverTimestamp(),
+    // "Save for 24 hours": when to check back. No money moved, so goalCurrent is unchanged.
+    ...(record.decision === 'saved' ? { revisitAfter: Timestamp.fromMillis(Date.now() + REVISIT_AFTER_MS) } : {}),
+  };
+
+  // One document id for both attempts, so a retry can never create a second record.
+  const ref = doc(collection(db, 'users', user.uid, 'intercepts'));
+  const result = await writeWithOneRetry(() => setDoc(ref, data));
+
+  if (result.ok) {
+    console.info(`${LOG} decision saved (${data.decision}, ${data.amount})`, { id: ref.id, attempts: result.attempts });
+    return { saved: true, id: ref.id };
+  }
+  if (result.queued) {
+    console.warn(`${LOG} decision queued: Firestore hasn't answered yet; it will be sent when back online.`, { id: ref.id });
+    return { saved: false, reason: 'queued', id: ref.id };
+  }
+  console.error(`${LOG} couldn't save the decision after ${result.attempts} attempts`, result.error);
+  return { saved: false, reason: 'error', error: String(result.error?.code ?? result.error?.message ?? result.error) };
+}
+

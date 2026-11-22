@@ -2,7 +2,7 @@
  * Message protocols used by the extension.
  *
  * 1) window.postMessage: overlay page (iframe) -> content script (store page)
- *      { type: 'tradeoff:decision', decision: 'save' | 'buy' }
+ *      { type: 'tradeoff:decision', decision: 'save' | 'buy', goalName? }   goalName: for the "Saved" toast
  *      { type: 'tradeoff:close' }
  *
  * 2) chrome.runtime messaging: content script / overlay -> background -> offscreen
@@ -11,6 +11,8 @@
  *      { type: 'tradeoff:context' }                    overlay: sign-in state, goals, monthly savings
  *      { type: 'tradeoff:sign-out' }                   overlay
  *      { type: 'tradeoff:sign-in' }                    overlay; the background opens the sign-in page
+ *      { type: 'tradeoff:decision', payload: DecisionRecord }   overlay, signed in: saved to Firestore
+ *    (tradeoff:decision is also the postMessage type above; the two channels are separate.)
  *    The background forwards them to the offscreen document with target: 'offscreen'
  *    (except sign-in, which it handles itself).
  *    Every reply is { ok: true, result } or { ok: false, error: { name, message } }.
@@ -28,6 +30,11 @@
 export const MSG_DECISION = 'tradeoff:decision';
 export const MSG_CLOSE = 'tradeoff:close';
 export const DECISIONS = ['save', 'buy'];
+
+/** The optional goal name on a 'save' postMessage, for the page's "Saved $X toward …" toast. */
+export function parseToastGoalName(value) {
+  return typeof value === 'string' && value.length > 0 && value.length <= 80 ? value : null;
+}
 
 /** Query parameters the content script passes to overlay.html. */
 export const PARAM = {
@@ -146,6 +153,52 @@ export function parseContext(ctx) {
     goals,
     monthlySavings: ctx.monthlySavings,
     monthlySavingsIsDefault: ctx.monthlySavingsIsDefault,
+  };
+}
+
+/* ---------- decisions (Firestore: users/{uid}/intercepts) ---------- */
+
+export const RECORDED_DECISIONS = ['saved', 'bought'];
+export const RECORDED_ROUTES = ['on-device', 'cloud', 'fallback'];
+
+const isOptional = (check) => (v) => v === null || check(v);
+
+/**
+ * Validates a tradeoff:decision payload (one overlay choice). Returns a clean copy
+ * with only these fields, or null. No impulse or browsing signals are accepted.
+ *   { decision, amount, goalId, goalName, store, itemName, route, validated,
+ *     daysDelayed, percentOfRemaining }
+ * goalId, goalName, daysDelayed and percentOfRemaining are null when the user has no goal.
+ */
+export function parseDecisionRecord(payload) {
+  if (!isObject(payload)) return null;
+  const p = payload;
+  if (
+    !RECORDED_DECISIONS.includes(p.decision) ||
+    !isNumber(p.amount, 0.01, 1e9) ||
+    !isOptional((v) => isText(v, 200) && v.length > 0)(p.goalId) ||
+    !isOptional((v) => isText(v, 200))(p.goalName) ||
+    !isText(p.store, 200) ||
+    !isText(p.itemName, 200) ||
+    !RECORDED_ROUTES.includes(p.route) ||
+    typeof p.validated !== 'boolean' ||
+    !isOptional((v) => Number.isInteger(v) && v >= 0 && v <= 1e6)(p.daysDelayed) ||
+    !isOptional((v) => isNumber(v, 0, 1e6))(p.percentOfRemaining) ||
+    (p.goalId === null) !== (p.goalName === null)
+  ) {
+    return null;
+  }
+  return {
+    decision: p.decision,
+    amount: p.amount,
+    goalId: p.goalId,
+    goalName: p.goalName,
+    store: p.store,
+    itemName: p.itemName,
+    route: p.route,
+    validated: p.validated,
+    daysDelayed: p.daysDelayed,
+    percentOfRemaining: p.percentOfRemaining,
   };
 }
 
