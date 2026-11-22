@@ -61,7 +61,7 @@ export default function Dashboard() {
 
   if (user === undefined) return <FullScreenLoader />;
   if (!user) return <SignInScreen />;
-  return <DashboardView user={user} />;
+  return <DashboardView key={user.uid} user={user} />;
 }
 
 /* ---------- shared UI ---------- */
@@ -203,7 +203,6 @@ function DashboardView({ user }) {
   const [error, setError] = useState('');
 
   useEffect(() => {
-    setLoading(true);
     const unsubscribe = subscribeToGoals(
       user.uid,
       (data) => {
