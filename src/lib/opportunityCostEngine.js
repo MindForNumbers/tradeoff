@@ -55,6 +55,22 @@ import {
   let preloadPromise = null;
   // True from the moment preloadOnDevice() starts until it settles (success or failure).
   let preloadInProgress = false;
+  // Number of on-device generations whose underlying call has not settled yet. This
+  // includes ones we stopped waiting for after a timeout: the SDK passes no AbortSignal
+  // to Chrome's session.prompt(), so a timed-out generation keeps running and later
+  // prompts would queue behind it.
+  let onDeviceGenerationsInFlight = 0;
+
+  /** Starts an on-device generation and tracks it until the real call settles. */
+  function generateOnDevice(prompt) {
+    onDeviceGenerationsInFlight += 1;
+    const call = Promise.resolve().then(() => getOnDeviceModel().generateContent(prompt));
+    call.then(
+      () => { onDeviceGenerationsInFlight -= 1; },
+      () => { onDeviceGenerationsInFlight -= 1; }
+    );
+    return call;
+  }
 
   function getOnDeviceModel() {
     if (!onDeviceModel) {
@@ -122,7 +138,7 @@ import {
         const start = performance.now();
         try {
           await withTimeout(warmUpOnDevice(), ON_DEVICE_SETUP_TIMEOUT_MS, 'Gemini Nano setup');
-          await withTimeout(getOnDeviceModel().generateContent('Reply with OK.'), ON_DEVICE_SETUP_TIMEOUT_MS, 'Gemini Nano preload');
+          await withTimeout(generateOnDevice('Reply with OK.'), ON_DEVICE_SETUP_TIMEOUT_MS, 'Gemini Nano preload');
           console.info(`[engine] Gemini Nano preloaded in ${elapsed(start)} ms`);
         } catch (err) {
           console.info('[engine] Gemini Nano preload skipped:', err?.message ?? err);
@@ -263,10 +279,9 @@ import {
   /* ---------- routes ---------- */
   
   async function runOnDevice(prompt) {
-    const model = getOnDeviceModel();
     // Normally already started by warmUpOnDevice() on the click.
     await withTimeout(warmUpOnDevice(), ON_DEVICE_SETUP_TIMEOUT_MS, 'Gemini Nano setup');
-    const result = await withTimeout(model.generateContent(prompt), ON_DEVICE_TIMEOUT_MS, 'Gemini Nano');
+    const result = await withTimeout(generateOnDevice(prompt), ON_DEVICE_TIMEOUT_MS, 'Gemini Nano');
     const text = cleanMessage(result.response.text());
     if (!text) throw new Error('Gemini Nano returned an empty message');
     return { text, sdkSource: result.response.inferenceSource ?? null };
@@ -336,6 +351,9 @@ import {
     } else if (preloadInProgress) {
       // Don't touch Nano (no warm-up, no prompt) so the preload finishes undisturbed.
       fallbackReason = 'Gemini Nano is still warming up.';
+    } else if (onDeviceGenerationsInFlight > 0) {
+      // A previous (possibly timed-out) generation is still running; a new prompt would queue behind it.
+      fallbackReason = 'Gemini Nano is still busy with a previous request.';
     } else {
       const status = await getOnDeviceStatus();
       if (status === 'available') {
