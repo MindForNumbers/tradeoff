@@ -11,12 +11,32 @@
  * in a small window. After Google sign-in there, the page sends the Google ID token
  * to this extension (externally_connectable), and the offscreen document signs in to
  * Firebase with it. The Firebase session then lives in the offscreen document.
+ *
+ * Impulse score and Boss Mechanics (step 3.6): content scripts report impulse signals
+ * (tradeoff:signal). The background keeps them per tab in chrome.storage.session, where
+ * store pages can't read them, because only the background knows each sender's tab.
+ * When the overlay asks (tradeoff:impulse), it scores this tab's visit, picks the
+ * cooldown from Remote Config (via the offscreen document), and stores the result per tab
+ * and checkout, so a refresh or a reopened overlay gets the same cooldown end time.
+ * None of this is sent to Firestore or the cloud.
  */
 import {
+  COOLDOWN_WINDOW_MS,
+  WAITED_WINDOW_MS,
+  computeImpulseScore,
+  cooldownSeconds,
+  impulseLevel,
+  parseBossConfig,
+} from '../../src/lib/impulseScore.js';
+import {
+  MAX_REASONS,
+  MSG_BOSS_CONFIG,
   MSG_CONTEXT,
   MSG_CREDENTIAL,
   MSG_DECISION,
+  MSG_IMPULSE,
   MSG_RUN,
+  MSG_SIGNAL,
   MSG_SIGN_IN,
   MSG_SIGN_OUT,
   MSG_WARM,
@@ -28,8 +48,11 @@ import {
   parseCredential,
   parseDecisionRecord,
   parseRunPayload,
+  parseSignal,
   serializeError,
 } from './messages.js';
+import { findStore } from './stores.js';
+import { VISIT_IDLE_MS, recordCheckout, recordHidden, recordPage, signalsFor } from './visit.js';
 
 const LOG = '[TradeOff background]';
 
@@ -149,6 +172,181 @@ async function closeSignInWindow(sender) {
   setTimeout(() => chrome.windows.remove(id).catch(() => {}), 1500); // let the page show "Signed in"
 }
 
+/* ---------- impulse signals and Boss Mechanics ---------- */
+
+const visitKey = (tabId) => `visit:${tabId}`; // chrome.storage.session
+const assessKey = (tabId) => `assess:${tabId}`; // chrome.storage.session: { [checkoutKey]: assessment }
+const SAVED_KEY = 'savedCheckouts'; // chrome.storage.local: { [checkoutKey]: savedAt }, device only
+const ASSESSMENT_TTL_MS = VISIT_IDLE_MS; // after this, reopening the checkout scores it again
+const MAX_ASSESSMENTS_PER_TAB = 20;
+const MAX_SAVED_CHECKOUTS = 200;
+const BOSS_CONFIG_TIMEOUT_MS = 1500;
+
+const senderTabId = (sender) => (Number.isInteger(sender.tab?.id) && sender.tab.id >= 0 ? sender.tab.id : null);
+
+/** The store and page type for a content script's page, from its URL (never from the message). */
+function storePage(sender) {
+  let url;
+  try {
+    url = new URL(sender.url);
+  } catch {
+    return null;
+  }
+  const store = findStore(url);
+  if (!store) return null;
+  const type = store.pageType(url);
+  return { storeId: store.id, pageType: type === 'product' || type === 'checkout' ? type : 'other' };
+}
+
+// Runs one task at a time per key, in arrival order, so a checkout signal is stored
+// before the overlay (which loads after it) asks for the score.
+const queues = new Map();
+function serially(key, task) {
+  const next = (queues.get(key) ?? Promise.resolve()).catch(() => {}).then(task);
+  queues.set(key, next);
+  next
+    .catch(() => {})
+    .finally(() => {
+      if (queues.get(key) === next) queues.delete(key);
+    });
+  return next;
+}
+
+/** A short, one-way id for a checkout (store, total and items), so no cart text is stored. */
+async function checkoutKeyFor(storeId, total, item) {
+  const text = `${storeId}|${Math.round(total * 100)}|${item.replace(/\s+/g, ' ').trim().toLowerCase()}`;
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return [...new Uint8Array(digest).slice(0, 16)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function getOne(area, key, fallback) {
+  const { [key]: value } = await chrome.storage[area].get(key);
+  return value ?? fallback;
+}
+
+/** Remembers "Save for 24 hours" on this checkout (local only), for the return-within-cooldown signal. */
+function rememberSave(checkoutKey, now) {
+  return serially(SAVED_KEY, async () => {
+    const saved = await getOne('local', SAVED_KEY, {});
+    const kept = Object.entries(saved)
+      .filter(([, at]) => typeof at === 'number' && now - at < WAITED_WINDOW_MS)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, MAX_SAVED_CHECKOUTS - 1);
+    await chrome.storage.local.set({ [SAVED_KEY]: { ...Object.fromEntries(kept), [checkoutKey]: now } });
+  });
+}
+
+async function savedAtFor(checkoutKey, now) {
+  const at = (await getOne('local', SAVED_KEY, {}))[checkoutKey];
+  return typeof at === 'number' && at <= now && now - at < WAITED_WINDOW_MS ? at : null;
+}
+
+async function handleSignal(tabId, page, signal) {
+  return serially(tabId, async () => {
+    const now = Date.now();
+    const key = visitKey(tabId);
+    const visit = await getOne('session', key, null);
+    let next = visit;
+    if (signal.signal === 'page') {
+      next = recordPage(visit, { storeId: page.storeId, pageType: page.pageType, arrival: signal.arrival, now });
+    } else if (signal.signal === 'checkout') {
+      const checkoutKey = await checkoutKeyFor(page.storeId, signal.total, signal.item);
+      next = recordCheckout(visit, { storeId: page.storeId, key: checkoutKey, now });
+    } else if (signal.signal === 'hidden') {
+      next = recordHidden(visit, { storeId: page.storeId, now });
+    } else if (signal.signal === 'saved') {
+      if (!visit?.checkoutKey) return { recorded: false };
+      await rememberSave(visit.checkoutKey, now);
+      return { recorded: true };
+    }
+    if (next !== visit) await chrome.storage.session.set({ [key]: next });
+    return { recorded: next !== visit };
+  });
+}
+
+/** Remote Config thresholds and cooldowns from the offscreen document; code defaults if slow or failing. */
+async function loadBossConfig() {
+  let timer;
+  const timeout = new Promise((resolve) => {
+    timer = setTimeout(() => resolve(null), BOSS_CONFIG_TIMEOUT_MS);
+  });
+  try {
+    const reply = await Promise.race([sendToOffscreen({ type: MSG_BOSS_CONFIG }), timeout]);
+    if (!reply) console.info(`${LOG} Boss config is slow; using the code defaults`);
+    return parseBossConfig(reply?.ok ? reply.result : null);
+  } catch (err) {
+    console.info(`${LOG} Boss config unavailable; using the code defaults`, err?.message ?? err);
+    return parseBossConfig(null);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Unpacked (development) installs also get the full signal breakdown, for the console.
+let devInstall = null;
+function isDevelopmentInstall() {
+  devInstall ??= Promise.resolve()
+    .then(() => chrome.management?.getSelf?.())
+    .then((self) => self?.installType === 'development')
+    .catch(() => false);
+  return devInstall;
+}
+
+/**
+ * The impulse score and Ignore & Buy cooldown for the checkout shown in this tab.
+ * The first answer for a tab and checkout is stored, so refreshing the page or
+ * reopening the overlay returns the same cooldown end time instead of a new one.
+ */
+async function handleImpulse(tabId) {
+  const dev = await isDevelopmentInstall();
+  return serially(tabId, async () => {
+    const now = Date.now();
+    const visit = await getOne('session', visitKey(tabId), null);
+    const checkoutKey = visit?.checkoutKey ?? null;
+    const stored = await getOne('session', assessKey(tabId), {});
+    let assessment = checkoutKey ? stored[checkoutKey] : null;
+    const reused = Boolean(assessment && now - assessment.assessedAt < ASSESSMENT_TTL_MS && assessment.assessedAt <= now);
+
+    if (!reused) {
+      const config = await loadBossConfig();
+      const savedAt = checkoutKey ? await savedAtFor(checkoutKey, now) : null;
+      const signals = signalsFor(visit, { now, localHour: new Date(now).getHours(), savedAt });
+      const { score, reasons, breakdown } = computeImpulseScore(signals);
+      const level = impulseLevel(score, config);
+      const seconds = cooldownSeconds(level, config);
+      assessment = {
+        score,
+        level,
+        reasons: reasons.slice(0, MAX_REASONS).map(({ label, points }) => ({ label, points })),
+        cooldownSeconds: seconds,
+        cooldownEndsAt: seconds > 0 ? now + seconds * 1000 : 0,
+        assessedAt: now,
+        debug: { signals, breakdown, config, savedWithin24h: savedAt !== null && now - savedAt < COOLDOWN_WINDOW_MS },
+      };
+      if (checkoutKey) {
+        const kept = Object.entries(stored)
+          .filter(([key, a]) => key !== checkoutKey && now - a?.assessedAt < ASSESSMENT_TTL_MS)
+          .slice(-(MAX_ASSESSMENTS_PER_TAB - 1));
+        await chrome.storage.session.set({
+          [assessKey(tabId)]: { ...Object.fromEntries(kept), [checkoutKey]: assessment },
+        });
+      }
+    }
+
+    const { debug, assessedAt, ...answer } = assessment;
+    if (dev) {
+      console.info(`${LOG} impulse ${answer.score} (${answer.level})${reused ? ', stored earlier' : ''}`, debug);
+      return { ...answer, debug: { ...debug, assessedAt, reused } };
+    }
+    return answer;
+  });
+}
+
+// Forget a tab's signals and cooldowns when it closes (session storage also clears on quit).
+chrome.tabs?.onRemoved?.addListener((tabId) => {
+  chrome.storage.session.remove([visitKey(tabId), assessKey(tabId)]).catch(() => {});
+});
+
 /* ---------- routing ---------- */
 
 /**
@@ -172,6 +370,18 @@ const ROUTES = {
     if (!fromOverlay(sender)) return null;
     const payload = parseDecisionRecord(message.payload);
     return payload ? { forward: { type: MSG_DECISION, payload } } : null;
+  },
+  [MSG_SIGNAL]: (message, sender) => {
+    if (!fromContentScript(sender)) return null;
+    const tabId = senderTabId(sender);
+    const page = storePage(sender);
+    const signal = parseSignal(message);
+    return tabId !== null && page && signal ? { handle: () => handleSignal(tabId, page, signal) } : null;
+  },
+  [MSG_IMPULSE]: (message, sender) => {
+    if (!fromOverlay(sender)) return null;
+    const tabId = senderTabId(sender);
+    return tabId !== null ? { handle: () => handleImpulse(tabId) } : null;
   },
 };
 

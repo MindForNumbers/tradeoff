@@ -9,6 +9,7 @@
  *   tradeoff:credential  -> Firebase sign-in with the Google ID token from the hosted page
  *   tradeoff:sign-out    -> Firebase sign-out
  *   tradeoff:decision    -> save one overlay decision to users/{uid}/intercepts (retry once)
+ *   tradeoff:boss-config -> Boss Mechanics thresholds and cooldowns (Remote Config, code defaults)
  * After a sign-in or sign-out it broadcasts tradeoff:auth-changed so an open overlay reloads.
  *
  * View the logs at chrome://extensions → TradeOff → Inspect views: offscreen.html
@@ -18,8 +19,10 @@ import {
   preloadOnDevice,
   runOpportunityCostEngine,
 } from '../../src/lib/opportunityCostEngine.js';
+import { getBossConfig } from '../../src/lib/remoteConfig.js';
 import {
   MSG_AUTH_CHANGED,
+  MSG_BOSS_CONFIG,
   MSG_CONTEXT,
   MSG_CREDENTIAL,
   MSG_DECISION,
@@ -47,6 +50,7 @@ async function warm(meta) {
   console.info(`${LOG} warm-up requested by ${meta?.from ?? 'unknown page'}. Nano status: ${before}`);
 
   const started = performance.now();
+  getBossConfig(); // fetch Remote Config now, so the checkout overlay's cooldown settings are ready
   lastWarm = preloadOnDevice(); // returns the running or finished preload if there is one
   const result = await lastWarm;
   const after = await getOnDeviceStatus();
@@ -128,6 +132,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     work = run(payload);
   } else if (message.type === MSG_CONTEXT) {
     work = loadContext();
+  } else if (message.type === MSG_BOSS_CONFIG) {
+    work = getBossConfig();
   } else if (message.type === MSG_DECISION) {
     const record = parseDecisionRecord(message.payload); // validated again: never trust the hop
     if (!record) {

@@ -11,7 +11,8 @@
     "build:extension": "vite build --config vite.extension.config.js",
     "watch:extension": "vite build --config vite.extension.config.js --watch",
     "build:hosting": "vite build --config vite.hosting.config.js",
-    "deploy:hosting": "npm run build:hosting && npx firebase-tools deploy --only hosting"
+    "deploy:hosting": "npm run build:hosting && npx firebase-tools deploy --only hosting",
+    "test": "node --test \"src/**/*.test.js\" \"extension/**/*.test.js\""
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.3.5",

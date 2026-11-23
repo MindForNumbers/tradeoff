@@ -1,5 +1,6 @@
 import { fetchAndActivate, getRemoteConfig, getValue } from 'firebase/remote-config';
 import { app } from './firebaseCore';
+import { DEFAULT_BOSS_CONFIG, parseBossConfig } from './impulseScore';
 
 export const ENGINE_TONES = ['gentle', 'direct', 'tough'];
 
@@ -7,7 +8,34 @@ const DEFAULTS = {
   engine_template_id: 'tradeoff-reality-check-v1-0-0',
   engine_tone: 'direct',
   engine_on_device_enabled: true,
+  // Boss Mechanics (extension overlay): impulse-score thresholds and Ignore & Buy cooldowns.
+  boss_medium_threshold: DEFAULT_BOSS_CONFIG.mediumThreshold,
+  boss_high_threshold: DEFAULT_BOSS_CONFIG.highThreshold,
+  boss_medium_cooldown_seconds: DEFAULT_BOSS_CONFIG.mediumCooldownSeconds,
+  boss_high_cooldown_seconds: DEFAULT_BOSS_CONFIG.highCooldownSeconds,
 };
+
+let rcPromise = null;
+
+/**
+ * Fetches and activates Remote Config once per page. Always resolves with the
+ * Remote Config instance; if it is unreachable, the defaults above apply.
+ */
+function loadRemoteConfig() {
+  if (!rcPromise) {
+    const rc = getRemoteConfig(app);
+    rc.settings.minimumFetchIntervalMillis = import.meta.env.DEV ? 60_000 : 3_600_000;
+    rc.settings.fetchTimeoutMillis = 5_000;
+    rc.defaultConfig = DEFAULTS;
+
+    rcPromise = fetchAndActivate(rc)
+      .catch((err) => {
+        console.warn('[remote-config] Using defaults:', err?.message ?? err);
+      })
+      .then(() => rc);
+  }
+  return rcPromise;
+}
 
 let configPromise = null;
 
@@ -18,24 +46,37 @@ let configPromise = null;
  */
 export function getEngineConfig() {
   if (!configPromise) {
-    const rc = getRemoteConfig(app);
-    rc.settings.minimumFetchIntervalMillis = import.meta.env.DEV ? 60_000 : 3_600_000;
-    rc.settings.fetchTimeoutMillis = 5_000;
-    rc.defaultConfig = DEFAULTS;
-
-    configPromise = fetchAndActivate(rc)
-      .catch((err) => {
-        console.warn('[remote-config] Using defaults:', err?.message ?? err);
-      })
-      .then(() => {
-        const tone = getValue(rc, 'engine_tone').asString().trim().toLowerCase();
-        const templateId = getValue(rc, 'engine_template_id').asString().trim();
-        return {
-          tone: ENGINE_TONES.includes(tone) ? tone : DEFAULTS.engine_tone,
-          templateId: templateId || DEFAULTS.engine_template_id,
-          onDeviceEnabled: getValue(rc, 'engine_on_device_enabled').asBoolean(),
-        };
-      });
+    configPromise = loadRemoteConfig().then((rc) => {
+      const tone = getValue(rc, 'engine_tone').asString().trim().toLowerCase();
+      const templateId = getValue(rc, 'engine_template_id').asString().trim();
+      return {
+        tone: ENGINE_TONES.includes(tone) ? tone : DEFAULTS.engine_tone,
+        templateId: templateId || DEFAULTS.engine_template_id,
+        onDeviceEnabled: getValue(rc, 'engine_on_device_enabled').asBoolean(),
+      };
+    });
   }
   return configPromise;
+}
+
+/** Reads a whole-number parameter; anything else becomes NaN, which parseBossConfig rejects. */
+function intValue(rc, key) {
+  const raw = getValue(rc, key).asString().trim();
+  return /^-?\d+$/.test(raw) ? Number(raw) : Number.NaN;
+}
+
+/**
+ * Boss Mechanics settings: when Ignore & Buy gets a cooldown and for how long.
+ * Tunable without a release. Invalid values fall back to the code defaults.
+ * Always resolves.
+ */
+export function getBossConfig() {
+  return loadRemoteConfig().then((rc) =>
+    parseBossConfig({
+      mediumThreshold: intValue(rc, 'boss_medium_threshold'),
+      highThreshold: intValue(rc, 'boss_high_threshold'),
+      mediumCooldownSeconds: intValue(rc, 'boss_medium_cooldown_seconds'),
+      highCooldownSeconds: intValue(rc, 'boss_high_cooldown_seconds'),
+    })
+  );
 }

@@ -39,6 +39,7 @@ Start the dev server with `npm run dev`, then open:
 - http://localhost:5173/demo-store/product.html: a product page for a fictional store, Northwind Supply
 - http://localhost:5173/demo-store/checkout.html: the checkout page ($249.99)
 - http://localhost:5173/demo-store/checkout.html?total=1249.50: the checkout page with a different total
+- http://localhost:5173/demo-store/sponsored.html: a made-up sponsored post. **Shop now** opens the product page with `utm_source=instagram&utm_medium=paid`, the tags a paid social ad adds. Click **Add to cart** within a minute and the overlay shows a high impulse score.
 
 On the checkout page, the overlay opens and the page's DevTools console logs `[TradeOff] checkout detected { total, store, url }`. After "Ignore & Buy", "Place your order" goes through; until then, clicking it reopens the overlay. The extension also runs on Amazon product, cart and checkout pages, but its Amazon selectors haven't been tested yet.
 
@@ -80,6 +81,18 @@ When you're signed in, each choice in the overlay is saved to Firestore as `user
 The buttons never wait for the save. The offscreen document retries once and logs a failure. When you're signed out, nothing is saved.
 
 The dashboard's **Total Money Saved** is the live sum of your `saved` decisions, and **Recent decisions** lists the last 10.
+
+**Impulse score and Boss Mechanics**
+
+The overlay shows an impulse score from 0 to 100, its level (low, medium or high) and the reasons behind it, such as "Arrived from an ad" or "Checkout in 38 s". The score is calculated on this device. It goes into the on-device (Gemini Nano) prompt, but never into the cloud prompt or the saved decision.
+
+- **Signals:** the content script notices how the store visit started (ad or social tags and click IDs, or a social or ad referrer), tab switches during the visit, and when you reach a product page and the checkout. The background keeps them per tab in `chrome.storage.session`, which store pages can't read and which clears when the tab closes or the browser quits. The time of day is read when the score is calculated. "Save for 24 hours" also remembers the checkout on this device (a one-way hash, not the cart's contents), so coming back to it can count.
+- **Formula:** `src/lib/impulseScore.js` documents the weights. A calm daytime visit scores 10. An ad or social arrival, late night (11 pm to 4 am), a checkout less than a minute after the product page, and tab switches raise the score. Returning within 24 hours of saving the same checkout raises it, and returning after waiting 24 hours lowers it.
+- **Boss Mechanics:** below 40, Ignore & Buy is available at once. From 40 to 69 it unlocks after 10 seconds; from 70, after 30 seconds, with a countdown ring and "Take a breath." Save for 24 hours is always available at once. The cooldown's end time is stored per tab and checkout, so refreshing or reopening doesn't reset it. The countdown is announced to screen readers every 10 seconds, and the ring doesn't animate when reduced motion is on.
+- **Tuning:** Remote Config parameters `boss_medium_threshold` (40), `boss_high_threshold` (70), `boss_medium_cooldown_seconds` (10) and `boss_high_cooldown_seconds` (30). The defaults in brackets apply until you add them in the Firebase console, and invalid values fall back to them.
+- **Signal breakdown (development only):** with the unpacked extension, the store page's console shows a collapsed group, `[TradeOff overlay] impulse score … signal breakdown`, with every line of the formula. The service worker's console logs the same. Store installs don't include it.
+
+**Tests:** `npm test` runs the unit tests (Node's built-in test runner): the score formula, the visit signals and arrival detection.
 
 **Firestore rules** live in `firestore.rules`. Deploy them with `npx firebase-tools deploy --only firestore:rules`.
 

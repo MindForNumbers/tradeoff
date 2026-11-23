@@ -12,9 +12,14 @@
  *      { type: 'tradeoff:sign-out' }                   overlay
  *      { type: 'tradeoff:sign-in' }                    overlay; the background opens the sign-in page
  *      { type: 'tradeoff:decision', payload: DecisionRecord }   overlay, signed in: saved to Firestore
+ *      { type: 'tradeoff:signal', signal, ... }        content script: impulse signals (see parseSignal);
+ *                                                      the background keeps them per tab, never sent anywhere
+ *      { type: 'tradeoff:impulse' }                    overlay: this tab's impulse score and Boss cooldown;
+ *                                                      answered by the background
  *    (tradeoff:decision is also the postMessage type above; the two channels are separate.)
  *    The background forwards them to the offscreen document with target: 'offscreen'
- *    (except sign-in, which it handles itself).
+ *    (except sign-in, signals and impulse, which it handles itself). The background
+ *    also asks the offscreen document for { type: 'tradeoff:boss-config' } (Remote Config).
  *    Every reply is { ok: true, result } or { ok: false, error: { name, message } }.
  *
  * 3) External messaging: hosted sign-in page (SIGN_IN_URL) -> background -> offscreen
@@ -54,6 +59,9 @@ export const MSG_SIGN_IN = 'tradeoff:sign-in';
 export const MSG_SIGN_OUT = 'tradeoff:sign-out';
 export const MSG_CREDENTIAL = 'tradeoff:credential';
 export const MSG_AUTH_CHANGED = 'tradeoff:auth-changed';
+export const MSG_SIGNAL = 'tradeoff:signal';
+export const MSG_IMPULSE = 'tradeoff:impulse';
+export const MSG_BOSS_CONFIG = 'tradeoff:boss-config';
 export const OFFSCREEN_TARGET = 'offscreen';
 export const OFFSCREEN_PATH = 'offscreen.html';
 export const OVERLAY_PATH = 'overlay.html';
@@ -71,6 +79,17 @@ export const SIGN_IN_URL = `${SIGN_IN_ORIGIN}${SIGN_IN_PATH}`;
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const isText = (v, max) => typeof v === 'string' && v.length <= max;
 const isNumber = (v, min, max) => typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max;
+const isOptional = (check) => (v) => v === null || check(v);
+
+/* ---------- impulse score (private: on-device only) ---------- */
+
+export const IMPULSE_LEVEL_VALUES = ['low', 'medium', 'high'];
+export const MAX_REASONS = 8;
+const REASON_MAX_LENGTH = 60;
+
+/** An array of up to MAX_REASONS short, non-empty labels. */
+const isReasonLabels = (v) =>
+  Array.isArray(v) && v.length <= MAX_REASONS && v.every((r) => isText(r, REASON_MAX_LENGTH) && r.length > 0);
 
 /**
  * Validates a tradeoff:run payload. Returns a clean copy with only the expected
@@ -87,10 +106,20 @@ export function parseRunPayload(payload) {
     !isNumber(cartTotal, 0.01, 1e9) ||
     !isNumber(monthlySavings, 0.01, 1e9) ||
     !isObject(privateContext) ||
-    !isNumber(privateContext.impulseScore, 0, 100) ||
+    !isOptional((v) => isNumber(v, 0, 100))(privateContext.impulseScore) ||
     !isText(privateContext.itemCategory, 200) ||
     !isText(privateContext.store, 200) ||
     !isText(privateContext.arrivedVia, 100)
+  ) {
+    return null;
+  }
+  // Added in step 3.6, so optional: the level and reasons behind the impulse score.
+  const impulseLevel = privateContext.impulseLevel ?? null;
+  const impulseReasons = privateContext.impulseReasons ?? [];
+  if (
+    !(impulseLevel === null || IMPULSE_LEVEL_VALUES.includes(impulseLevel)) ||
+    !isReasonLabels(impulseReasons) ||
+    (privateContext.impulseScore === null && (impulseLevel !== null || impulseReasons.length > 0))
   ) {
     return null;
   }
@@ -100,6 +129,8 @@ export function parseRunPayload(payload) {
     monthlySavings,
     privateContext: {
       impulseScore: privateContext.impulseScore,
+      impulseLevel,
+      impulseReasons: [...impulseReasons],
       itemCategory: privateContext.itemCategory,
       store: privateContext.store,
       arrivedVia: privateContext.arrivedVia,
@@ -161,8 +192,6 @@ export function parseContext(ctx) {
 export const RECORDED_DECISIONS = ['saved', 'bought'];
 export const RECORDED_ROUTES = ['on-device', 'cloud', 'fallback'];
 
-const isOptional = (check) => (v) => v === null || check(v);
-
 /**
  * Validates a tradeoff:decision payload (one overlay choice). Returns a clean copy
  * with only these fields, or null. No impulse or browsing signals are accepted.
@@ -199,6 +228,67 @@ export function parseDecisionRecord(payload) {
     validated: p.validated,
     daysDelayed: p.daysDelayed,
     percentOfRemaining: p.percentOfRemaining,
+  };
+}
+
+/* ---------- impulse signals and Boss Mechanics ---------- */
+
+export const SIGNALS = ['page', 'checkout', 'hidden', 'saved'];
+
+/**
+ * Validates a tradeoff:signal message from the content script. Returns a clean copy or null.
+ *   { signal: 'page', arrival: { ad, social } }   a store page loaded (store and page type
+ *                                                  come from the sender's URL, not the message)
+ *   { signal: 'checkout', total, item }            the checkout shows this cart
+ *   { signal: 'hidden' }                           the store tab was hidden (tab switch)
+ *   { signal: 'saved' }                            "Save for 24 hours" on the current checkout
+ */
+export function parseSignal(message) {
+  if (!isObject(message) || !SIGNALS.includes(message.signal)) return null;
+  const { signal } = message;
+  if (signal === 'page') {
+    const a = message.arrival;
+    if (!isObject(a) || typeof a.ad !== 'boolean' || typeof a.social !== 'boolean') return null;
+    return { signal, arrival: { ad: a.ad, social: a.social } };
+  }
+  if (signal === 'checkout') {
+    if (!isNumber(message.total, 0.01, 1e9) || !isText(message.item, 300)) return null;
+    return { signal, total: message.total, item: message.item };
+  }
+  return { signal };
+}
+
+/**
+ * Validates the tradeoff:impulse reply. Returns a clean copy or null.
+ *   { score, level, reasons: [{ label, points }], cooldownSeconds, cooldownEndsAt, debug? }
+ * cooldownEndsAt is an epoch time in ms (0 when there is no cooldown). debug (the full
+ * signal breakdown) is only present for unpacked (development) installs.
+ */
+export function parseImpulseAssessment(reply) {
+  if (!isObject(reply)) return null;
+  const { score, level, reasons, cooldownSeconds, cooldownEndsAt, debug } = reply;
+  if (
+    !Number.isInteger(score) ||
+    score < 0 ||
+    score > 100 ||
+    !IMPULSE_LEVEL_VALUES.includes(level) ||
+    !Array.isArray(reasons) ||
+    reasons.length > MAX_REASONS ||
+    !reasons.every((r) => isObject(r) && isText(r.label, REASON_MAX_LENGTH) && r.label.length > 0 && isNumber(r.points, -100, 100)) ||
+    !Number.isInteger(cooldownSeconds) ||
+    cooldownSeconds < 0 ||
+    cooldownSeconds > 300 ||
+    !isNumber(cooldownEndsAt, 0, 1e14)
+  ) {
+    return null;
+  }
+  return {
+    score,
+    level,
+    reasons: reasons.map((r) => ({ label: r.label, points: r.points })),
+    cooldownSeconds,
+    cooldownEndsAt,
+    ...(isObject(debug) ? { debug } : {}),
   };
 }
 

@@ -1,5 +1,5 @@
-import { detectArrival } from './arrival.js';
-import { MSG_WARM } from './messages.js';
+import { detectArrival, detectArrivalSignals } from './arrival.js';
+import { MSG_SIGNAL, MSG_WARM } from './messages.js';
 import { createOverlay } from './overlay.js';
 import { parsePrice } from './price.js';
 import { findStore } from './stores.js';
@@ -140,6 +140,40 @@ function requestWarmUp(pageType) {
   }
 }
 
+/* ---------- impulse signals ---------- */
+
+/**
+ * Reports an impulse signal to the background, which keeps it for this tab only
+ * (chrome.storage.session). Signals never go to Firestore or the cloud. Best effort:
+ * never throws and never delays the page.
+ */
+function sendSignal(signal) {
+  try {
+    chrome.runtime.sendMessage({ type: MSG_SIGNAL, ...signal }).catch(() => {});
+  } catch {
+    // e.g. "Extension context invalidated" after the extension was reloaded
+  }
+}
+
+// A visibilitychange to 'hidden' also fires when the page is unloaded (navigating to
+// the next store page). Wait briefly and cancel on pagehide, so only real tab switches count.
+const HIDDEN_DELAY_MS = 400;
+
+function watchTabSwitches() {
+  let pending = null;
+  document.addEventListener('visibilitychange', () => {
+    clearTimeout(pending);
+    pending = null;
+    if (document.visibilityState === 'hidden') {
+      pending = setTimeout(() => sendSignal({ signal: 'hidden' }), HIDDEN_DELAY_MS);
+    }
+  });
+  window.addEventListener('pagehide', () => {
+    clearTimeout(pending);
+    pending = null;
+  });
+}
+
 /* ---------- checkout flow ---------- */
 
 function watchCheckout(store, url) {
@@ -152,16 +186,23 @@ function watchCheckout(store, url) {
       console.info(`${LOG} decision`, { decision: choice, total, store: store.name });
       overlay.close();
       // "Save for 24 hours": the order stays unplaced (place-order clicks reopen the overlay).
-      if (choice === 'save') showSavedToast({ total, goalName });
+      if (choice === 'save') {
+        sendSignal({ signal: 'saved' }); // coming back within 24 hours raises the next score
+        showSavedToast({ total, goalName });
+      }
     },
   });
 
   const showOverlay = () => {
+    if (overlay.isOpen()) return;
     hideSavedToast();
+    const item = detectItem(store);
+    // Before the overlay loads, so the background knows which checkout it is scoring.
+    sendSignal({ signal: 'checkout', total, item: item.slice(0, 300) });
     overlay.open({
       total,
       store: store.name,
-      item: detectItem(store),
+      item,
       arrivedVia: detectArrival(location.href, document.referrer),
     });
   };
@@ -207,6 +248,10 @@ function main() {
   if (!store) return;
 
   const pageType = store.pageType(url);
+  // Impulse signals: how this page was reached (the background decides whether it
+  // starts a new store visit), then tab switches while the store is open.
+  sendSignal({ signal: 'page', arrival: detectArrivalSignals(location.href, document.referrer) });
+  watchTabSwitches();
   if (pageType === 'product' || pageType === 'checkout') requestWarmUp(pageType);
 
   if (pageType === 'product') {

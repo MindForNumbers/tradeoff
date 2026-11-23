@@ -3,6 +3,7 @@ import { computeFacts, fallbackMessage, money, sanitizeLabel } from '../../src/l
 import { ARRIVAL, ARRIVAL_VALUES } from '../src/arrival.js';
 import { MSG_CLOSE, MSG_DECISION, PARAM } from '../src/messages.js';
 import { recordDecision } from './recordDecision.js';
+import { useImpulse, useSecondsLeft } from './useImpulse.js';
 import { useRealityCheck } from './useRealityCheck.js';
 import { useSelectedGoal, useUserContext } from './useUserContext.js';
 
@@ -94,8 +95,21 @@ export default function Overlay() {
     () => (TOTAL && goal ? computeFacts({ cartTotal: TOTAL, goal, monthlySavings }) : null),
     [goal, monthlySavings]
   );
+  // Impulse score (on this device) and the Boss Mechanics cooldown on Ignore & Buy.
+  const impulse = useImpulse();
+  const secondsLeft = useSecondsLeft(impulse.status === 'ready' ? impulse.assessment.cooldownEndsAt : 0);
+  // Locked while the score loads (a few ms) and during a cooldown. Save is never locked.
+  const buyLocked = impulse.status === 'loading' || secondsLeft > 0;
   // Runs in the background; nothing below waits for it.
-  const engine = useRealityCheck({ facts, goal, monthlySavings, store: STORE, item: ITEM, arrivedVia: ARRIVED_VIA });
+  const engine = useRealityCheck({
+    facts,
+    goal,
+    monthlySavings,
+    store: STORE,
+    item: ITEM,
+    arrivedVia: ARRIVED_VIA,
+    impulse,
+  });
 
   // Move focus into the dialog's primary action.
   useEffect(() => {
@@ -115,6 +129,7 @@ export default function Overlay() {
   // Both buttons act instantly. When signed in, the choice is also sent off to be
   // saved (fire and forget: a failed write never blocks checkout or "Save").
   function decide(choice) {
+    if (choice === 'buy' && buyLocked) return; // the button says why
     if (user.status === 'ready') {
       recordDecision({ choice, total: TOTAL, store: STORE, item: ITEM, goal, facts, engine });
     }
@@ -155,6 +170,9 @@ export default function Overlay() {
                 onSelectGoal={selectGoal}
                 facts={facts}
                 engine={engine}
+                impulse={impulse}
+                secondsLeft={secondsLeft}
+                buyLocked={buyLocked}
                 onSave={() => decide('save')}
                 onBuy={() => decide('buy')}
               />
@@ -166,7 +184,7 @@ export default function Overlay() {
   );
 }
 
-function Decide({ primaryRef, user, goal, onSelectGoal, facts, engine, onSave, onBuy }) {
+function Decide({ primaryRef, user, goal, onSelectGoal, facts, engine, impulse, secondsLeft, buyLocked, onSave, onBuy }) {
   return (
     <>
       <h1 id="tradeoff-title" className="mt-6 text-2xl font-semibold tracking-tight text-white">
@@ -185,6 +203,8 @@ function Decide({ primaryRef, user, goal, onSelectGoal, facts, engine, onSave, o
           <GoalChoice goals={user.context.goals} goal={goal} onSelect={onSelectGoal} />
         )}
       </div>
+
+      <ImpulseCard impulse={impulse} />
 
       {user.status === 'loading' && <ContextLoading />}
       {user.status === 'signed-out' && (
@@ -218,14 +238,9 @@ function Decide({ primaryRef, user, goal, onSelectGoal, facts, engine, onSave, o
         >
           Save for 24 hours
         </button>
-        <button
-          type="button"
-          onClick={onBuy}
-          className={`rounded-xl border border-white/10 px-4 py-3 text-sm font-medium text-zinc-400 transition-colors hover:bg-white/5 hover:text-zinc-200 sm:px-5 ${focusRing}`}
-        >
-          Ignore &amp; Buy
-        </button>
+        <BuyButton impulse={impulse} secondsLeft={secondsLeft} locked={buyLocked} onBuy={onBuy} />
       </div>
+      <Cooldown impulse={impulse} secondsLeft={secondsLeft} />
 
       {user.status === 'signed-out' && (
         <p className="mt-4 text-center text-xs text-zinc-500">Sign in to track what you save.</p>
@@ -240,6 +255,169 @@ function Decide({ primaryRef, user, goal, onSelectGoal, facts, engine, onSave, o
           >
             Sign out
           </button>
+        </p>
+      )}
+    </>
+  );
+}
+
+/* ---------- impulse score and Boss Mechanics ---------- */
+
+const LEVEL_UI = {
+  low: { label: 'Low', text: 'text-emerald-300', bar: 'bg-emerald-400', chip: 'border-emerald-400/30 bg-emerald-500/10 text-emerald-300' },
+  medium: { label: 'Medium', text: 'text-amber-300', bar: 'bg-amber-400', chip: 'border-amber-400/30 bg-amber-500/10 text-amber-300' },
+  high: { label: 'High', text: 'text-rose-300', bar: 'bg-rose-400', chip: 'border-rose-400/30 bg-rose-500/10 text-rose-300' },
+};
+
+function ImpulseCard({ impulse }) {
+  if (impulse.status === 'unavailable') return null;
+  if (impulse.status === 'loading') {
+    return <div aria-hidden="true" className="mt-4 h-[92px] rounded-2xl border border-white/10 bg-white/5 motion-safe:animate-pulse" />;
+  }
+  const { score, level, reasons } = impulse.assessment;
+  const ui = LEVEL_UI[level];
+  return (
+    <section aria-labelledby="tradeoff-impulse" className="mt-4 rounded-2xl border border-white/10 bg-zinc-950/40 p-4">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+        <h2 id="tradeoff-impulse" className="text-xs font-medium text-zinc-400">
+          Impulse score
+        </h2>
+        <p className="flex items-center gap-1.5 text-[11px] text-zinc-500">
+          <svg viewBox="0 0 16 16" className="h-3 w-3" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+            <rect x="2.5" y="3" width="11" height="7.5" rx="1.5" />
+            <path d="M6 13h4M8 10.5V13" strokeLinecap="round" />
+          </svg>
+          Calculated on this device
+        </p>
+      </div>
+
+      <div className="mt-2.5 flex items-center gap-3">
+        <div className="min-w-0 flex-1">
+          <div
+            role="meter"
+            aria-labelledby="tradeoff-impulse"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={score}
+            aria-valuetext={`${score} out of 100, ${ui.label.toLowerCase()}`}
+            className="h-2 overflow-hidden rounded-full bg-white/10"
+          >
+            <div className={`h-full rounded-full ${ui.bar}`} style={{ width: `${Math.max(3, score)}%` }} />
+          </div>
+          <div aria-hidden="true" className="mt-1 flex justify-between text-[10px] text-zinc-600">
+            {['low', 'medium', 'high'].map((l) => (
+              <span key={l} className={l === level ? `font-semibold ${LEVEL_UI[l].text}` : undefined}>
+                {LEVEL_UI[l].label}
+              </span>
+            ))}
+          </div>
+        </div>
+        <p aria-hidden="true" className="-mt-4 shrink-0 text-right">
+          <span className={`text-xl font-semibold tabular-nums ${ui.text}`}>{score}</span>
+          <span className="text-xs text-zinc-500">/100</span>
+        </p>
+      </div>
+
+      {reasons.length > 0 ? (
+        <ul aria-label="Why" className="mt-3 flex flex-wrap gap-1.5">
+          {reasons.map((r) => (
+            <li
+              key={r.label}
+              className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs ${
+                r.points < 0 ? LEVEL_UI.low.chip : 'border-white/10 bg-white/5 text-zinc-300'
+              }`}
+            >
+              <span aria-hidden="true" className={r.points < 0 ? 'text-emerald-300' : ui.text}>
+                {r.points < 0 ? '↓' : '↑'}
+              </span>
+              {r.label}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="mt-3 text-xs text-zinc-500">No impulse signals on this visit.</p>
+      )}
+    </section>
+  );
+}
+
+const RING_RADIUS = 9;
+const RING_LENGTH = 2 * Math.PI * RING_RADIUS;
+
+/** Countdown ring for a high-score cooldown. Steps once a second with reduced motion. */
+function CountdownRing({ secondsLeft, total }) {
+  const remaining = total > 0 ? secondsLeft / total : 0;
+  return (
+    <svg viewBox="0 0 24 24" className="h-5 w-5 shrink-0 -rotate-90" aria-hidden="true">
+      <circle cx="12" cy="12" r={RING_RADIUS} fill="none" stroke="currentColor" strokeOpacity="0.2" strokeWidth="2.5" />
+      <circle
+        cx="12"
+        cy="12"
+        r={RING_RADIUS}
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2.5"
+        strokeLinecap="round"
+        strokeDasharray={RING_LENGTH}
+        strokeDashoffset={RING_LENGTH * (1 - remaining)}
+        className="text-rose-300 motion-safe:transition-[stroke-dashoffset] motion-safe:duration-1000 motion-safe:ease-linear"
+      />
+    </svg>
+  );
+}
+
+function BuyButton({ impulse, secondsLeft, locked, onBuy }) {
+  const assessment = impulse.status === 'ready' ? impulse.assessment : null;
+  const counting = secondsLeft > 0;
+  const showRing = counting && assessment?.level === 'high';
+  return (
+    <button
+      type="button"
+      onClick={onBuy}
+      aria-disabled={locked}
+      aria-describedby={counting ? 'tradeoff-cooldown' : undefined}
+      className={`inline-flex items-center justify-center gap-2 rounded-xl border border-white/10 px-4 py-3 text-sm font-medium transition-colors sm:px-5 ${focusRing} ${
+        locked ? 'cursor-not-allowed text-zinc-600' : 'text-zinc-400 hover:bg-white/5 hover:text-zinc-200'
+      }`}
+    >
+      {showRing && <CountdownRing secondsLeft={secondsLeft} total={assessment.cooldownSeconds} />}
+      Ignore &amp; Buy
+      {counting && <span className="tabular-nums text-zinc-500">{secondsLeft}s</span>}
+    </button>
+  );
+}
+
+/**
+ * The cooldown message, plus a screen-reader announcement that changes only every
+ * 10 seconds (and once when Ignore & Buy unlocks), so it isn't read out every second.
+ */
+function Cooldown({ impulse, secondsLeft }) {
+  const assessment = impulse.status === 'ready' ? impulse.assessment : null;
+  const hadCooldown = Boolean(assessment && assessment.cooldownSeconds > 0);
+  let announcement = '';
+  if (hadCooldown) {
+    announcement =
+      secondsLeft > 0
+        ? `Ignore and Buy unlocks within ${Math.ceil(secondsLeft / 10) * 10} seconds. Saving is available now.`
+        : 'Ignore and Buy is now available.';
+  }
+  return (
+    <>
+      <p aria-live="polite" aria-atomic="true" className="sr-only">
+        {announcement}
+      </p>
+      {secondsLeft > 0 && (
+        <p id="tradeoff-cooldown" className="mt-3 text-center text-sm text-zinc-400">
+          {assessment.level === 'high' ? (
+            <>
+              <span className="font-medium text-zinc-200">Take a breath.</span> This unlocks in{' '}
+              <span className="tabular-nums">{secondsLeft}s</span>.
+            </>
+          ) : (
+            <>
+              Ignore &amp; Buy unlocks in <span className="tabular-nums">{secondsLeft}s</span>. Saving is available now.
+            </>
+          )}
         </p>
       )}
     </>
