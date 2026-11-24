@@ -1,6 +1,7 @@
 import { DECISIONS, MSG_CLOSE, MSG_DECISION, MSG_READY, PARAM, parseToastGoalName } from './messages.js';
 
 export const FRAME_ID = 'tradeoff-overlay-frame';
+export const FRAME_LABEL = 'TradeOff: before you buy';
 // If the overlay page hasn't said it's ready by then, remove the frame so it can't
 // leave an empty layer over the store (e.g. the extension was updated mid-checkout).
 const READY_TIMEOUT_MS = 8000;
@@ -84,7 +85,9 @@ export function createOverlay({ onDecision, onFailed }) {
 
     frame = document.createElement('iframe');
     frame.id = FRAME_ID;
-    frame.title = 'TradeOff: before you buy';
+    // The frame's accessible name. aria-label, not title: title also shows a hover tooltip.
+    // Inside, the dialog is labelled by its heading (role="dialog", aria-labelledby).
+    frame.setAttribute('aria-label', FRAME_LABEL);
     frame.setAttribute('style', FRAME_STYLE);
     frame.setAttribute('allowtransparency', 'true');
     // Delegate the Prompt API (Gemini Nano) to the cross-origin overlay frame. Must be set
