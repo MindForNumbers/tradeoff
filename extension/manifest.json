@@ -33,6 +33,7 @@
     {
       "matches": [
         "http://localhost:5173/demo-store/*",
+        "https://opportunity-cost-fe9d6.web.app/demo-store/*",
         "https://www.amazon.com/*"
       ],
       "js": [
@@ -54,6 +55,7 @@
       ],
       "matches": [
         "http://localhost:5173/*",
+        "https://opportunity-cost-fe9d6.web.app/*",
         "https://www.amazon.com/*"
       ]
     }

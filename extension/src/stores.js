@@ -7,11 +7,17 @@
  * The Amazon selectors are not yet confirmed on a live cart; for the total, the
  * "Order total" text search in detect.js is the fallback.
  */
+/** The hosted dashboard and demo store (Firebase Hosting, the project's default site). */
+export const HOSTED_DEMO_HOST = 'opportunity-cost-fe9d6.web.app';
+
 export const STORES = [
   {
     id: 'demo',
     name: 'Northwind Supply (demo)',
-    matches: (url) => url.hostname === 'localhost' && url.pathname.startsWith('/demo-store/'),
+    // Local dev server, or the hosted copy on Firebase Hosting (manifest.json matches both).
+    matches: (url) =>
+      (url.hostname === 'localhost' || (url.protocol === 'https:' && url.hostname === HOSTED_DEMO_HOST)) &&
+      url.pathname.startsWith('/demo-store/'),
     pageType: (url) => {
       if (/\/checkout(\.html)?$/.test(url.pathname)) return 'checkout';
       if (/\/product(\.html)?$/.test(url.pathname)) return 'product';

@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { cloudAvailable } from '../lib/firebaseCore';
 import {
+  computeFacts,
   getOnDeviceStatus,
   preloadOnDevice,
   runOpportunityCostEngine,
   warmUpOnDevice,
 } from '../lib/opportunityCostEngine';
+import { fallbackMessage } from '../lib/opportunityMath';
 
 const ARRIVAL_SOURCES = [
   { value: 'clicked an ad', label: 'Clicked an ad' },
@@ -57,6 +60,8 @@ export default function EngineLab({ goals, loading, savedMonthlySavings }) {
   const [running, setRunning] = useState(false);
   const [result, setResult] = useState(null);
   const [error, setError] = useState('');
+  // No AI could answer here (no on-device model, and no cloud on this site): the facts-only sentence.
+  const [factsOnly, setFactsOnly] = useState(null);
 
   // Load Gemini Nano into memory on the first interaction with the form,
   // so it is warm by the time the user clicks Run.
@@ -99,16 +104,25 @@ export default function EngineLab({ goals, loading, savedMonthlySavings }) {
     setRunning(true);
     setError('');
     setResult(null);
+    setFactsOnly(null);
 
     runOpportunityCostEngine({
       goal: selectedGoal,
       cartTotal: total,
       monthlySavings: savings,
-      forceCloud,
+      forceCloud: forceCloud && cloudAvailable,
       privateContext: { impulseScore, itemCategory, store, arrivedVia },
     })
       .then(setResult)
-      .catch((err) => setError(err?.message || 'The engine failed. Check the console for details.'))
+      .catch((err) => {
+        if (err?.name === 'CloudUnavailableError') {
+          // Expected on the hosted dashboard: show what the extension shows when no AI answers.
+          const facts = computeFacts({ cartTotal: total, goal: selectedGoal, monthlySavings: savings });
+          setFactsOnly({ message: fallbackMessage(facts) });
+          return;
+        }
+        setError(err?.message || 'The engine failed. Check the console for details.');
+      })
       .finally(() => {
         setRunning(false);
         refreshStatus();
@@ -139,6 +153,8 @@ export default function EngineLab({ goals, loading, savedMonthlySavings }) {
           {nanoStatus === 'downloading' && downloadPct !== null && ` · ${downloadPct}%`}
         </div>
       </div>
+
+      {!cloudAvailable && <CloudUnavailableNote />}
 
       {loading ? (
         <div className="mt-6 h-40 animate-pulse rounded-2xl bg-white/5" />
@@ -223,11 +239,19 @@ export default function EngineLab({ goals, loading, savedMonthlySavings }) {
               </div>
             </div>
 
-            <label className="flex cursor-pointer items-center justify-between rounded-xl border border-white/10 bg-zinc-950/40 px-3.5 py-2.5 text-sm text-zinc-300">
-              Force cloud route
+            <label
+              className={`flex items-center justify-between rounded-xl border border-white/10 bg-zinc-950/40 px-3.5 py-2.5 text-sm ${
+                cloudAvailable ? 'cursor-pointer text-zinc-300' : 'cursor-not-allowed text-zinc-500'
+              }`}
+            >
+              <span>
+                Force cloud route
+                {!cloudAvailable && <span className="block text-xs text-zinc-500">Not available on this site yet</span>}
+              </span>
               <input
                 type="checkbox"
-                checked={forceCloud}
+                checked={forceCloud && cloudAvailable}
+                disabled={!cloudAvailable}
                 onChange={(e) => setForceCloud(e.target.checked)}
                 className="h-4 w-4 accent-indigo-400"
               />
@@ -256,7 +280,9 @@ export default function EngineLab({ goals, loading, savedMonthlySavings }) {
               </div>
             )}
 
-            {!error && !result && (
+            {factsOnly && <FactsOnlyResult message={factsOnly.message} />}
+
+            {!error && !result && !factsOnly && (
               <div className="flex h-full min-h-56 items-center justify-center rounded-2xl border border-dashed border-white/10 px-6 text-center text-sm text-zinc-500">
                 {running ? 'The engine is thinking…' : 'Run a reality check to see which route answers.'}
               </div>
@@ -267,6 +293,34 @@ export default function EngineLab({ goals, loading, savedMonthlySavings }) {
         </div>
       )}
     </section>
+  );
+}
+
+/** The hosted dashboard has no App Check provider yet, so AI Logic would reject cloud calls. */
+function CloudUnavailableNote() {
+  return (
+    <div role="note" className="mt-4 rounded-2xl border border-indigo-400/20 bg-indigo-500/5 px-4 py-3 text-sm text-zinc-300">
+      <p className="font-medium text-indigo-200">The cloud route isn’t available on this hosted demo yet</p>
+      <p className="mt-1 text-zinc-400">
+        Cloud calls need App Check, which this site doesn’t have yet. Gemini Nano still answers here if your Chrome has
+        it; otherwise you’ll see the sentence built from the facts. The Chrome extension uses both routes as usual.
+      </p>
+    </div>
+  );
+}
+
+function FactsOnlyResult({ message }) {
+  return (
+    <div className="rounded-2xl border border-white/10 bg-zinc-950/40 p-5">
+      <span className="inline-flex items-center gap-1.5 rounded-full border border-white/10 px-2.5 py-1 text-xs text-zinc-400">
+        Built from the facts
+      </span>
+      <p className="mt-3 text-base leading-relaxed text-white">{message}</p>
+      <p className="mt-3 text-xs text-zinc-500">
+        Gemini Nano isn’t available in this browser, and the cloud route isn’t set up on this site yet, so TradeOff wrote
+        this from the numbers. Try the Chrome extension for the AI version.
+      </p>
+    </div>
   );
 }
 

@@ -5,7 +5,7 @@ import {
     GoogleAIBackend,
     InferenceMode,
   } from 'firebase/ai';
-  import { app } from './firebaseCore';
+  import { app, cloudAvailable } from './firebaseCore';
   import { ENGINE_TONES, getEngineConfig } from './remoteConfig';
   import { computeFacts, fallbackMessage, money, sanitizeLabel } from './opportunityMath';
 
@@ -336,7 +336,17 @@ import {
     return `Cloud request failed: ${msg}`;
   }
   
+  /** Thrown instead of calling the cloud on a page without App Check (see firebaseCore.js). */
+  export class CloudUnavailableError extends Error {
+    constructor() {
+      super('The cloud route needs App Check, which is not set up on this site yet.');
+      this.name = 'CloudUnavailableError';
+    }
+  }
+
   async function runInCloud(templateVariables, templateId) {
+    // AI Logic enforces App Check: without a provider the request would only be rejected.
+    if (!cloudAvailable) throw new CloudUnavailableError();
     try {
       const model = getTemplateGenerativeModel(ai);
       const result = await withTimeout(

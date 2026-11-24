@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "build:extension": "vite build --config vite.extension.config.js",
     "watch:extension": "vite build --config vite.extension.config.js --watch",
-    "build:hosting": "vite build --config vite.hosting.config.js",
+    "build:hosting": "vite build --outDir hosting-dist && vite build --config vite.hosting.config.js",
     "deploy:hosting": "npm run build:hosting && npx firebase-tools deploy --only hosting",
     "test": "node --import ./test/register.mjs --test \"src/**/*.test.js\" \"extension/**/*.test.js\"",
     "icons": "node scripts/make-icons.mjs"

@@ -80,8 +80,9 @@ export const POPUP_PATH = 'popup.html';
 /** chrome.storage.local: { [host]: true } for sites where the user paused TradeOff (popup toggle). */
 export const PAUSED_SITES_KEY = 'pausedSites';
 
-/** Where "Open dashboard" goes. The dashboard isn't hosted, so the local dev server by default. */
-export const DASHBOARD_URL = import.meta.env.VITE_DASHBOARD_URL || 'http://localhost:5173/';
+/** Where "Open dashboard" goes: VITE_DASHBOARD_URL, else the hosted dashboard. */
+export const DASHBOARD_URL =
+  import.meta.env.VITE_DASHBOARD_URL || `https://${import.meta.env.VITE_FIREBASE_PROJECT_ID}.web.app/`;
 
 /* ---------- sign-in ---------- */
 

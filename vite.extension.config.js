@@ -36,6 +36,14 @@ function copyManifest() {
       if (!manifest.externally_connectable?.matches?.includes(signInMatch)) {
         this.error(`manifest.json externally_connectable.matches must include ${signInMatch}`)
       }
+      // The hosted demo store (stores.js HOSTED_DEMO_HOST) needs the content script and the overlay.
+      const demoMatch = `https://${projectId}.web.app/demo-store/*`
+      if (!manifest.content_scripts?.[0]?.matches?.includes(demoMatch)) {
+        this.error(`manifest.json content_scripts matches must include ${demoMatch}`)
+      }
+      if (!manifest.web_accessible_resources?.[0]?.matches?.includes(`https://${projectId}.web.app/*`)) {
+        this.error(`manifest.json web_accessible_resources matches must include https://${projectId}.web.app/*`)
+      }
       this.emitFile({
         type: 'asset',
         fileName: 'manifest.json',

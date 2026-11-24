@@ -15,6 +15,20 @@ The React Compiler is not enabled on this template because of its impact on dev 
 
 If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.
 
+## Live
+
+Hosted on Firebase Hosting:
+
+| What | URL |
+| --- | --- |
+| Dashboard | https://opportunity-cost-fe9d6.web.app/ |
+| Demo store: sponsored post (start here) | https://opportunity-cost-fe9d6.web.app/demo-store/sponsored.html |
+| Demo store: product page | https://opportunity-cost-fe9d6.web.app/demo-store/product.html |
+| Demo store: checkout ($249.99) | https://opportunity-cost-fe9d6.web.app/demo-store/checkout.html |
+| Extension sign-in page | https://opportunity-cost-fe9d6.web.app/extension-sign-in.html |
+
+The demo store needs the Chrome extension (below) to show the overlay. The hosted dashboard doesn't have App Check yet (no reCAPTCHA key; planned for S2). Sign-in, goals and decisions work, because Firestore and Auth don't enforce App Check. AI Logic does, so the **Engine Lab** skips the cloud route there and says so. Gemini Nano still answers if your Chrome has it; otherwise you get the sentence built from the facts. The extension uses both routes as usual.
+
 ## Chrome extension (in progress)
 
 The TradeOff Chrome extension lives in `extension/` and is built separately from the dashboard. On checkout pages it reads the cart total and shows a "Before you buy…" overlay that compares the purchase with one of your goals from the dashboard, and it pauses clicks on the place-order button until you choose "Save for 24 hours" or "Ignore & Buy".
@@ -34,7 +48,7 @@ npm run watch:extension   # rebuild on every change
 
 **Try it on the demo store**
 
-Start the dev server with `npm run dev`, then open:
+Use the hosted demo store (see **Live** above), or start the dev server with `npm run dev` and open:
 
 - http://localhost:5173/demo-store/product.html: a product page for a fictional store, Northwind Supply
 - http://localhost:5173/demo-store/checkout.html: the checkout page ($249.99)
@@ -57,7 +71,7 @@ Click the TradeOff icon in Chrome's toolbar:
 - **Engine:** Gemini Nano is ready, warming up or unavailable (with what to do), and whether the cloud fallback is available.
 - **Tone:** Gentle, Direct or Tough. Your choice is saved to `users/{uid}.tone` and overrides the Remote Config `engine_tone` default in both the on-device and cloud prompts.
 - **Pause TradeOff on this site:** turns TradeOff off for the current store until you turn it back on. Kept on this device (`chrome.storage.local`); it takes effect at once, without a reload.
-- **Open dashboard:** opens `VITE_DASHBOARD_URL`, or http://localhost:5173/ if that isn't set.
+- **Open dashboard:** opens `VITE_DASHBOARD_URL` (set it in `.env.local`), or the hosted dashboard, https://opportunity-cost-fe9d6.web.app/, if that isn't set. Set it to http://localhost:5173/ to open your dev server instead.
 
 The popup reads the current tab's address through the `activeTab` permission, which Chrome grants only when you click the icon.
 
@@ -136,12 +150,16 @@ The Amazon selectors in `extension/src/stores.js` were reviewed against Amazon's
 
 **Firestore rules** live in `firestore.rules`. Deploy them with `npx firebase-tools deploy --only firestore:rules`.
 
-**Deploying the sign-in page**
+**Deploying to Firebase Hosting**
 
-The sign-in page lives in `hosting/` and is the only thing deployed to Firebase Hosting (the dashboard isn't):
+Firebase Hosting serves the dashboard (a single-page app), the demo store (`public/demo-store/`) and the extension's sign-in page (`hosting/`):
 
 ```sh
-npm run build:hosting    # build into hosting-dist/
+npm run build:hosting    # dashboard + demo store, then the sign-in page, into hosting-dist/
 npm run deploy:hosting   # build and deploy (needs `npx firebase-tools login`)
 ```
+
+- Every hosted build fails if the App Check debug token appears in any output file (`vite.guard.js`). The token belongs only in the Chrome extension's offscreen chunk.
+- `firebase.json` sends unknown paths to the dashboard (`index.html`); real files such as `/extension-sign-in.html` and `/demo-store/*.html` are served as they are. Hashed assets are cached for a year; HTML is revalidated on every load.
+- Google sign-in works on the hosted dashboard because `opportunity-cost-fe9d6.web.app` is an authorized domain in Firebase Auth (Settings → Authorized domains). It's there by default.
 

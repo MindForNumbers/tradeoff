@@ -75,9 +75,11 @@ function setupAppCheck() {
     // In debug mode the SDK uses the debug token and never calls this provider.
     provider = debugOnlyProvider('No reCAPTCHA site key: dev uses the App Check debug token.');
   } else {
-    console.error(
-      '[firebase] VITE_RECAPTCHA_ENTERPRISE_SITE_KEY is missing. App Check is disabled, ' +
-        'so enforced services (AI Logic, Firestore) will reject requests.'
+    // The hosted dashboard until reCAPTCHA is added (S2). Firestore and Auth don't enforce
+    // App Check, so they work; AI Logic does, so the engine skips the cloud route here.
+    console.info(
+      '[firebase] No reCAPTCHA site key, so App Check is off on this site. Firestore and sign-in work; ' +
+        'the AI Logic cloud route is unavailable here.'
     );
     return null;
   }
@@ -89,3 +91,10 @@ function setupAppCheck() {
 }
 
 export const appCheck = isFirstInit ? setupAppCheck() : null;
+
+/**
+ * False when this page has no App Check provider (a production build without a reCAPTCHA
+ * key, like the hosted dashboard for now). AI Logic enforces App Check, so cloud calls
+ * would be rejected; the engine doesn't attempt them.
+ */
+export const cloudAvailable = !isFirstInit || appCheck !== null;
