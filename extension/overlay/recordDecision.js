@@ -17,12 +17,22 @@ export function buildDecisionRecord({ choice, total, store, item, goal, facts, e
     goalName: goal && facts ? facts.goalName : null,
     store: store ?? '',
     itemName: item ?? '',
-    // Which reality check the user saw. 'fallback': the deterministic sentence, or none yet.
-    route: answered ? engine.result.route : 'fallback',
+    route: routeFor(engine),
     validated: answered ? engine.result.validated : false,
     daysDelayed: goal && facts ? facts.daysDelayed : null,
     percentOfRemaining: goal && facts ? facts.percentOfRemaining : null,
   };
+}
+
+/**
+ * Which reality check the user had at the moment they chose (see RECORDED_ROUTES):
+ * the AI's route once it answered, 'fallback' when the engine failed, and 'pending'
+ * while it was still working (or never ran, because there was no goal to compare).
+ */
+export function routeFor(engine) {
+  if (engine?.status === 'done') return engine.result.route;
+  if (engine?.status === 'failed') return 'fallback';
+  return 'pending';
 }
 
 export function recordDecision(input) {

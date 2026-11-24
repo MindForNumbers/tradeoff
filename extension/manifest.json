@@ -3,11 +3,28 @@
   "name": "TradeOff",
   "version": "0.1.0",
   "description": "Calculate your true opportunity cost.",
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAxwaAi9kdt8lMmUbxGyd8nYOdZ7fRZN3hVIGK6J+V5R1z3P47NnVJQNOcrmp1L/kqYFZPnNKgohhiZ/JoZUr1SdIUqCoDYWfAb/DXD6XXw1KYSbyUofIHO6Pt1FcnQOx/ejAncRo5DpTHiAgKMzm0upZpG4BUoyJsSsJ0CQozI2EClr2ceT/9ewcWmeK9hkzW+1SqZIu8Zp4qjizQlDsmxolrKF5NfeR+tJsTsgWBxUP7srDcWyHjQSAlAf86Yc8wVljt1xRf1sb8069Vddl9D0rjvOR2w1/ZfyLIkK0JwAG9fio0w1HAK8MqvzAvIeaYygC7xq4JuYvOKcBNiXaNhQIDAQAB",
   "permissions": [
     "storage",
-    "offscreen"
+    "offscreen",
+    "activeTab"
   ],
+  "action": {
+    "default_title": "TradeOff",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png",
+      "48": "icons/icon-48.png",
+      "128": "icons/icon-128.png"
+    }
+  },
   "background": {
     "service_worker": "background.js",
     "type": "module"
@@ -16,13 +33,7 @@
     {
       "matches": [
         "http://localhost:5173/demo-store/*",
-        "https://www.amazon.com/dp/*",
-        "https://www.amazon.com/*/dp/*",
-        "https://www.amazon.com/gp/product/*",
-        "https://www.amazon.com/gp/cart/*",
-        "https://www.amazon.com/cart*",
-        "https://www.amazon.com/gp/buy/*",
-        "https://www.amazon.com/checkout/*"
+        "https://www.amazon.com/*"
       ],
       "js": [
         "content.js"

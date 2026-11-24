@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { computeFacts, fallbackMessage, money, sanitizeLabel } from '../../src/lib/opportunityMath.js';
 import { ARRIVAL, ARRIVAL_VALUES } from '../src/arrival.js';
-import { MSG_CLOSE, MSG_DECISION, PARAM } from '../src/messages.js';
+import { NANO_HELP_URL, cloudReason } from '../src/engineStatus.js';
+import { DASHBOARD_URL, MSG_CLOSE, MSG_DECISION, MSG_READY, PARAM } from '../src/messages.js';
+import Logo from '../ui/Logo.jsx';
 import { recordDecision } from './recordDecision.js';
 import { useImpulse, useSecondsLeft } from './useImpulse.js';
 import { useRealityCheck } from './useRealityCheck.js';
@@ -86,6 +88,11 @@ export default function Overlay() {
   const primaryRef = useRef(null);
 
   useDialogKeys(dialogRef, close);
+
+  // Tells the content script the overlay rendered (it removes a frame that never does).
+  useEffect(() => {
+    post({ type: MSG_READY });
+  }, []);
 
   // Signed-in user's unfinished goals and monthly savings (from the offscreen document).
   const user = useUserContext();
@@ -211,7 +218,7 @@ function Decide({ primaryRef, user, goal, onSelectGoal, facts, engine, impulse, 
         <SignInCard pending={user.signInPending} error={user.signInError} onSignIn={user.signIn} />
       )}
       {user.status === 'error' && <ContextError onRetry={user.reload} />}
-      {user.status === 'ready' && !goal && <NoGoals />}
+      {user.status === 'ready' && !goal && <NoGoals onRetry={user.reload} />}
 
       {facts && (
         <>
@@ -492,9 +499,15 @@ function SignInCard({ pending, error, onSignIn }) {
 }
 
 function ContextError({ onRetry }) {
+  const offline = navigator.onLine === false;
   return (
     <section className={card}>
-      <p className="text-sm text-zinc-300">TradeOff couldn&apos;t load your goals.</p>
+      <h2 className="text-sm font-medium text-white">Your goals didn&apos;t load</h2>
+      <p className="mt-1 text-sm text-zinc-400">
+        {offline
+          ? 'You look offline. Reconnect, then try again. You can still save or buy now.'
+          : 'TradeOff couldn’t reach your account just now. You can still save or buy now.'}
+      </p>
       <button
         type="button"
         onClick={onRetry}
@@ -506,12 +519,40 @@ function ContextError({ onRetry }) {
   );
 }
 
-function NoGoals() {
+function NoGoals({ onRetry }) {
   return (
     <section className={card}>
-      <p className="text-sm text-zinc-300">You don&apos;t have an unfinished goal yet.</p>
-      <p className="mt-1 text-sm text-zinc-400">Add one in the TradeOff dashboard to see what purchases cost you.</p>
+      <h2 className="text-sm font-medium text-white">Add a goal to see what this costs you</h2>
+      <p className="mt-1 text-sm text-zinc-400">
+        TradeOff compares each purchase with something you&apos;re saving for. You can still save or buy now.
+      </p>
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <DashboardLink>Add a goal in the dashboard</DashboardLink>
+        <button
+          type="button"
+          onClick={onRetry}
+          className={`rounded-xl px-3 py-2 text-sm text-zinc-400 transition-colors hover:bg-white/5 hover:text-zinc-200 ${focusRing}`}
+        >
+          I&apos;ve added one
+        </button>
+      </div>
     </section>
+  );
+}
+
+/** Opens the TradeOff dashboard in a new tab. */
+function DashboardLink({ children }) {
+  return (
+    <a
+      href={DASHBOARD_URL}
+      target="_blank"
+      rel="noopener noreferrer"
+      className={`inline-flex items-center gap-1.5 rounded-xl bg-white px-4 py-2 text-sm font-medium text-zinc-900 transition-colors hover:bg-zinc-100 ${focusRing}`}
+    >
+      {children}
+      <span aria-hidden="true">↗</span>
+      <span className="sr-only">(opens in a new tab)</span>
+    </a>
   );
 }
 
@@ -522,7 +563,8 @@ function Unreadable({ primaryRef, onClose }) {
         Before you buy…
       </h1>
       <p id="tradeoff-summary" className="mt-2 text-sm text-zinc-400">
-        TradeOff couldn&apos;t read the cart total on this page.
+        TradeOff couldn&apos;t find the order total on this page, so it can&apos;t show what this costs your goals. Your
+        checkout isn&apos;t affected.
       </p>
       <button
         ref={primaryRef}
@@ -530,7 +572,7 @@ function Unreadable({ primaryRef, onClose }) {
         onClick={onClose}
         className={`mt-6 w-full rounded-xl border border-white/10 px-4 py-3 text-sm font-medium text-zinc-200 transition-colors hover:bg-white/5 ${focusRing}`}
       >
-        Close
+        Continue to checkout
       </button>
     </div>
   );
@@ -560,7 +602,7 @@ function EnginePanel({ engine, facts }) {
       <div aria-live="polite" className="mt-3">
         {loading && <EngineLoading />}
         {engine.status === 'done' && <EngineResult result={engine.result} />}
-        {engine.status === 'offline' && <EngineOffline facts={facts} />}
+        {engine.status === 'failed' && <EngineFailed reason={engine.reason} facts={facts} onRetry={engine.retry} />}
       </div>
     </section>
   );
@@ -600,19 +642,46 @@ function EngineResult({ result }) {
                 : 'border-amber-400/30 bg-amber-500/10 text-amber-300'
             }`}
           >
-            {result.validated ? 'Facts verified ✓' : 'Fallback sentence'}
+            {result.validated ? 'Facts verified ✓' : 'Sentence from the facts'}
           </span>
         )}
       </div>
 
       <p className="mt-3 text-base leading-relaxed text-white">{result.message}</p>
 
+      {!result.validated && (
+        <p className="mt-2 text-xs text-zinc-500">The AI&apos;s wording didn&apos;t match the numbers, so TradeOff wrote this from the facts.</p>
+      )}
+
       {onDevice ? (
         <p className="mt-3 text-xs text-emerald-300">Nothing left this device.</p>
       ) : (
-        <CloudPrivacyNote sentToCloud={result.sentToCloud} />
+        <>
+          <CloudReason code={result.fallbackCode} />
+          <CloudPrivacyNote sentToCloud={result.sentToCloud} />
+        </>
       )}
     </div>
+  );
+}
+
+/** Why the cloud answered instead of Gemini Nano, and how to turn Nano on when it can't run. */
+function CloudReason({ code }) {
+  const { text, help } = cloudReason(code);
+  return (
+    <p className="mt-3 text-xs text-zinc-500">
+      {text}{' '}
+      {help && (
+        <a
+          href={NANO_HELP_URL}
+          target="_blank"
+          rel="noopener noreferrer"
+          className={`rounded text-zinc-400 underline decoration-dotted underline-offset-2 hover:text-zinc-200 ${focusRing}`}
+        >
+          How to turn on Gemini Nano<span className="sr-only"> (opens in a new tab)</span>
+        </a>
+      )}
+    </p>
   );
 }
 
@@ -640,12 +709,27 @@ function CloudPrivacyNote({ sentToCloud }) {
   );
 }
 
-function EngineOffline({ facts }) {
+/** The engine failed (offline, or an error): the sentence built on this device, and a retry. */
+function EngineFailed({ reason, facts, onRetry }) {
+  const offline = reason === 'offline';
   return (
     <div>
-      <span className={`${pill} border border-white/10 text-zinc-500`}>Offline</span>
+      <span className={`${pill} border border-amber-400/30 bg-amber-500/10 font-medium text-amber-300`}>
+        {offline ? 'Offline' : 'AI unavailable'}
+      </span>
       <p className="mt-3 text-base leading-relaxed text-white">{fallbackMessage(facts)}</p>
-      <p className="mt-3 text-xs text-zinc-500">The AI couldn&apos;t be reached, so this was built on this device from the facts above.</p>
+      <p className="mt-3 text-xs text-zinc-500">
+        {offline
+          ? 'You look offline, so TradeOff wrote this on this device from the facts above.'
+          : 'The AI didn’t answer this time, so TradeOff wrote this on this device from the facts above.'}{' '}
+        <button
+          type="button"
+          onClick={onRetry}
+          className={`rounded text-zinc-300 underline decoration-dotted underline-offset-2 hover:text-white ${focusRing}`}
+        >
+          Try again
+        </button>
+      </p>
     </div>
   );
 }
@@ -655,21 +739,6 @@ function Fact({ label, value }) {
     <div className="min-w-0 rounded-2xl border border-white/10 bg-zinc-950/40 px-2.5 py-3 sm:px-3">
       <dt className="text-[11px] text-zinc-500">{label}</dt>
       <dd className="mt-1 text-sm font-semibold break-words text-white tabular-nums sm:text-base">{value}</dd>
-    </div>
-  );
-}
-
-/** Same mark as the dashboard's logo. */
-function Logo() {
-  return (
-    <div className="flex items-center gap-2.5">
-      <div className="grid h-9 w-9 place-items-center rounded-xl bg-linear-to-br from-emerald-400 to-teal-600 shadow-lg shadow-emerald-500/20">
-        <svg viewBox="0 0 24 24" className="h-5 w-5 text-zinc-950" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <path d="M4 17l5-5 4 4 7-8" />
-          <path d="M15 8h5v5" />
-        </svg>
-      </div>
-      <span className="text-lg font-semibold tracking-tight text-white">TradeOff</span>
     </div>
   );
 }

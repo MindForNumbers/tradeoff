@@ -29,8 +29,10 @@ service cloud.firestore {
                 && d.goalName is string && d.goalName.size() <= 200))
         && d.store is string && d.store.size() <= 120
         && d.itemName is string && d.itemName.size() <= 200
-        && d.route in ['on-device', 'cloud', 'fallback']
+        // 'pending': decided before the AI answered; 'fallback': the engine failed.
+        && d.route in ['on-device', 'cloud', 'pending', 'fallback']
         && d.validated is bool
+        && (d.route in ['on-device', 'cloud'] || d.validated == false)
         && (d.daysDelayed == null || (d.daysDelayed is int && d.daysDelayed >= 0 && d.daysDelayed <= 1000000))
         && (d.percentOfRemaining == null
             || (d.percentOfRemaining is number && d.percentOfRemaining >= 0 && d.percentOfRemaining <= 1000000))
@@ -44,9 +46,15 @@ service cloud.firestore {
             : !('revisitAfter' in d));
     }
 
+    // users/{uid}: monthlySavings (dashboard) and tone (extension popup). Only tone is
+    // checked here: it overrides the Remote Config default in the AI prompts.
+    function validUserDoc(d) {
+      return !('tone' in d) || d.tone in ['gentle', 'direct', 'tough'];
+    }
+
     match /users/{uid} {
-      // The user's own document (monthlySavings).
-      allow read, write: if isOwner(uid);
+      allow read, delete: if isOwner(uid);
+      allow create, update: if isOwner(uid) && validUserDoc(request.resource.data);
 
       match /goals/{goalId} {
         allow read, delete: if isOwner(uid);

@@ -1,12 +1,14 @@
 import { collection, limit, onSnapshot, orderBy, query, where } from 'firebase/firestore';
+import { readRoute } from './decisionRoutes';
 import { db } from './firebase';
 
 /*
  * Checkout decisions saved by the Chrome extension: users/{uid}/intercepts/{id}
  *   decision ('saved' | 'bought'), amount, goalId, goalName, store, itemName,
- *   route ('on-device' | 'cloud' | 'fallback'), validated, daysDelayed,
+ *   route ('on-device' | 'cloud' | 'pending' | 'fallback'), validated, daysDelayed,
  *   percentOfRemaining, createdAt, revisitAfter (saved only)
  * Written only by the extension (create-only rules); the dashboard reads them.
+ * Routes: see decisionRoutes.js ('pending' is new in step 3.7).
  */
 
 const interceptsRef = (uid) => collection(db, 'users', uid, 'intercepts');
@@ -47,7 +49,7 @@ export function subscribeToRecentDecisions(uid, onData, onError, max = 10) {
             itemName: typeof data.itemName === 'string' ? data.itemName : '',
             store: typeof data.store === 'string' ? data.store : '',
             goalName: typeof data.goalName === 'string' ? data.goalName : null,
-            route: ['on-device', 'cloud', 'fallback'].includes(data.route) ? data.route : 'fallback',
+            route: readRoute(data.route),
             createdAt: data.createdAt?.toDate?.() ?? null,
           };
         })

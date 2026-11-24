@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
-import { isEngineResult, parseDecisionRecord, parseRunPayload } from '../src/messages.js';
-import { buildDecisionRecord } from './recordDecision.js';
+import { RECORDED_ROUTES, isEngineResult, parseDecisionRecord, parseRunPayload } from '../src/messages.js';
+import { DECISION_ROUTES, readRoute } from '../../src/lib/decisionRoutes.js';
+import { buildDecisionRecord, routeFor } from './recordDecision.js';
 
 // Regression test: decisions recorded as route "fallback" after step 3.6.
 // A high-score run whose engine answers on-device, then Bought after the cooldown,
@@ -64,11 +66,52 @@ describe('decision route after a high-score run (3.6 regression)', () => {
     assert.ok(!/impulse|score|reason/i.test(JSON.stringify(saved)), 'no impulse data in the record');
   });
 
-  it('records "fallback" only when no answer has arrived or the run failed', () => {
-    for (const engine of [{ status: 'loading' }, { status: 'offline' }, { status: 'idle' }]) {
+  it('records "pending" when the choice came before the AI answered (step 3.7)', () => {
+    for (const engine of [{ status: 'loading' }, { status: 'idle' }, undefined]) {
       const record = buildDecisionRecord({ choice: 'buy', total: 249.99, store: 'S', item: 'I', goal, facts, engine });
-      assert.equal(record.route, 'fallback', engine.status);
+      assert.equal(record.route, 'pending', engine?.status ?? 'no engine state');
       assert.equal(record.validated, false);
+      assert.deepEqual(parseDecisionRecord(record), record, 'the background and offscreen checks accept it');
     }
+  });
+
+  it('records "fallback" only when the engine failed', () => {
+    for (const reason of ['offline', 'error']) {
+      const record = buildDecisionRecord({
+        choice: 'save', total: 249.99, store: 'S', item: 'I', goal, facts, engine: { status: 'failed', reason },
+      });
+      assert.equal(record.route, 'fallback', reason);
+      assert.equal(record.validated, false);
+      assert.ok(parseDecisionRecord(record));
+    }
+  });
+
+  it('keeps a cloud answer that failed the fact check as "cloud", not validated', () => {
+    const result = { ...onDeviceResult, route: 'cloud', validated: false, sentToCloud: {}, fallbackCode: 'warming-up' };
+    assert.equal(isEngineResult(result), true);
+    assert.equal(routeFor({ status: 'done', result }), 'cloud');
+  });
+});
+
+describe('decision routes in the extension, Firestore rules and dashboard', () => {
+  it('uses the same four routes everywhere', () => {
+    assert.deepEqual(RECORDED_ROUTES, ['on-device', 'cloud', 'pending', 'fallback']);
+    assert.deepEqual(DECISION_ROUTES, RECORDED_ROUTES);
+    const rules = readFileSync(new URL('../../firestore.rules', import.meta.url), 'utf8');
+    assert.match(rules, /d\.route in \['on-device', 'cloud', 'pending', 'fallback'\]/);
+    assert.match(rules, /d\.route in \['on-device', 'cloud'\] \|\| d\.validated == false/);
+  });
+
+  it('rejects an unknown route and a validated non-AI route', () => {
+    const base = buildDecisionRecord({ choice: 'buy', total: 10, store: 'S', item: 'I', goal, facts, engine: { status: 'loading' } });
+    assert.equal(parseDecisionRecord({ ...base, route: 'offline' }), null);
+    assert.equal(parseDecisionRecord({ ...base, route: 'pending', validated: true }), null);
+    assert.equal(parseDecisionRecord({ ...base, route: 'fallback', validated: true }), null);
+  });
+
+  it('keeps older records readable in the dashboard', () => {
+    for (const route of DECISION_ROUTES) assert.equal(readRoute(route), route);
+    assert.equal(readRoute(undefined), 'fallback', 'missing: shown as before');
+    assert.equal(readRoute('something-new'), 'fallback');
   });
 });

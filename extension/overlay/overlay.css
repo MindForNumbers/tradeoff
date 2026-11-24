@@ -1,5 +1,6 @@
-/* Only scan the overlay's own files for class names (not the whole repo). */
+/* Only scan the overlay's own files (and the shared UI) for class names, not the whole repo. */
 @import "tailwindcss" source("./");
+@source "../ui";
 
 @theme {
   --animate-backdrop-in: backdrop-in 200ms ease-out both;

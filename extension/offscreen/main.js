@@ -10,16 +10,20 @@
  *   tradeoff:sign-out    -> Firebase sign-out
  *   tradeoff:decision    -> save one overlay decision to users/{uid}/intercepts (retry once)
  *   tradeoff:boss-config -> Boss Mechanics thresholds and cooldowns (Remote Config, code defaults)
+ *   tradeoff:status      -> the popup's engine and account status (the background adds the site part)
+ *   tradeoff:set-tone    -> save the user's tone to users/{uid}.tone (overrides the Remote Config default)
  * After a sign-in or sign-out it broadcasts tradeoff:auth-changed so an open overlay reloads.
  *
  * View the logs at chrome://extensions → TradeOff → Inspect views: offscreen.html
  */
 import {
+  getOnDeviceState,
   getOnDeviceStatus,
   preloadOnDevice,
   runOpportunityCostEngine,
 } from '../../src/lib/opportunityCostEngine.js';
-import { getBossConfig } from '../../src/lib/remoteConfig.js';
+import { getBossConfig, getEngineConfig } from '../../src/lib/remoteConfig.js';
+import { describeNano } from '../src/engineStatus.js';
 import {
   MSG_AUTH_CHANGED,
   MSG_BOSS_CONFIG,
@@ -27,15 +31,27 @@ import {
   MSG_CREDENTIAL,
   MSG_DECISION,
   MSG_RUN,
+  MSG_SET_TONE,
   MSG_SIGN_OUT,
+  MSG_STATUS,
   MSG_WARM,
   OFFSCREEN_TARGET,
   parseCredential,
   parseDecisionRecord,
   parseRunPayload,
+  parseToneRequest,
   serializeError,
 } from '../src/messages.js';
-import { loadContext, onAuthChange, recordDecision, signInWithGoogleIdToken, signOutUser } from './userData.js';
+import {
+  getUserTone,
+  loadAccountStatus,
+  loadContext,
+  onAuthChange,
+  recordDecision,
+  saveUserTone,
+  signInWithGoogleIdToken,
+  signOutUser,
+} from './userData.js';
 
 const LOG = '[TradeOff engine]';
 const extensionOrigin = chrome.runtime.getURL('').replace(/\/$/, '');
@@ -75,16 +91,17 @@ async function warm(meta) {
 
 async function run(payload) {
   console.info(`${LOG} run requested`, { cartTotal: payload.cartTotal, goal: payload.goal.goalName });
+  const input = { ...payload, tone: getUserTone() }; // the user's tone from the popup, if they picked one
   let result;
   try {
-    result = await runOpportunityCostEngine(payload);
+    result = await runOpportunityCostEngine(input);
   } catch (err) {
     // The cloud failed (e.g. offline) while Nano was warming up. If that warm-up
     // worked, Nano can answer now: try once more before giving up.
     const warmResult = lastWarm ? await lastWarm : null;
     if (!warmResult?.ok) throw err;
     console.info(`${LOG} engine failed (${err?.message ?? err}); Nano is warm now, so retrying once.`);
-    result = await runOpportunityCostEngine(payload);
+    result = await runOpportunityCostEngine(input);
   }
   console.info(`${LOG} answered via ${result.route} in ${result.latencyMs} ms`, {
     route: result.route,
@@ -92,6 +109,22 @@ async function run(payload) {
     fallbackReason: result.fallbackReason,
   });
   return result;
+}
+
+/* ---------- tradeoff:status (popup) ---------- */
+
+async function status() {
+  const config = await getEngineConfig();
+  const nanoState = await getOnDeviceState();
+  const nano = describeNano({ ...nanoState, enabled: config.onDeviceEnabled });
+  // Opening the popup is a good moment to load Nano if it isn't yet (no-op if warm or loading).
+  if (config.onDeviceEnabled && nanoState.status === 'available' && !nanoState.warm && !nanoState.preloading) {
+    lastWarm = preloadOnDevice();
+  }
+  return {
+    engine: { nano: nano.state, nanoDetail: nano.detail, cloud: navigator.onLine ? 'available' : 'offline' },
+    account: await loadAccountStatus(config.tone),
+  };
 }
 
 /* ---------- sign-in ---------- */
@@ -141,6 +174,15 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       return false;
     }
     work = recordDecision(record);
+  } else if (message.type === MSG_STATUS) {
+    work = status(); // takes no fields; the background checked the popup's request
+  } else if (message.type === MSG_SET_TONE) {
+    const request = parseToneRequest(message); // validated again: never trust the hop
+    if (!request) {
+      sendResponse({ ok: false, error: { name: 'InvalidMessage', message: 'Invalid tone' } });
+      return false;
+    }
+    work = saveUserTone(request.tone);
   } else if (message.type === MSG_SIGN_OUT) {
     work = signOutUser();
   } else if (message.type === MSG_CREDENTIAL) {

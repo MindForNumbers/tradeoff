@@ -41,7 +41,26 @@ Start the dev server with `npm run dev`, then open:
 - http://localhost:5173/demo-store/checkout.html?total=1249.50: the checkout page with a different total
 - http://localhost:5173/demo-store/sponsored.html: a made-up sponsored post. **Shop now** opens the product page with `utm_source=instagram&utm_medium=paid`, the tags a paid social ad adds. Click **Add to cart** within a minute and the overlay shows a high impulse score.
 
-On the checkout page, the overlay opens and the page's DevTools console logs `[TradeOff] checkout detected { total, store, url }`. After "Ignore & Buy", "Place your order" goes through; until then, clicking it reopens the overlay. The extension also runs on Amazon product, cart and checkout pages, but its Amazon selectors haven't been tested yet.
+On the checkout page, the overlay opens and the page's DevTools console logs `[TradeOff] checkout detected { total, store, url }`. After "Ignore & Buy", "Place your order" goes through; until then, clicking it reopens the overlay. The extension also runs on Amazon carts and checkouts; see **Checking Amazon** below.
+
+**Checkout detection**
+
+- **Place order** is caught however it's triggered: a click, Enter or Space on the button, or a form submit (including Enter in a checkout field). A form that also has other buttons, like Amazon's cart with Delete and Save for later, is only caught through its place-order button.
+- **Single-page checkouts:** the content script watches URL changes (Navigation API, history, hash) and DOM updates, so a checkout reached without a page load is detected too. It opens one overlay at most, also after the extension updates mid-checkout.
+- **Never blocks the page:** if the total can't be read, the click goes through and the console logs `[TradeOff] detection failed: couldn't read the cart total (reason)`. The reasons are: no total element, no dollar amount in it, a non-USD total, or $0.00. If the overlay doesn't load within 8 seconds, it's removed and checkout continues.
+
+**Toolbar popup**
+
+Click the TradeOff icon in Chrome's toolbar:
+- **Account:** sign in or out, today's saves and the total saved.
+- **Engine:** Gemini Nano is ready, warming up or unavailable (with what to do), and whether the cloud fallback is available.
+- **Tone:** Gentle, Direct or Tough. Your choice is saved to `users/{uid}.tone` and overrides the Remote Config `engine_tone` default in both the on-device and cloud prompts.
+- **Pause TradeOff on this site:** turns TradeOff off for the current store until you turn it back on. Kept on this device (`chrome.storage.local`); it takes effect at once, without a reload.
+- **Open dashboard:** opens `VITE_DASHBOARD_URL`, or http://localhost:5173/ if that isn't set.
+
+The popup reads the current tab's address through the `activeTab` permission, which Chrome grants only when you click the icon.
+
+**Icons:** `npm run icons` redraws the extension icons (`extension/public/icons/`, 16 to 128 px) and the dashboard favicon from the logo. No image tools are needed.
 
 **Where the engine runs, and its logs**
 
@@ -74,7 +93,12 @@ The extension's ID is fixed by the `key` in `extension/manifest.json`: `kcegoipi
 **What gets saved**
 
 When you're signed in, each choice in the overlay is saved to Firestore as `users/{uid}/intercepts/{id}`:
-- **Fields:** decision (`saved` or `bought`), the amount, the goal, the store and item names, which reality check you saw (`on-device`, `cloud` or `fallback`), whether its facts were verified, and the days-delayed and percentage figures.
+- **Fields:** decision (`saved` or `bought`), the amount, the goal, the store and item names, which reality check you had when you chose (`route`), whether its facts were verified, and the days-delayed and percentage figures.
+- **Route:**
+  - `on-device` or `cloud`: the AI had answered.
+  - `pending`: you chose before the AI answered, or there was no goal to compare. The dashboard shows it as **Before AI** in grey.
+  - `fallback`: the engine failed, so you saw the sentence built on your device. The dashboard shows it as **Fallback** in amber.
+  - Records saved before step 3.7 used `fallback` for both of the last two.
 - **"Save for 24 hours"** also records `revisitAfter`, 24 hours later. It doesn't change the goal's saved amount, because no money actually moved.
 - **Never saved:** impulse or browsing signals.
 
@@ -92,7 +116,20 @@ The overlay shows an impulse score from 0 to 100, its level (low, medium or high
 - **Tuning:** Remote Config parameters `boss_medium_threshold` (40), `boss_high_threshold` (70), `boss_medium_cooldown_seconds` (10) and `boss_high_cooldown_seconds` (30). The defaults in brackets apply until you add them in the Firebase console, and invalid values fall back to them.
 - **Signal breakdown (development only):** with the unpacked extension, the store page's console shows a collapsed group, `[TradeOff overlay] impulse score … signal breakdown`, with every line of the formula. The service worker's console logs the same. Store installs don't include it.
 
-**Tests:** `npm test` runs the unit tests (Node's built-in test runner): the score formula, the visit signals and arrival detection.
+**Tests:** `npm test` runs the unit tests (Node's built-in test runner): the score formula, the visit signals, arrival detection, decision routes, the popup's messages, engine status copy, total detection and Amazon page types.
+
+**Checking Amazon**
+
+The Amazon selectors in `extension/src/stores.js` were reviewed against Amazon's known cart and checkout markup but haven't been confirmed on a live cart. Before relying on them, check these on a real Amazon cart (Amazon's markup changes often, and it varies with account, region and A/B tests). Keep the store page's console open for `[TradeOff]` logs.
+
+1. **Cart total:** on https://www.amazon.com/gp/cart/view.html the console logs `[TradeOff] checkout detected` with the right subtotal and `source: '#sc-subtotal-amount-buybox …'` or `'#sc-subtotal-amount-activecart …'`. If it logs `detection failed`, inspect the subtotal and add its selector to `totalSelectors`.
+2. **Item name:** the overlay shows the first active item's title, plus "+ N more". Items under "Saved for later" must not count.
+3. **Proceed to checkout:** clicking it, and pressing Enter on it, opens the overlay. Delete, quantity changes, "Save for later" and gift checkboxes must not.
+4. **"Added to cart" page** (`/cart/smart-wagon`, after Add to Cart): the subtotal is found (`#sw-subtotal`), and its Proceed to checkout button is caught.
+5. **Checkout page** (`/checkout/…` or `/gp/buy/…`): the order total matches "Order total" in the summary (`.grand-total-price`), and **Place your order**, at the top or bottom, opens the overlay. Note whether the URL changes between steps (address, payment, review) without a page load; the overlay should still open once per step, never twice.
+6. **Buy Now** on a product page opens Amazon's quick-checkout panel in an iframe. TradeOff doesn't run in iframes yet, so expect no overlay there and report what you see.
+7. **Non-USD or $0:** a gift-card-covered order ($0.00) or a non-USD total should log `detection failed` with that reason and let you place the order.
+8. **Pause:** turn on "Pause TradeOff on this site" in the popup on amazon.com. Proceed to checkout must go straight through.
 
 **Firestore rules** live in `firestore.rules`. Deploy them with `npx firebase-tools deploy --only firestore:rules`.
 

@@ -6,7 +6,7 @@ import {
     InferenceMode,
   } from 'firebase/ai';
   import { app } from './firebaseCore';
-  import { getEngineConfig } from './remoteConfig';
+  import { ENGINE_TONES, getEngineConfig } from './remoteConfig';
   import { computeFacts, fallbackMessage, money, sanitizeLabel } from './opportunityMath';
 
   // Re-exported so existing imports from this module keep working.
@@ -35,6 +35,14 @@ import {
     tough: 'blunt and a little sassy, but never insulting',
   };
   
+  // fallbackCode for each Nano status (the extension shows friendly copy for these).
+  const STATUS_CODE = {
+    downloadable: 'not-downloaded',
+    downloading: 'downloading',
+    unavailable: 'unavailable',
+    unsupported: 'unsupported',
+  };
+
   const STATUS_REASON = {
     downloadable: 'Gemini Nano is not downloaded on this device yet.',
     downloading: 'Gemini Nano is still downloading.',
@@ -61,6 +69,16 @@ import {
   // to Chrome's session.prompt(), so a timed-out generation keeps running and later
   // prompts would queue behind it.
   let onDeviceGenerationsInFlight = 0;
+  // True once Gemini Nano has answered on this page (a preload or a real run).
+  let onDeviceWarm = false;
+
+  /**
+   * What the extension popup shows: { status, warm, preloading }.
+   * status is getOnDeviceStatus()'s value.
+   */
+  export async function getOnDeviceState() {
+    return { status: await getOnDeviceStatus(), warm: onDeviceWarm, preloading: preloadInProgress };
+  }
 
   /** Starts an on-device generation and tracks it until the real call settles. */
   function generateOnDevice(prompt) {
@@ -161,6 +179,7 @@ import {
           await withTimeout(warmUpOnDevice(), ON_DEVICE_SETUP_TIMEOUT_MS, 'Gemini Nano setup');
           await withTimeout(generateOnDevice('Reply with OK.'), ON_DEVICE_SETUP_TIMEOUT_MS, 'Gemini Nano preload');
           const ms = elapsed(start);
+          onDeviceWarm = true;
           console.info(`[engine] Gemini Nano preloaded in ${ms} ms`);
           return { ok: true, ms };
         } catch (err) {
@@ -336,6 +355,12 @@ import {
    * @param {object} input.privateContext  { impulseScore, impulseLevel?, impulseReasons?, itemCategory, store,
    *                                        arrivedVia }. On-device only: never in the cloud payload.
    * @param {boolean} [input.forceCloud]   Skip Nano (for demos and testing)
+   * @param {string} [input.tone]          The user's own tone ('gentle' | 'direct' | 'tough'); overrides
+   *                                       the Remote Config default when set
+   *
+   * The result's fallbackCode says why a run went to the cloud (null on-device):
+   * 'forced' | 'disabled' | 'warming-up' | 'busy' | 'downloading' | 'not-downloaded' |
+   * 'unavailable' | 'unsupported' | 'failed'
    */
   export async function runOpportunityCostEngine({
     goal,
@@ -343,27 +368,34 @@ import {
     monthlySavings,
     privateContext = {},
     forceCloud = false,
+    tone: userTone = null,
   }) {
     if (!goal) throw new Error('Pick a goal first.');
     if (!(cartTotal > 0)) throw new Error('Cart total must be greater than $0.');
     if (!(monthlySavings > 0)) throw new Error('Monthly savings must be greater than $0.');
   
     const startedAt = performance.now();
-    const config = await getEngineConfig();
+    const remote = await getEngineConfig();
+    const config = ENGINE_TONES.includes(userTone) ? { ...remote, tone: userTone } : remote;
     const configMs = elapsed(startedAt);
     const facts = computeFacts({ cartTotal, goal, monthlySavings });
     let fallbackReason; // every branch below sets it before it is read
+    let fallbackCode;
   
     if (forceCloud) {
       fallbackReason = 'Cloud route forced for testing.';
+      fallbackCode = 'forced';
     } else if (!config.onDeviceEnabled) {
       fallbackReason = 'On-device route is switched off in Remote Config.';
+      fallbackCode = 'disabled';
     } else if (preloadInProgress) {
       // Don't touch Nano (no warm-up, no prompt) so the preload finishes undisturbed.
       fallbackReason = 'Gemini Nano is still warming up.';
+      fallbackCode = 'warming-up';
     } else if (onDeviceGenerationsInFlight > 0) {
       // A previous (possibly timed-out) generation is still running; a new prompt would queue behind it.
       fallbackReason = 'Gemini Nano is still busy with a previous request.';
+      fallbackCode = 'busy';
     } else {
       const status = await getOnDeviceStatus();
       if (status === 'available') {
@@ -378,6 +410,7 @@ import {
             total: elapsed(startedAt),
           });
           const { message, validated } = finalizeMessage(text, facts, 'on-device');
+          onDeviceWarm = true;
           return {
             route: 'on-device',
             message,
@@ -388,6 +421,7 @@ import {
             sdkSource,
             sentToCloud: null,
             fallbackReason: null,
+            fallbackCode: null,
           };
         } catch (err) {
           console.info('[engine] on-device timings (ms, failed)', {
@@ -397,9 +431,11 @@ import {
           });
           console.warn('[engine] Gemini Nano failed, falling back to cloud:', err);
           fallbackReason = `Gemini Nano failed (${err?.message ?? 'unknown error'}).`;
+          fallbackCode = 'failed';
         }
       } else {
         fallbackReason = STATUS_REASON[status] ?? `Gemini Nano is ${status}.`;
+        fallbackCode = STATUS_CODE[status] ?? 'unavailable';
       }
     }
   
@@ -433,5 +469,6 @@ import {
       templateId: config.templateId,
       sentToCloud,
       fallbackReason,
+      fallbackCode,
     };
   }

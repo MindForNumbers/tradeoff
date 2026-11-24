@@ -1,6 +1,9 @@
-import { DECISIONS, MSG_CLOSE, MSG_DECISION, PARAM, parseToastGoalName } from './messages.js';
+import { DECISIONS, MSG_CLOSE, MSG_DECISION, MSG_READY, PARAM, parseToastGoalName } from './messages.js';
 
-const FRAME_ID = 'tradeoff-overlay-frame';
+export const FRAME_ID = 'tradeoff-overlay-frame';
+// If the overlay page hasn't said it's ready by then, remove the frame so it can't
+// leave an empty layer over the store (e.g. the extension was updated mid-checkout).
+const READY_TIMEOUT_MS = 8000;
 
 // Inline !important styles so the store's CSS can't move, hide or restyle the frame.
 const FRAME_STYLE = [
@@ -32,11 +35,14 @@ const extensionOrigin = () => chrome.runtime.getURL('').replace(/\/$/, '');
  * Returns { open, close, isOpen }.
  * onDecision(decision, { goalName }) is called with 'save' or 'buy' after verifying the
  * sender. goalName (save only, may be null) is for the page's "Saved $X toward …" toast.
+ * onFailed() is called if the overlay never loads; the frame is already gone by then.
+ * open() returns false (and shows nothing) if any TradeOff overlay is already on the page.
  */
-export function createOverlay({ onDecision }) {
+export function createOverlay({ onDecision, onFailed }) {
   let frame = null;
   let restoreFocusTo = null;
   let restoreOverflow = null;
+  let readyTimer = null;
 
   function onMessage(event) {
     // Only trust messages from our own iframe, served from this extension.
@@ -45,7 +51,10 @@ export function createOverlay({ onDecision }) {
     const data = event.data;
     if (!data || typeof data !== 'object') return;
 
-    if (data.type === MSG_DECISION && DECISIONS.includes(data.decision)) {
+    if (data.type === MSG_READY) {
+      clearTimeout(readyTimer);
+      readyTimer = null;
+    } else if (data.type === MSG_DECISION && DECISIONS.includes(data.decision)) {
       onDecision(data.decision, { goalName: data.decision === 'save' ? parseToastGoalName(data.goalName) : null });
     } else if (data.type === MSG_CLOSE) {
       close();
@@ -53,7 +62,9 @@ export function createOverlay({ onDecision }) {
   }
 
   function open({ total, store, item, arrivedVia }) {
-    if (frame) return;
+    if (frame) return false;
+    // Never two overlays: another copy of this script (e.g. after an extension update) may own one.
+    if (document.getElementById(FRAME_ID)) return false;
 
     const query = new URLSearchParams({
       [PARAM.total]: String(total),
@@ -81,10 +92,19 @@ export function createOverlay({ onDecision }) {
 
     window.addEventListener('message', onMessage);
     document.documentElement.append(frame);
+    readyTimer = setTimeout(() => {
+      readyTimer = null;
+      console.warn('[TradeOff] the overlay did not load, so it was removed and checkout continues as usual.');
+      close();
+      onFailed?.();
+    }, READY_TIMEOUT_MS);
+    return true;
   }
 
   function close() {
     if (!frame) return;
+    clearTimeout(readyTimer);
+    readyTimer = null;
     window.removeEventListener('message', onMessage);
     frame.remove();
     frame = null;

@@ -1,0 +1,133 @@
+import { parsePrice } from './price.js';
+
+/*
+ * Reading a store page: the cart total (with a reason when it can't be read), the item
+ * titles and the place-order control an event landed on. Selectors come from stores.js.
+ * classifyPriceText() is pure and unit-tested; the rest takes a Document.
+ */
+
+/** Why a total couldn't be read. Logged as "detection failed" (never shown on the page). */
+export const DETECTION_REASONS = {
+  'no-total-element': 'no element matched the store’s total selectors, and no “Order total” label was found',
+  'unreadable-price': 'the total element was found, but its text has no dollar amount',
+  'non-usd': 'the total is not in US dollars (TradeOff only reads USD for now)',
+  'zero-total': 'the total is $0.00',
+};
+
+// Other currencies that a store might show instead of USD.
+const OTHER_CURRENCY_RE = /[€£¥₹₩₽₺₫₪]|\b(?:EUR|GBP|JPY|INR|CAD|AUD|MXN|CHF)\b|\b(?:CA|AU|NZ|MX|HK|S)\$/;
+const ZERO_RE = /(?:US\s?\$|USD\s?|\$)\s?0+(?:\.0{1,2})?(?!\d|[.,]\d*[1-9])/i;
+
+/**
+ * Reads a dollar total from text. Returns { total } or { total: null, reason } with a
+ * DETECTION_REASONS key ('unreadable-price', 'non-usd' or 'zero-total').
+ */
+export function classifyPriceText(text) {
+  const clean = String(text ?? '').replace(/\u00a0/g, ' ');
+  if (OTHER_CURRENCY_RE.test(clean)) return { total: null, reason: 'non-usd' };
+  const total = parsePrice(clean);
+  if (total) return { total };
+  if (ZERO_RE.test(clean)) return { total: null, reason: 'zero-total' };
+  return { total: null, reason: 'unreadable-price' };
+}
+
+/** querySelectorAll that treats an invalid selector as "no match" instead of throwing. */
+export function queryAll(root, selector) {
+  try {
+    return [...root.querySelectorAll(selector)];
+  } catch {
+    return [];
+  }
+}
+
+/** An explicit data-order-total value first, then the element's text. */
+function classifyElement(el) {
+  const attr = el.getAttribute('data-order-total');
+  const fromAttr = attr ? classifyPriceText(attr) : null;
+  return fromAttr?.total ? fromAttr : classifyPriceText(el.textContent);
+}
+
+/**
+ * Fallback: text containing "Order total" and the nearest price after it, looking at
+ * the label's element and up to three ancestors (the summary row).
+ */
+function totalFromOrderTotalLabel(doc) {
+  if (!doc.body) return null;
+  const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT, {
+    acceptNode: (node) =>
+      /order\s+total/i.test(node.nodeValue) && !node.parentElement?.closest('script, style, noscript')
+        ? NodeFilter.FILTER_ACCEPT
+        : NodeFilter.FILTER_SKIP,
+  });
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    let el = node.parentElement;
+    for (let depth = 0; el && depth < 4; depth += 1, el = el.parentElement) {
+      const text = el.textContent;
+      const result = classifyPriceText(text.slice(text.search(/order\s+total/i)));
+      if (result.total) return result;
+    }
+  }
+  return null;
+}
+
+/**
+ * The cart total on this page.
+ * Returns { total, source } or { total: null, reason, selector? }. `selector` is the
+ * first total selector that matched an element it couldn't read.
+ */
+export function readTotal(doc, store) {
+  let firstProblem = null;
+  for (const selector of store.totalSelectors) {
+    for (const el of queryAll(doc, selector).slice(0, 3)) {
+      const result = classifyElement(el);
+      if (result.total) return { total: result.total, source: selector };
+      firstProblem ??= { reason: result.reason, selector };
+    }
+  }
+  const fromLabel = totalFromOrderTotalLabel(doc);
+  if (fromLabel) return { total: fromLabel.total, source: 'Order total label' };
+  return { total: null, ...(firstProblem ?? { reason: 'no-total-element' }) };
+}
+
+/** First item title on the page, plus "+ N more" when there are several. */
+export function readItem(doc, store) {
+  for (const selector of store.itemSelectors) {
+    const titles = queryAll(doc, selector)
+      .map((el) => el.textContent.replace(/\s+/g, ' ').trim())
+      .filter(Boolean);
+    if (titles.length === 1) return titles[0];
+    if (titles.length > 1) return `${titles[0]} + ${titles.length - 1} more`;
+  }
+  return '';
+}
+
+/** The place-order control (or its wrapper) that `target` is inside, if any. */
+export function placeOrderTarget(target, store) {
+  if (!target || typeof target.closest !== 'function') return null;
+  for (const selector of store.placeOrderSelectors) {
+    try {
+      const hit = target.closest(selector);
+      if (hit) return hit;
+    } catch {
+      // invalid selector: skip it
+    }
+  }
+  return null;
+}
+
+const SUBMIT_CONTROLS = 'button:not([type]), button[type="submit"], input[type="submit"], input[type="image"]';
+
+/**
+ * True if submitting `form` places the order:
+ *   - the submitter is a place-order control, or
+ *   - there is no submitter (Enter in a field with no submit button, or requestSubmit()),
+ *     and every submit control in the form is a place-order control.
+ * A form that also has other submit buttons (Amazon's cart: Delete, Save for later) is
+ * only intercepted through its place-order button, so those keep working.
+ */
+export function submitPlacesOrder(form, submitter, store) {
+  if (submitter) return Boolean(placeOrderTarget(submitter, store));
+  const controls = queryAll(form, SUBMIT_CONTROLS);
+  const placeOrder = store.placeOrderSelectors.flatMap((s) => queryAll(form, s));
+  return placeOrder.length > 0 && controls.every((c) => placeOrder.some((p) => p === c || p.contains(c)));
+}

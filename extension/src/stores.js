@@ -4,8 +4,8 @@
  *   totalSelectors       the cart / order total
  *   itemSelectors        item titles (the first is shown, plus "+ N more")
  *   placeOrderSelectors  buttons whose clicks TradeOff intercepts
- * The Amazon selectors are best guesses at the current markup and are untested;
- * for the total, the "Order total" text search in content.js is the fallback.
+ * The Amazon selectors are not yet confirmed on a live cart; for the total, the
+ * "Order total" text search in detect.js is the fallback.
  */
 export const STORES = [
   {
@@ -26,26 +26,37 @@ export const STORES = [
     name: 'amazon.com',
     matches: (url) => url.hostname === 'www.amazon.com',
     pageType: (url) => {
-      // The cart is the step before checkout; treat it the same way.
-      if (/^\/(gp\/cart\/|cart)/.test(url.pathname)) return 'checkout';
+      // The cart (and the "Added to cart" page) is the step before checkout; treat it the same way.
+      if (/^\/(gp\/cart\/|cart(\/|$)|gp\/aw\/c(\/|$))/.test(url.pathname)) return 'checkout';
       if (/^\/(gp\/buy\/|checkout\/)/.test(url.pathname)) return 'checkout';
-      if (/\/(dp|gp\/product)\//.test(url.pathname)) return 'product';
+      if (/\/(dp|gp\/product|gp\/aw\/d)\//.test(url.pathname)) return 'product';
       return 'unknown';
     },
+    // Reviewed in step 3.7 against Amazon's cart and checkout markup as far as it's known;
+    // not yet confirmed on a live cart (see "Checking Amazon" in README.md).
     totalSelectors: [
-      // Checkout ("Place your order" page)
+      // Checkout ("Place your order"): the "Order total" row
       '#subtotals-marketplace-table .grand-total-price',
+      '#subtotals-marketplace-spp-bottom .grand-total-price',
       '.grand-total-price',
       '[data-testid="order-summary-total"]',
-      // Cart (subtotal before checkout)
+      // Cart: "Subtotal (N items): $X", in the buy box and under the item list
       '#sc-subtotal-amount-buybox .a-offscreen',
+      '#sc-subtotal-amount-buybox .sc-price',
       '#sc-subtotal-amount-buybox',
       '#sc-subtotal-amount-activecart .a-offscreen',
+      '#sc-subtotal-amount-activecart .sc-price',
       '#sc-subtotal-amount-activecart',
+      // "Added to cart" page (/cart/smart-wagon)
+      '#sw-subtotal .a-offscreen',
+      '#sw-subtotal',
     ],
     itemSelectors: [
+      // Cart: active items only (not "Saved for later")
       '#sc-active-cart .sc-product-title .a-truncate-full',
       '#sc-active-cart .sc-product-title',
+      '[data-name="Active Items"] .sc-product-title .a-truncate-full',
+      // Checkout item list
       '.lineitem-title-text',
       '.item-title',
     ],
@@ -55,9 +66,12 @@ export const STORES = [
       '#bottomSubmitOrderButtonId',
       'input[name="placeYourOrder1"]',
       '#placeYourOrder',
-      // Cart
+      '#placeOrder',
+      // Cart and "Added to cart": Proceed to checkout
       'input[name="proceedToRetailCheckout"]',
       '#sc-buy-box-ptc-button',
+      '[data-feature-id="proceed-to-checkout-action"]',
+      '#sw-ptc-form input[type="submit"]',
     ],
   },
 ];

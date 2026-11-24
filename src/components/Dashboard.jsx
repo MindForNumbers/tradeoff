@@ -407,9 +407,22 @@ function TotalSavedCard({ savings, stats, loading }) {
 /* ---------- recent decisions ---------- */
 
 const ROUTE_UI = {
-  'on-device': { label: 'On-device', className: 'border-emerald-400/25 text-emerald-300' },
-  cloud: { label: 'Cloud', className: 'border-indigo-400/25 text-indigo-300' },
-  fallback: { label: 'Fallback', className: 'border-white/10 text-zinc-400' },
+  'on-device': {
+    label: 'On-device',
+    title: 'Gemini Nano answered on this device',
+    className: 'border-emerald-400/25 text-emerald-300',
+  },
+  cloud: { label: 'Cloud', title: 'The cloud answered with sanitized numbers', className: 'border-indigo-400/25 text-indigo-300' },
+  pending: {
+    label: 'Before AI',
+    title: 'Decided before the AI answered',
+    className: 'border-zinc-500/30 bg-zinc-500/10 text-zinc-400',
+  },
+  fallback: {
+    label: 'Fallback',
+    title: "The AI couldn't answer, so a sentence built on the device was shown",
+    className: 'border-amber-400/30 bg-amber-500/10 text-amber-300',
+  },
 };
 
 const relativeFormat = new Intl.RelativeTimeFormat('en', { numeric: 'auto' });
@@ -477,7 +490,7 @@ function RecentDecisions({ recent }) {
       ) : (
         <ul className="mt-5 divide-y divide-white/5">
           {recent.items.map((d) => {
-            const route = ROUTE_UI[d.route];
+            const route = ROUTE_UI[d.route] ?? ROUTE_UI.fallback;
             const saved = d.decision === 'saved';
             return (
               <li key={d.id} className="flex items-center gap-4 py-3.5">
@@ -487,12 +500,18 @@ function RecentDecisions({ recent }) {
                     {[d.store, d.goalName && `Goal: ${d.goalName}`].filter(Boolean).join(' · ') || 'No goal'}
                   </p>
                   <div className="mt-1.5 flex flex-wrap items-center gap-1.5 sm:hidden">
-                    <span className={`rounded-full border px-2 py-0.5 text-[10px] font-medium ${route.className}`}>{route.label}</span>
+                    <span title={route.title} className={`rounded-full border px-2 py-0.5 text-[10px] font-medium ${route.className}`}>
+                      {route.label}
+                      <span className="sr-only">: {route.title}</span>
+                    </span>
                     <span className="text-[11px] text-zinc-500">{relativeTime(d.createdAt, now)}</span>
                   </div>
                 </div>
                 <div className="hidden shrink-0 items-center gap-2 sm:flex">
-                  <span className={`rounded-full border px-2 py-0.5 text-[11px] font-medium ${route.className}`}>{route.label}</span>
+                  <span title={route.title} className={`rounded-full border px-2 py-0.5 text-[11px] font-medium ${route.className}`}>
+                    {route.label}
+                    <span className="sr-only">: {route.title}</span>
+                  </span>
                   <time
                     dateTime={d.createdAt?.toISOString()}
                     title={d.createdAt?.toLocaleString()}

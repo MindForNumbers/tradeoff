@@ -11,6 +11,8 @@ import { build, defineConfig, loadEnv } from 'vite'
 // Output:
 //   overlay.html + assets/   the overlay page (React + Tailwind), built as a normal Vite page
 //   offscreen.html + assets/ the offscreen document that hosts the engine (Firebase, Gemini Nano)
+//   popup.html + assets/     the toolbar popup (React + Tailwind), no Firebase
+//   icons/                   copied from extension/public/icons (npm run icons regenerates them)
 //   background.js            the MV3 service worker (ES module)
 //   content.js               the content script, built as ONE classic IIFE file (content
 //                            scripts can't be ES modules) by a nested build, see contentScript()
@@ -94,7 +96,8 @@ export default defineConfig({
   // not from extension/. Only VITE_* variables are exposed to the bundle.
   envDir: path('./'),
   base: './', // relative asset URLs inside chrome-extension://<id>/
-  publicDir: false, // the dashboard's public/ (demo store, icons) stays out of the extension
+  // The extension's own public/ (icons). The dashboard's public/ (demo store) stays out.
+  publicDir: path('./extension/public'),
   plugins: [react(), tailwindcss(), contentScript(), copyManifest()],
   build: {
     outDir: path('./extension-dist'),
@@ -104,6 +107,7 @@ export default defineConfig({
       input: {
         overlay: path('./extension/overlay.html'), // checkout overlay (iframe), no Firebase
         offscreen: path('./extension/offscreen.html'), // hosts the engine + Firebase
+        popup: path('./extension/popup.html'), // toolbar popup, no Firebase
         background: path('./extension/src/background.js'), // MV3 service worker (type: module)
       },
       output: {

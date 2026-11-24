@@ -19,6 +19,12 @@
  * cooldown from Remote Config (via the offscreen document), and stores the result per tab
  * and checkout, so a refresh or a reopened overlay gets the same cooldown end time.
  * None of this is sent to Firestore or the cloud.
+ *
+ * Toolbar popup (step 3.7): tradeoff:status combines this tab's site (supported store?
+ * paused?) with the offscreen document's engine and account status. "Pause TradeOff on
+ * this site" is kept in chrome.storage.local (PAUSED_SITES_KEY); content scripts read it.
+ * The site always comes from the active tab (activeTab, granted when the popup opens),
+ * never from the message.
  */
 import {
   COOLDOWN_WINDOW_MS,
@@ -35,22 +41,32 @@ import {
   MSG_CREDENTIAL,
   MSG_DECISION,
   MSG_IMPULSE,
+  MSG_PAUSE_SITE,
   MSG_RUN,
+  MSG_SET_TONE,
   MSG_SIGNAL,
   MSG_SIGN_IN,
   MSG_SIGN_OUT,
+  MSG_STATUS,
   MSG_WARM,
   OFFSCREEN_PATH,
   OFFSCREEN_TARGET,
   OVERLAY_PATH,
+  PAUSED_SITES_KEY,
+  POPUP_PATH,
   SIGN_IN_ORIGIN,
   SIGN_IN_URL,
+  isBareRequest,
   parseCredential,
   parseDecisionRecord,
+  parseEngineAccountStatus,
+  parsePauseRequest,
   parseRunPayload,
   parseSignal,
+  parseToneRequest,
   serializeError,
 } from './messages.js';
+import { siteKey } from './engineStatus.js';
 import { findStore } from './stores.js';
 import { VISIT_IDLE_MS, recordCheckout, recordHidden, recordPage, signalsFor } from './visit.js';
 
@@ -67,6 +83,7 @@ const OFFSCREEN_JUSTIFICATION =
 const extensionOrigin = chrome.runtime.getURL('').replace(/\/$/, '');
 const offscreenUrl = chrome.runtime.getURL(OFFSCREEN_PATH);
 const overlayUrl = chrome.runtime.getURL(OVERLAY_PATH);
+const popupUrl = chrome.runtime.getURL(POPUP_PATH);
 
 /* ---------- the offscreen document ---------- */
 
@@ -134,6 +151,8 @@ const fromOurExtension = (sender) => sender.id === chrome.runtime.id;
 // Content scripts run in a tab and report the page's URL, not an extension URL.
 const fromContentScript = (sender) => Boolean(sender.tab) && !String(sender.url ?? '').startsWith(extensionOrigin);
 const fromOverlay = (sender) => String(sender.url ?? '').startsWith(`${overlayUrl}?`) || sender.url === overlayUrl;
+// The toolbar popup: our popup.html, not in a tab.
+const fromPopup = (sender) => !sender.tab && sender.url === popupUrl;
 
 const pageHost = (sender) => {
   try {
@@ -347,6 +366,56 @@ chrome.tabs?.onRemoved?.addListener((tabId) => {
   chrome.storage.session.remove([visitKey(tabId), assessKey(tabId)]).catch(() => {});
 });
 
+/* ---------- toolbar popup ---------- */
+
+const STATUS_TIMEOUT_MS = 6000;
+
+/** The active tab's site: { host, supported, paused }. host is null for chrome:// pages and the like. */
+async function activeSite() {
+  const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+  const host = siteKey(tab?.url ?? '');
+  if (!host) return { host: null, supported: false, paused: false };
+  const supported = Boolean(findStore(new URL(tab.url)));
+  const paused = Boolean((await getOne('local', PAUSED_SITES_KEY, {}))[host]);
+  return { host, supported, paused };
+}
+
+/** Sign-in, engine, saves and tone from the offscreen document, plus this tab's site. */
+async function handleStatus() {
+  let timer;
+  const timeout = new Promise((resolve) => {
+    timer = setTimeout(() => resolve(null), STATUS_TIMEOUT_MS);
+  });
+  const [site, reply] = await Promise.all([
+    activeSite(),
+    Promise.race([sendToOffscreen({ type: MSG_STATUS }), timeout])
+      .catch((err) => {
+        console.warn(`${LOG} status: the offscreen document didn't answer`, err?.message ?? err);
+        return null;
+      })
+      .finally(() => clearTimeout(timer)),
+  ]);
+  const rest = reply?.ok ? parseEngineAccountStatus(reply.result) : null;
+  if (!rest && reply) console.warn(`${LOG} status: unexpected reply from the offscreen document`, reply?.error);
+  return { site, ...(rest ?? { engine: null, account: null }) };
+}
+
+/** Pauses or resumes TradeOff on the active tab's site (supported stores only). */
+async function handlePauseSite({ paused }) {
+  const site = await activeSite();
+  if (!site.host || !site.supported) {
+    throw Object.assign(new Error('TradeOff doesn’t run on this site.'), { name: 'UnsupportedSite' });
+  }
+  await serially(PAUSED_SITES_KEY, async () => {
+    const sites = { ...(await getOne('local', PAUSED_SITES_KEY, {})) };
+    if (paused) sites[site.host] = true;
+    else delete sites[site.host];
+    await chrome.storage.local.set({ [PAUSED_SITES_KEY]: sites });
+  });
+  console.info(`${LOG} TradeOff ${paused ? 'paused' : 'resumed'} on ${site.host}`);
+  return { ...site, paused };
+}
+
 /* ---------- routing ---------- */
 
 /**
@@ -364,8 +433,21 @@ const ROUTES = {
     return payload ? { forward: { type: MSG_RUN, payload } } : null;
   },
   [MSG_CONTEXT]: (message, sender) => (fromOverlay(sender) ? { forward: { type: MSG_CONTEXT } } : null),
-  [MSG_SIGN_OUT]: (message, sender) => (fromOverlay(sender) ? { forward: { type: MSG_SIGN_OUT } } : null),
-  [MSG_SIGN_IN]: (message, sender) => (fromOverlay(sender) ? { handle: openSignInWindow } : null),
+  [MSG_SIGN_OUT]: (message, sender) =>
+    fromOverlay(sender) || fromPopup(sender) ? { forward: { type: MSG_SIGN_OUT } } : null,
+  [MSG_SIGN_IN]: (message, sender) => (fromOverlay(sender) || fromPopup(sender) ? { handle: openSignInWindow } : null),
+  [MSG_STATUS]: (message, sender) =>
+    fromPopup(sender) && isBareRequest(message, MSG_STATUS) ? { handle: handleStatus } : null,
+  [MSG_SET_TONE]: (message, sender) => {
+    if (!fromPopup(sender)) return null;
+    const request = parseToneRequest(message);
+    return request ? { forward: { type: MSG_SET_TONE, ...request } } : null;
+  },
+  [MSG_PAUSE_SITE]: (message, sender) => {
+    if (!fromPopup(sender)) return null;
+    const request = parsePauseRequest(message);
+    return request ? { handle: () => handlePauseSite(request) } : null;
+  },
   [MSG_DECISION]: (message, sender) => {
     if (!fromOverlay(sender)) return null;
     const payload = parseDecisionRecord(message.payload);

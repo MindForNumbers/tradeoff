@@ -1,0 +1,89 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { describe, it } from 'node:test';
+import {
+  MSG_STATUS,
+  TONES,
+  isBareRequest,
+  parsePauseRequest,
+  parseStatus,
+  parseToneRequest,
+} from './messages.js';
+
+const site = { host: 'www.amazon.com', supported: true, paused: false };
+const engine = { nano: 'ready', nanoDetail: 'ready', cloud: 'available' };
+const signedIn = {
+  signedIn: true,
+  displayName: 'Ada',
+  goalsCount: 2,
+  defaultTone: 'direct',
+  tone: 'tough',
+  saves: { today: { count: 1, amount: 249.99 }, total: { count: 4, amount: 812.5 } },
+};
+
+describe('tradeoff:status request', () => {
+  it('takes no fields', () => {
+    assert.equal(isBareRequest({ type: MSG_STATUS }, MSG_STATUS), true);
+    assert.equal(isBareRequest({ type: MSG_STATUS, tabId: 3 }, MSG_STATUS), false);
+    assert.equal(isBareRequest({ type: 'tradeoff:other' }, MSG_STATUS), false);
+    assert.equal(isBareRequest(null, MSG_STATUS), false);
+    assert.equal(isBareRequest([MSG_STATUS], MSG_STATUS), false);
+  });
+});
+
+describe('parseStatus', () => {
+  it('accepts a signed-in status and drops unknown fields', () => {
+    const reply = { site: { ...site, extra: 1 }, engine: { ...engine, raw: 'x' }, account: { ...signedIn, uid: 'secret' } };
+    assert.deepEqual(parseStatus(reply), { site, engine, account: signedIn });
+  });
+
+  it('accepts signed out, missing saves, the default tone and pages that are not sites', () => {
+    assert.deepEqual(parseStatus({ site, engine, account: { signedIn: false, defaultTone: 'gentle' } }).account, {
+      signedIn: false,
+      defaultTone: 'gentle',
+    });
+    assert.equal(parseStatus({ site, engine, account: { ...signedIn, saves: null, tone: null } }).account.saves, null);
+    const chromePage = { host: null, supported: false, paused: false };
+    assert.deepEqual(parseStatus({ site: chromePage, engine, account: signedIn }).site, chromePage);
+  });
+
+  it('accepts the background-only reply when the offscreen document did not answer', () => {
+    assert.deepEqual(parseStatus({ site, engine: null, account: null }), { site, engine: null, account: null });
+  });
+
+  it('rejects bad shapes and values', () => {
+    const bad = [
+      null,
+      {},
+      { site: { ...site, paused: 'no' }, engine, account: signedIn },
+      { site: { ...site, host: '' }, engine, account: signedIn },
+      { site, engine: { ...engine, nano: 'loading' }, account: signedIn },
+      { site, engine: { ...engine, nanoDetail: 'weird' }, account: signedIn },
+      { site, engine: { ...engine, cloud: 'up' }, account: signedIn },
+      { site, engine, account: { ...signedIn, tone: 'rude' } },
+      { site, engine, account: { ...signedIn, defaultTone: 'rude' } },
+      { site, engine, account: { ...signedIn, goalsCount: -1 } },
+      { site, engine, account: { ...signedIn, saves: { today: { count: 1, amount: -5 }, total: signedIn.saves.total } } },
+      { site, engine, account: { ...signedIn, displayName: 'x'.repeat(201) } },
+      { site, engine: null, account: signedIn },
+    ];
+    for (const reply of bad) assert.equal(parseStatus(reply), null, JSON.stringify(reply));
+  });
+});
+
+describe('popup requests', () => {
+  it('accepts only the three tones, the same as Remote Config', () => {
+    // remoteConfig.js loads Firebase, so compare with its source instead of importing it.
+    const remoteConfig = readFileSync(new URL('../../src/lib/remoteConfig.js', import.meta.url), 'utf8');
+    assert.match(remoteConfig, /ENGINE_TONES = \['gentle', 'direct', 'tough'\]/);
+    assert.deepEqual(TONES, ['gentle', 'direct', 'tough']);
+    for (const tone of TONES) assert.deepEqual(parseToneRequest({ type: 'tradeoff:set-tone', tone }), { tone });
+    for (const tone of ['Gentle', 'nice', '', null, undefined, 3]) assert.equal(parseToneRequest({ tone }), null);
+  });
+
+  it('accepts only a boolean pause and never a site from the message', () => {
+    assert.deepEqual(parsePauseRequest({ paused: true, host: 'evil.example' }), { paused: true });
+    assert.deepEqual(parsePauseRequest({ paused: false }), { paused: false });
+    for (const paused of ['true', 1, null, undefined]) assert.equal(parsePauseRequest({ paused }), null);
+  });
+});

@@ -20,18 +20,22 @@ import {
   getDoc,
   getDocs,
   getFirestore,
+  onSnapshot,
   orderBy,
   query,
   serverTimestamp,
   setDoc,
+  where,
 } from 'firebase/firestore';
 import { app } from '../../src/lib/firebaseCore.js';
 import { DEFAULT_MONTHLY_SAVINGS, sanitizeText } from '../../src/lib/opportunityMath.js';
+import { TONES } from '../src/messages.js';
 import { writeWithOneRetry } from './retry.js';
 
 const auth = getAuth(app);
 const db = getFirestore(app);
 
+const LOG = '[TradeOff engine]';
 const MAX_AMOUNT = 1e9;
 const isAmount = (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= MAX_AMOUNT;
 
@@ -115,9 +119,120 @@ export async function loadContext() {
   };
 }
 
+/* ---------- tone (users/{uid}.tone, set in the popup) ---------- */
+
+let userTone = null; // 'gentle' | 'direct' | 'tough', or null for the Remote Config default
+let stopToneWatch = null;
+
+// Keep the signed-in user's tone current, so a run never waits for a Firestore read.
+onAuthStateChanged(auth, (user) => {
+  stopToneWatch?.();
+  stopToneWatch = null;
+  userTone = null;
+  if (!user) return;
+  stopToneWatch = onSnapshot(
+    doc(db, 'users', user.uid),
+    (snap) => {
+      const tone = snap.exists() ? snap.get('tone') : null;
+      userTone = TONES.includes(tone) ? tone : null;
+    },
+    (err) => console.info(`${LOG} couldn't watch the tone setting (${err?.code ?? err?.message})`)
+  );
+});
+
+/** The signed-in user's tone, or null (use the Remote Config default). */
+export function getUserTone() {
+  return auth.currentUser ? userTone : null;
+}
+
+/** Saves the user's tone. `tone` comes from parseToneRequest() (already validated). */
+export async function saveUserTone(tone) {
+  await authReady;
+  const user = auth.currentUser;
+  if (!user) throw Object.assign(new Error('Sign in to choose a tone.'), { name: 'SignedOut' });
+  await withTimeout(
+    setDoc(doc(db, 'users', user.uid), { tone, updatedAt: serverTimestamp() }, { merge: true }),
+    8000
+  );
+  userTone = tone;
+  return { tone };
+}
+
+/* ---------- popup status ---------- */
+
+const SAVES_TIMEOUT_MS = 4000;
+
+function withTimeout(promise, ms) {
+  let timer;
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => {
+      timer = setTimeout(() => reject(Object.assign(new Error(`No answer in ${ms} ms`), { name: 'Timeout' })), ms);
+    }),
+  ]).finally(() => clearTimeout(timer));
+}
+
+/** Today's and all-time "saved" decisions: { today: { count, amount }, total: { count, amount } }. */
+async function loadSaves(uid) {
+  const snap = await getDocs(query(collection(db, 'users', uid, 'intercepts'), where('decision', '==', 'saved')));
+  const startOfToday = new Date();
+  startOfToday.setHours(0, 0, 0, 0);
+  let todayCents = 0;
+  let todayCount = 0;
+  let totalCents = 0;
+  let totalCount = 0;
+  for (const d of snap.docs) {
+    const amount = d.get('amount');
+    if (!isAmount(amount) || amount === 0) continue;
+    const cents = Math.round(amount * 100); // sum in cents: no floating-point drift
+    totalCents += cents;
+    totalCount += 1;
+    const at = d.get('createdAt')?.toDate?.();
+    if (at && at >= startOfToday) {
+      todayCents += cents;
+      todayCount += 1;
+    }
+  }
+  return {
+    today: { count: todayCount, amount: todayCents / 100 },
+    total: { count: totalCount, amount: totalCents / 100 },
+  };
+}
+
+/**
+ * The account part of the popup's status. `defaultTone` is the Remote Config tone.
+ * Saves are null if Firestore is slow or failing; the rest still shows.
+ */
+export async function loadAccountStatus(defaultTone) {
+  await authReady;
+  const user = auth.currentUser;
+  if (!user) return { signedIn: false, defaultTone };
+
+  const [goals, saves, tone] = await Promise.all([
+    withTimeout(loadContext(), SAVES_TIMEOUT_MS)
+      .then((ctx) => (ctx.signedIn ? ctx.goals.length : 0))
+      .catch(() => 0),
+    withTimeout(loadSaves(user.uid), SAVES_TIMEOUT_MS).catch((err) => {
+      console.info(`${LOG} popup: couldn't load saves (${err?.code ?? err?.message})`);
+      return null;
+    }),
+    withTimeout(getDoc(doc(db, 'users', user.uid)), SAVES_TIMEOUT_MS)
+      .then((snap) => (snap.exists() ? snap.get('tone') : null))
+      .catch(() => userTone),
+  ]);
+
+  return {
+    signedIn: true,
+    displayName: displayNameOf(user),
+    goalsCount: goals,
+    defaultTone,
+    tone: TONES.includes(tone) ? tone : null,
+    saves,
+  };
+}
+
 /* ---------- decisions ---------- */
 
-const LOG = '[TradeOff engine]';
 const REVISIT_AFTER_MS = 24 * 60 * 60 * 1000;
 
 /**

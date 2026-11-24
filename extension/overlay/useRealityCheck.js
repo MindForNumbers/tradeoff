@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { isEngineResult, MSG_RUN } from '../src/messages.js';
 
 /*
@@ -15,12 +15,16 @@ const LOG = '[TradeOff overlay]';
  * background answers from this device), so the private prompt gets the real score and
  * reasons. If there is no score, the prompt leaves the impulse lines out.
  *
- * Returns { status: 'idle' } (no facts) | { status: 'loading' } | { status: 'done', result } | { status: 'offline' }.
- * 'offline' covers every failure: messaging, the engine throwing, or an unexpected reply.
+ * Returns { status: 'idle' } (no facts) | { status: 'loading' } | { status: 'done', result }
+ *       | { status: 'failed', reason: 'offline' | 'error' }, plus retry().
+ * 'failed' covers every failure: messaging, the engine throwing, or an unexpected reply.
+ * reason is 'offline' when the browser has no connection. retry() runs it again.
  * Switching goals starts a new run; until it answers, the status is 'loading' again.
  */
 export function useRealityCheck({ facts, goal, monthlySavings, store, item, arrivedVia, impulse }) {
-  const [answer, setAnswer] = useState({ facts: null, state: null });
+  const [answer, setAnswer] = useState({ facts: null, attempt: -1, state: null });
+  const [attempt, setAttempt] = useState(0);
+  const retry = useCallback(() => setAttempt((n) => n + 1), []);
   const impulseSettled = impulse.status !== 'loading';
   const assessment = impulse.status === 'ready' ? impulse.assessment : null;
 
@@ -52,18 +56,20 @@ export function useRealityCheck({ facts, goal, monthlySavings, store, item, arri
         if (!reply?.ok) throw Object.assign(new Error(reply?.error?.message ?? 'No reply'), { name: reply?.error?.name ?? 'Error' });
         if (!isEngineResult(reply.result)) throw new Error('Unexpected engine reply');
         console.info(`${LOG} engine answered via ${reply.result.route} in ${reply.result.latencyMs} ms`);
-        if (!cancelled) setAnswer({ facts, state: { status: 'done', result: reply.result } });
+        if (!cancelled) setAnswer({ facts, attempt, state: { status: 'done', result: reply.result } });
       } catch (err) {
         console.warn(`${LOG} no reality check (${err?.name}: ${err?.message}); showing the deterministic fallback sentence.`);
-        if (!cancelled) setAnswer({ facts, state: { status: 'offline' } });
+        const reason = navigator.onLine === false ? 'offline' : 'error';
+        if (!cancelled) setAnswer({ facts, attempt, state: { status: 'failed', reason } });
       }
     })();
 
     return () => {
       cancelled = true;
     };
-  }, [facts, goal, monthlySavings, store, item, arrivedVia, impulseSettled, assessment]);
+  }, [facts, goal, monthlySavings, store, item, arrivedVia, impulseSettled, assessment, attempt]);
 
-  if (!facts || !goal) return { status: 'idle' };
-  return answer.facts === facts && answer.state ? answer.state : { status: 'loading' };
+  if (!facts || !goal) return { status: 'idle', retry };
+  const current = answer.facts === facts && answer.attempt === attempt && answer.state;
+  return { ...(current || { status: 'loading' }), retry };
 }

@@ -1,268 +1,367 @@
 import { detectArrival, detectArrivalSignals } from './arrival.js';
-import { MSG_SIGNAL, MSG_WARM } from './messages.js';
+import { DETECTION_REASONS, placeOrderTarget, readItem, readTotal, submitPlacesOrder } from './detect.js';
+import { MSG_SIGNAL, MSG_WARM, PAUSED_SITES_KEY } from './messages.js';
 import { createOverlay } from './overlay.js';
-import { parsePrice } from './price.js';
 import { findStore } from './stores.js';
 import { hideSavedToast, showSavedToast } from './toast.js';
 
+/*
+ * Content script for supported stores. One controller per page:
+ *   - Place-order is intercepted by click, by keyboard (Enter or Space on the control) and by
+ *     form submit, in the capture phase, before the store's own handlers.
+ *   - Single-page checkouts: URL changes (Navigation API, history, hash) and DOM updates are
+ *     watched, so a checkout reached without a page load is still detected. One overlay at most.
+ *   - Never blocks the page: if the total can't be read, the overlay can't open, the extension
+ *     was updated or TradeOff is paused on this site, the event goes through untouched.
+ */
+
 const LOG = '[TradeOff]';
-const RUN_MARKER = 'tradeoffRan'; // data-tradeoff-ran on <html>
+const INSTANCE_ATTR = 'tradeoffInstance'; // data-tradeoff-instance on <html>: the copy in charge
 const DETECT_TIMEOUT_MS = 10_000;
 const RETRY_THROTTLE_MS = 250;
+const URL_CHECK_THROTTLE_MS = 300;
 
-/* ---------- reading the page ---------- */
+const html = document.documentElement;
+const instanceId = Math.random().toString(36).slice(2);
 
-/** querySelectorAll that treats an invalid selector as "no match" instead of throwing. */
-function queryAll(selector) {
+/** False once the extension was reloaded or updated: chrome.* calls would throw. */
+function contextAlive() {
   try {
-    return [...document.querySelectorAll(selector)];
+    return Boolean(chrome.runtime?.id);
   } catch {
-    return [];
+    return false;
   }
 }
 
-/** Reads a price from an element: an explicit data-order-total value first, then its text. */
-function priceFromElement(el) {
-  const attr = el.getAttribute('data-order-total');
-  return parsePrice(attr) ?? parsePrice(el.textContent);
-}
+/** Only the newest copy of this script acts (an extension update injects a new one). */
+const inCharge = () => html.dataset[INSTANCE_ATTR] === instanceId && contextAlive();
 
-function totalFromSelectors(selectors) {
-  for (const selector of selectors) {
-    const [el] = queryAll(selector);
-    const total = el && priceFromElement(el);
-    if (total) return total;
-  }
-  return null;
-}
+/* ---------- messages to the background (best effort, never throw) ---------- */
 
-/**
- * Fallback: find text containing "Order total" and read the nearest price after it,
- * looking at the label's element and up to three ancestors (the summary row).
- */
-function totalFromOrderTotalLabel() {
-  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
-    acceptNode: (node) =>
-      /order\s+total/i.test(node.nodeValue) && !node.parentElement?.closest('script, style, noscript')
-        ? NodeFilter.FILTER_ACCEPT
-        : NodeFilter.FILTER_SKIP,
-  });
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    let el = node.parentElement;
-    for (let depth = 0; el && depth < 4; depth += 1, el = el.parentElement) {
-      const text = el.textContent;
-      const after = text.slice(text.search(/order\s+total/i));
-      const total = parsePrice(after);
-      if (total) return total;
-    }
-  }
-  return null;
-}
-
-function detectTotal(store) {
-  return totalFromSelectors(store.totalSelectors) ?? totalFromOrderTotalLabel();
-}
-
-/** First item title on the page, plus "+ N more" when there are several. */
-function detectItem(store) {
-  for (const selector of store.itemSelectors) {
-    const titles = queryAll(selector)
-      .map((el) => el.textContent.replace(/\s+/g, ' ').trim())
-      .filter(Boolean);
-    if (titles.length === 1) return titles[0];
-    if (titles.length > 1) return `${titles[0]} + ${titles.length - 1} more`;
-  }
-  return '';
-}
-
-/** The place-order button (or its wrapper) that a click landed in, if any. */
-function placeOrderTarget(target, store) {
-  if (!(target instanceof Element)) return null;
-  for (const selector of store.placeOrderSelectors) {
-    try {
-      const hit = target.closest(selector);
-      if (hit) return hit;
-    } catch {
-      // invalid selector: skip it
-    }
-  }
-  return null;
-}
-
-/**
- * Calls detectTotal now, then again whenever the page changes (throttled),
- * until it finds a total or the timeout passes. Resolves with the total or null.
- */
-function waitForTotal(store) {
-  return new Promise((resolve) => {
-    const first = detectTotal(store);
-    if (first) return resolve(first);
-
-    let pending = null;
-    let done = false;
-    const finish = (total) => {
-      if (done) return;
-      done = true;
-      observer.disconnect();
-      clearTimeout(pending);
-      clearTimeout(deadline);
-      resolve(total);
-    };
-    const check = () => {
-      pending = null;
-      const total = detectTotal(store);
-      if (total) finish(total);
-    };
-    const observer = new MutationObserver(() => {
-      if (!pending) pending = setTimeout(check, RETRY_THROTTLE_MS);
-    });
-    observer.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
-    const deadline = setTimeout(() => finish(detectTotal(store)), DETECT_TIMEOUT_MS);
-  });
-}
-
-/* ---------- engine warm-up ---------- */
-
-/**
- * Asks the engine (offscreen document, via the background) to load Gemini Nano now,
- * so it is warm by the time the overlay needs it. Called once per page (main() runs
- * once per URL). Never throws: warm-up is best effort.
- */
-function requestWarmUp(pageType) {
+function send(message) {
+  if (!contextAlive()) return Promise.resolve(null);
   try {
-    chrome.runtime
-      .sendMessage({ type: MSG_WARM })
-      .then((reply) => console.info(`${LOG} engine warm-up (${pageType} page)`, reply?.ok ? reply.result : reply?.error))
-      .catch((err) => console.info(`${LOG} engine warm-up unavailable:`, err?.message ?? err));
-  } catch (err) {
-    // e.g. "Extension context invalidated" after the extension was reloaded
-    console.info(`${LOG} engine warm-up unavailable:`, err?.message ?? err);
+    return chrome.runtime.sendMessage(message).catch(() => null);
+  } catch {
+    return Promise.resolve(null);
   }
 }
-
-/* ---------- impulse signals ---------- */
 
 /**
  * Reports an impulse signal to the background, which keeps it for this tab only
- * (chrome.storage.session). Signals never go to Firestore or the cloud. Best effort:
- * never throws and never delays the page.
+ * (chrome.storage.session). Signals never go to Firestore or the cloud.
  */
-function sendSignal(signal) {
+const sendSignal = (signal) => void send({ type: MSG_SIGNAL, ...signal });
+
+/** Asks the engine to load Gemini Nano now, so it's warm when the overlay needs it. */
+function requestWarmUp(pageType) {
+  send({ type: MSG_WARM }).then((reply) => {
+    if (reply) console.info(`${LOG} engine warm-up (${pageType} page)`, reply.ok ? reply.result : reply.error);
+  });
+}
+
+/* ---------- pause on this site (set in the toolbar popup) ---------- */
+
+async function readPaused() {
   try {
-    chrome.runtime.sendMessage({ type: MSG_SIGNAL, ...signal }).catch(() => {});
+    const { [PAUSED_SITES_KEY]: sites } = await chrome.storage.local.get(PAUSED_SITES_KEY);
+    return Boolean(sites && typeof sites === 'object' && sites[location.host] === true);
   } catch {
-    // e.g. "Extension context invalidated" after the extension was reloaded
+    return false;
   }
 }
+
+/* ---------- URL changes (single-page checkouts) ---------- */
+
+const routeOf = (href) => {
+  const u = new URL(href);
+  return `${u.origin}${u.pathname}${u.search}`; // the hash doesn't change the page type
+};
+
+/** Calls onChange() after the URL changes without a page load. Returns a stop function. */
+function watchUrl(onChange) {
+  let last = routeOf(location.href);
+  let pending = null;
+  const check = () => {
+    pending = null;
+    const now = routeOf(location.href);
+    if (now === last) return;
+    last = now;
+    onChange();
+  };
+  const soon = () => {
+    if (!pending) pending = setTimeout(check, URL_CHECK_THROTTLE_MS);
+  };
+  const nav = globalThis.navigation;
+  nav?.addEventListener?.('navigatesuccess', soon);
+  window.addEventListener('popstate', soon);
+  window.addEventListener('hashchange', soon);
+  // history.pushState() fires no event in this isolated world; the DOM update that follows does.
+  const observer = new MutationObserver(soon);
+  observer.observe(html, { childList: true, subtree: true });
+  return () => {
+    clearTimeout(pending);
+    nav?.removeEventListener?.('navigatesuccess', soon);
+    window.removeEventListener('popstate', soon);
+    window.removeEventListener('hashchange', soon);
+    observer.disconnect();
+  };
+}
+
+/* ---------- tab switches ---------- */
 
 // A visibilitychange to 'hidden' also fires when the page is unloaded (navigating to
 // the next store page). Wait briefly and cancel on pagehide, so only real tab switches count.
 const HIDDEN_DELAY_MS = 400;
 
-function watchTabSwitches() {
+function watchTabSwitches(isActive) {
   let pending = null;
-  document.addEventListener('visibilitychange', () => {
+  const onVisibility = () => {
     clearTimeout(pending);
     pending = null;
-    if (document.visibilityState === 'hidden') {
+    if (document.visibilityState === 'hidden' && isActive()) {
       pending = setTimeout(() => sendSignal({ signal: 'hidden' }), HIDDEN_DELAY_MS);
     }
-  });
-  window.addEventListener('pagehide', () => {
+  };
+  const onPageHide = () => {
     clearTimeout(pending);
     pending = null;
-  });
+  };
+  document.addEventListener('visibilitychange', onVisibility);
+  window.addEventListener('pagehide', onPageHide);
+  return () => {
+    clearTimeout(pending);
+    document.removeEventListener('visibilitychange', onVisibility);
+    window.removeEventListener('pagehide', onPageHide);
+  };
 }
 
-/* ---------- checkout flow ---------- */
+/* ---------- the page controller ---------- */
 
-function watchCheckout(store, url) {
+function start() {
+  html.dataset[INSTANCE_ATTR] = instanceId;
+
+  let paused = false;
+  let overlayBroken = false; // the overlay failed to load once: stay out of the way on this page
+  let firstRoute = true;
+  let store = null;
+  let pageType = 'unknown';
   let total = null;
-  let decision = null; // null until the user picks: 'save' | 'buy'
+  let decision = null; // 'save' | 'buy' for decisionTotal, or null
+  let decisionTotal = null;
+  let stopWaiting = null;
+  const autoOpened = new Set(); // routes where the overlay already opened by itself
+  const warmed = new Set();
+  const loggedFailures = new Set();
+  const cleanups = [];
+
+  const active = () => !paused && !overlayBroken && inCharge() && store !== null;
 
   const overlay = createOverlay({
     onDecision(choice, { goalName }) {
       decision = choice;
-      console.info(`${LOG} decision`, { decision: choice, total, store: store.name });
+      decisionTotal = total;
+      console.info(`${LOG} decision`, { decision: choice, total, store: store?.name });
       overlay.close();
-      // "Save for 24 hours": the order stays unplaced (place-order clicks reopen the overlay).
+      // "Save for 24 hours": the order stays unplaced (place-order reopens the overlay).
       if (choice === 'save') {
         sendSignal({ signal: 'saved' }); // coming back within 24 hours raises the next score
         showSavedToast({ total, goalName });
       }
     },
+    onFailed() {
+      overlayBroken = true;
+    },
   });
 
-  const showOverlay = () => {
-    if (overlay.isOpen()) return;
+  function logDetectionFailed(result, when) {
+    const key = `${routeOf(location.href)}|${result.reason}|${when}`;
+    if (loggedFailures.has(key)) return;
+    loggedFailures.add(key);
+    console.warn(
+      `${LOG} detection failed: couldn't read the cart total (${DETECTION_REASONS[result.reason] ?? result.reason}). ` +
+        'TradeOff stays out of the way and checkout is not blocked.',
+      { store: store.name, when, url: location.href, ...(result.selector ? { selector: result.selector } : {}) }
+    );
+  }
+
+  /** Opens the overlay for `found`. Returns true only if it really opened. */
+  function showOverlay(found) {
+    if (overlay.isOpen()) return true;
+    if (found !== decisionTotal) decision = null; // a different cart: ask again
+    total = found;
     hideSavedToast();
-    const item = detectItem(store);
+    const item = readItem(document, store);
     // Before the overlay loads, so the background knows which checkout it is scoring.
     sendSignal({ signal: 'checkout', total, item: item.slice(0, 300) });
-    overlay.open({
+    return overlay.open({
       total,
       store: store.name,
       item,
       arrivedVia: detectArrival(location.href, document.referrer),
     });
-  };
+  }
 
-  // Capture phase on window runs before the store's own click handlers.
-  window.addEventListener(
-    'click',
-    (event) => {
-      if (decision === 'buy') return; // after "Ignore & Buy", let place-order clicks through
-      const button = placeOrderTarget(event.target, store);
-      if (!button) return;
-
-      total = detectTotal(store) ?? total; // the total may have changed since load
-      if (!total) return; // without a total there are no facts to show: never block checkout
-
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      console.info(`${LOG} place-order click intercepted`, { total, store: store.name });
-      showOverlay();
-    },
-    true
-  );
-
-  waitForTotal(store).then((found) => {
-    if (!found) {
-      console.warn(`${LOG} cart total detection failed`, { url: url.href });
+  /** Place-order by click, key or submit. Blocks the event only once the overlay is open. */
+  function intercept(event, how) {
+    if (!inCharge()) {
+      stop(); // an older copy after an extension update: let everything through
       return;
     }
-    total = found;
-    console.info(`${LOG} checkout detected`, { total, store: store.name, url: url.href });
-    if (decision === null) showOverlay(); // no-op if a click already opened it
+    if (!active() || pageType !== 'checkout') return;
+    const result = readTotal(document, store); // the total may have changed since load
+    if (!result.total) {
+      logDetectionFailed(result, `place order (${how})`);
+      return;
+    }
+    if (decision === 'buy' && result.total === decisionTotal) return; // after "Ignore & Buy", let it through
+    let opened = false;
+    try {
+      opened = showOverlay(result.total);
+    } catch (err) {
+      console.warn(`${LOG} couldn't open the overlay; checkout continues`, err);
+    }
+    if (!opened) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    console.info(`${LOG} place order (${how}) intercepted`, { total: result.total, store: store.name });
+  }
+
+  const onClick = (event) => {
+    if (store && placeOrderTarget(event.target, store)) intercept(event, 'click');
+  };
+  const onKeyDown = (event) => {
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    if (event.isComposing || event.repeat) return;
+    if (store && placeOrderTarget(event.target, store)) intercept(event, event.key === 'Enter' ? 'Enter key' : 'Space key');
+  };
+  const onSubmit = (event) => {
+    if (!store || !(event.target instanceof HTMLFormElement)) return;
+    if (submitPlacesOrder(event.target, event.submitter ?? null, store)) intercept(event, 'form submit');
+  };
+
+  // Capture phase on window runs before the store's own handlers.
+  window.addEventListener('click', onClick, true);
+  window.addEventListener('keydown', onKeyDown, true);
+  window.addEventListener('submit', onSubmit, true);
+  cleanups.push(() => {
+    window.removeEventListener('click', onClick, true);
+    window.removeEventListener('keydown', onKeyDown, true);
+    window.removeEventListener('submit', onSubmit, true);
+  });
+
+  /** Watches the page for a total (DOM updates, throttled) until found or timed out. */
+  function waitForTotal(route) {
+    stopWaiting?.();
+    let pendingCheck = null;
+    let done = false;
+    const finish = (result) => {
+      if (done) return;
+      done = true;
+      observer.disconnect();
+      clearTimeout(pendingCheck);
+      clearTimeout(deadline);
+      stopWaiting = null;
+      if (result) onTotalFound(route, result);
+    };
+    const check = (final) => {
+      pendingCheck = null;
+      const result = readTotal(document, store);
+      if (result.total) finish(result);
+      else if (final) {
+        logDetectionFailed(result, 'checkout page load');
+        finish(null);
+      }
+    };
+    const observer = new MutationObserver(() => {
+      if (!pendingCheck) pendingCheck = setTimeout(() => check(false), RETRY_THROTTLE_MS);
+    });
+    observer.observe(html, { childList: true, subtree: true, characterData: true });
+    const deadline = setTimeout(() => check(true), DETECT_TIMEOUT_MS);
+    stopWaiting = () => finish(null);
+    check(false);
+  }
+
+  function onTotalFound(route, result) {
+    if (!active() || routeOf(location.href) !== route) return;
+    total = result.total;
+    console.info(`${LOG} checkout detected`, { total, store: store.name, url: location.href, source: result.source });
+    if (autoOpened.has(route) || (decision !== null && total === decisionTotal)) return;
+    autoOpened.add(route);
+    try {
+      showOverlay(total); // no-op if it's already open
+    } catch (err) {
+      console.warn(`${LOG} couldn't open the overlay`, err);
+    }
+  }
+
+  /** The page (or, in a single-page checkout, the URL) changed. */
+  function onRoute() {
+    stopWaiting?.();
+    if (!inCharge()) {
+      stop();
+      return;
+    }
+    const url = new URL(location.href);
+    store = findStore(url);
+    pageType = store ? store.pageType(url) : 'unknown';
+    if (!store || paused) return;
+
+    // Impulse signals: how this page was reached. After a client-side URL change the
+    // referrer is stale, so only the new URL's tags count.
+    sendSignal({ signal: 'page', arrival: detectArrivalSignals(location.href, firstRoute ? document.referrer : '') });
+    firstRoute = false;
+
+    const route = routeOf(location.href);
+    if ((pageType === 'product' || pageType === 'checkout') && !warmed.has(route)) {
+      warmed.add(route);
+      requestWarmUp(pageType);
+    }
+    if (pageType === 'product') console.info(`${LOG} product page detected`, { store: store.name, url: url.href });
+    if (pageType === 'checkout') waitForTotal(route);
+  }
+
+  cleanups.push(watchTabSwitches(active));
+  cleanups.push(watchUrl(onRoute));
+
+  // Pause or resume from the popup takes effect at once.
+  const onStorage = (changes, area) => {
+    if (area !== 'local' || !changes[PAUSED_SITES_KEY] || !inCharge()) return;
+    const sites = changes[PAUSED_SITES_KEY].newValue;
+    const nowPaused = Boolean(sites && typeof sites === 'object' && sites[location.host] === true);
+    if (nowPaused === paused) return;
+    paused = nowPaused;
+    console.info(`${LOG} ${paused ? 'paused' : 'resumed'} on ${location.host}`);
+    if (paused) {
+      stopWaiting?.();
+      overlay.close();
+    } else {
+      onRoute();
+    }
+  };
+  chrome.storage.onChanged.addListener(onStorage);
+  cleanups.push(() => {
+    try {
+      chrome.storage.onChanged.removeListener(onStorage);
+    } catch {
+      // the extension context is gone
+    }
+  });
+
+  function stop() {
+    stopWaiting?.();
+    for (const cleanup of cleanups.splice(0)) cleanup();
+  }
+
+  readPaused().then((value) => {
+    paused = value;
+    if (paused) console.info(`${LOG} paused on ${location.host} (turn it back on in the TradeOff toolbar popup)`);
+    onRoute();
   });
 }
 
-function main() {
-  // Don't run twice on the same page (e.g. if the script is injected again).
-  const html = document.documentElement;
-  if (html.dataset[RUN_MARKER] === location.href) return;
-  html.dataset[RUN_MARKER] = location.href;
-
-  const url = new URL(location.href);
-  const store = findStore(url);
-  if (!store) return;
-
-  const pageType = store.pageType(url);
-  // Impulse signals: how this page was reached (the background decides whether it
-  // starts a new store visit), then tab switches while the store is open.
-  sendSignal({ signal: 'page', arrival: detectArrivalSignals(location.href, document.referrer) });
-  watchTabSwitches();
-  if (pageType === 'product' || pageType === 'checkout') requestWarmUp(pageType);
-
-  if (pageType === 'product') {
-    console.info(`${LOG} product page detected`, { store: store.name, url: url.href });
-  } else if (pageType === 'checkout') {
-    watchCheckout(store, url);
-  }
-}
-
 try {
-  main();
+  start();
 } catch (err) {
-  console.warn(`${LOG} content script error`, err);
+  console.warn(`${LOG} content script error; the page works as usual`, err);
 }

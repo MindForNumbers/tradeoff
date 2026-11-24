@@ -16,9 +16,15 @@
  *                                                      the background keeps them per tab, never sent anywhere
  *      { type: 'tradeoff:impulse' }                    overlay: this tab's impulse score and Boss cooldown;
  *                                                      answered by the background
+ *      { type: 'tradeoff:status' }                     popup: sign-in, engine, saves, tone and this site's pause
+ *                                                      state (see parseStatus); the background adds the site part
+ *      { type: 'tradeoff:set-tone', tone }             popup, signed in: saved to users/{uid}.tone
+ *      { type: 'tradeoff:pause-site', paused }         popup: pause or resume TradeOff on the active tab's site;
+ *                                                      the site comes from the tab, never from the message
  *    (tradeoff:decision is also the postMessage type above; the two channels are separate.)
+ *    Sign-in and sign-out also come from the popup.
  *    The background forwards them to the offscreen document with target: 'offscreen'
- *    (except sign-in, signals and impulse, which it handles itself). The background
+ *    (except sign-in, signals, impulse and pause-site, which it handles itself). The background
  *    also asks the offscreen document for { type: 'tradeoff:boss-config' } (Remote Config).
  *    Every reply is { ok: true, result } or { ok: false, error: { name, message } }.
  *
@@ -34,6 +40,7 @@
 
 export const MSG_DECISION = 'tradeoff:decision';
 export const MSG_CLOSE = 'tradeoff:close';
+export const MSG_READY = 'tradeoff:ready';
 export const DECISIONS = ['save', 'buy'];
 
 /** The optional goal name on a 'save' postMessage, for the page's "Saved $X toward …" toast. */
@@ -62,9 +69,19 @@ export const MSG_AUTH_CHANGED = 'tradeoff:auth-changed';
 export const MSG_SIGNAL = 'tradeoff:signal';
 export const MSG_IMPULSE = 'tradeoff:impulse';
 export const MSG_BOSS_CONFIG = 'tradeoff:boss-config';
+export const MSG_STATUS = 'tradeoff:status';
+export const MSG_SET_TONE = 'tradeoff:set-tone';
+export const MSG_PAUSE_SITE = 'tradeoff:pause-site';
 export const OFFSCREEN_TARGET = 'offscreen';
 export const OFFSCREEN_PATH = 'offscreen.html';
 export const OVERLAY_PATH = 'overlay.html';
+export const POPUP_PATH = 'popup.html';
+
+/** chrome.storage.local: { [host]: true } for sites where the user paused TradeOff (popup toggle). */
+export const PAUSED_SITES_KEY = 'pausedSites';
+
+/** Where "Open dashboard" goes. The dashboard isn't hosted, so the local dev server by default. */
+export const DASHBOARD_URL = import.meta.env.VITE_DASHBOARD_URL || 'http://localhost:5173/';
 
 /* ---------- sign-in ---------- */
 
@@ -190,7 +207,15 @@ export function parseContext(ctx) {
 /* ---------- decisions (Firestore: users/{uid}/intercepts) ---------- */
 
 export const RECORDED_DECISIONS = ['saved', 'bought'];
-export const RECORDED_ROUTES = ['on-device', 'cloud', 'fallback'];
+/*
+ * Which reality check the user had when they decided:
+ *   'on-device' | 'cloud'   the AI answered (validated says whether its sentence passed the fact check)
+ *   'pending'               decided before the AI answered (or with no goal, so nothing was asked)
+ *   'fallback'              the engine failed, so the overlay showed the sentence built on this device
+ * Records saved before step 3.7 use 'fallback' for both of the last two.
+ */
+export const RECORDED_ROUTES = ['on-device', 'cloud', 'pending', 'fallback'];
+export const AI_ROUTES = ['on-device', 'cloud'];
 
 /**
  * Validates a tradeoff:decision payload (one overlay choice). Returns a clean copy
@@ -211,6 +236,7 @@ export function parseDecisionRecord(payload) {
     !isText(p.itemName, 200) ||
     !RECORDED_ROUTES.includes(p.route) ||
     typeof p.validated !== 'boolean' ||
+    (p.validated && !AI_ROUTES.includes(p.route)) || // only an AI answer can be validated
     !isOptional((v) => Number.isInteger(v) && v >= 0 && v <= 1e6)(p.daysDelayed) ||
     !isOptional((v) => isNumber(v, 0, 1e6))(p.percentOfRemaining) ||
     (p.goalId === null) !== (p.goalName === null)
@@ -301,8 +327,114 @@ export function isEngineResult(result) {
     result.message.length > 0 &&
     typeof result.validated === 'boolean' &&
     isNumber(result.latencyMs, 0, 1e7) &&
-    (result.sentToCloud === null || result.sentToCloud === undefined || isObject(result.sentToCloud))
+    (result.sentToCloud === null || result.sentToCloud === undefined || isObject(result.sentToCloud)) &&
+    (result.fallbackCode === null || result.fallbackCode === undefined || FALLBACK_CODES.includes(result.fallbackCode))
   );
+}
+
+/** Why a run went to the cloud (runOpportunityCostEngine's fallbackCode; null on-device). */
+export const FALLBACK_CODES = [
+  'forced',
+  'disabled',
+  'warming-up',
+  'busy',
+  'downloading',
+  'not-downloaded',
+  'unavailable',
+  'unsupported',
+  'failed',
+];
+
+/* ---------- popup ---------- */
+
+export const TONES = ['gentle', 'direct', 'tough'];
+export const NANO_STATES = ['ready', 'warming-up', 'unavailable'];
+export const NANO_DETAILS = ['ready', 'warming-up', 'downloading', 'not-downloaded', 'unavailable', 'unsupported', 'disabled'];
+export const CLOUD_STATES = ['available', 'offline'];
+
+/** True if `message` is { type } and nothing else (tradeoff:status takes no fields). */
+export function isBareRequest(message, type) {
+  return isObject(message) && message.type === type && Object.keys(message).every((k) => k === 'type');
+}
+
+/** Validates a tradeoff:set-tone message. Returns { tone } or null. */
+export function parseToneRequest(message) {
+  if (!isObject(message) || !TONES.includes(message.tone)) return null;
+  return { tone: message.tone };
+}
+
+/** Validates a tradeoff:pause-site message. Returns { paused } or null. */
+export function parsePauseRequest(message) {
+  if (!isObject(message) || typeof message.paused !== 'boolean') return null;
+  return { paused: message.paused };
+}
+
+const isCount = (v) => Number.isInteger(v) && v >= 0 && v <= 1e7;
+const isSum = (v) => isObject(v) && isCount(v.count) && isNumber(v.amount, 0, 1e13);
+
+/** Validates the offscreen part of the tradeoff:status reply: { engine, account }. Returns a clean copy or null. */
+export function parseEngineAccountStatus(raw) {
+  if (!isObject(raw) || !isObject(raw.engine) || !isObject(raw.account)) return null;
+  const { engine, account } = raw;
+  if (
+    !NANO_STATES.includes(engine.nano) ||
+    !NANO_DETAILS.includes(engine.nanoDetail) ||
+    !CLOUD_STATES.includes(engine.cloud) ||
+    typeof account.signedIn !== 'boolean' ||
+    !TONES.includes(account.defaultTone)
+  ) {
+    return null;
+  }
+  const cleanEngine = { nano: engine.nano, nanoDetail: engine.nanoDetail, cloud: engine.cloud };
+  if (!account.signedIn) return { engine: cleanEngine, account: { signedIn: false, defaultTone: account.defaultTone } };
+  if (
+    !isText(account.displayName, 200) ||
+    !isCount(account.goalsCount) ||
+    !(account.tone === null || TONES.includes(account.tone)) ||
+    !(account.saves === null || (isObject(account.saves) && isSum(account.saves.today) && isSum(account.saves.total)))
+  ) {
+    return null;
+  }
+  return {
+    engine: cleanEngine,
+    account: {
+      signedIn: true,
+      displayName: account.displayName,
+      goalsCount: account.goalsCount,
+      defaultTone: account.defaultTone,
+      tone: account.tone,
+      saves: account.saves && {
+        today: { count: account.saves.today.count, amount: account.saves.today.amount },
+        total: { count: account.saves.total.count, amount: account.saves.total.amount },
+      },
+    },
+  };
+}
+
+/**
+ * Validates the whole tradeoff:status reply. Returns a clean copy or null.
+ *   {
+ *     site: { host: string | null, supported: boolean, paused: boolean },
+ *     engine: { nano, nanoDetail, cloud } | null,          null: the offscreen document didn't answer
+ *     account: { signedIn: false, defaultTone }
+ *            | { signedIn: true, displayName, goalsCount, defaultTone, tone: string | null,
+ *                saves: { today: { count, amount }, total: { count, amount } } | null } | null,
+ *   }
+ */
+export function parseStatus(reply) {
+  if (!isObject(reply) || !isObject(reply.site)) return null;
+  const { site } = reply;
+  if (
+    !(site.host === null || (isText(site.host, 253) && site.host.length > 0)) ||
+    typeof site.supported !== 'boolean' ||
+    typeof site.paused !== 'boolean'
+  ) {
+    return null;
+  }
+  const cleanSite = { host: site.host, supported: site.supported, paused: site.paused };
+  if (reply.engine === null && reply.account === null) return { site: cleanSite, engine: null, account: null };
+  const rest = parseEngineAccountStatus(reply);
+  return rest ? { site: cleanSite, ...rest } : null;
 }
 
 /** Errors can't cross chrome.runtime messaging as Error objects: send a plain shape. */
