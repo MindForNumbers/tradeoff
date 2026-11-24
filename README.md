@@ -48,6 +48,7 @@ On the checkout page, the overlay opens and the page's DevTools console logs `[T
 - **Place order** is caught however it's triggered: a click, Enter or Space on the button, or a form submit (including Enter in a checkout field). A form that also has other buttons, like Amazon's cart with Delete and Save for later, is only caught through its place-order button.
 - **Single-page checkouts:** the content script watches URL changes (Navigation API, history, hash) and DOM updates, so a checkout reached without a page load is detected too. It opens one overlay at most, also after the extension updates mid-checkout.
 - **Never blocks the page:** if the total can't be read, the click goes through and the console logs `[TradeOff] detection failed: couldn't read the cart total (reason)`. The reasons are: no total element, no dollar amount in it, a non-USD total, or $0.00. If the overlay doesn't load within 8 seconds, it's removed and checkout continues.
+- **After you reload or update the extension**, store tabs that were already open keep the old copy of the content script, which can no longer reach the extension. It stops cleanly (no "Extension context invalidated" errors) and closes its overlay. The first time you press Place order there, it shows "TradeOff was updated. Refresh this page." with a Refresh button; press Place order again to continue without TradeOff.
 
 **Toolbar popup**
 
@@ -73,6 +74,8 @@ To see the engine's logs (prefix `[TradeOff engine]`: Nano status at warm-up, wh
 3. In the DevTools window that opens, check the **Console** tab.
 
 The store page's own console shows the content script (`[TradeOff]`), and the background service worker's logs are under **Inspect views: service worker**.
+
+When the background or the offscreen document rejects a message, it logs which check failed, for example `rejected tradeoff:run (privateContext.itemCategory: expected text of at most 200 characters, got text of 312 characters)` or `(sender: expected the overlay, got a content script)`. It logs field names, types and sizes, never the values. Expected fallbacks, such as Gemini Nano taking longer than 6 seconds, still warming up or busy, are logged with `console.info`, so they don't appear under **Errors** on `chrome://extensions`. Real failures are still warnings.
 
 **Signing in**
 
@@ -108,7 +111,7 @@ The dashboard's **Total Money Saved** is the live sum of your `saved` decisions,
 
 **Impulse score and Boss Mechanics**
 
-The overlay shows an impulse score from 0 to 100, its level (low, medium or high) and the reasons behind it, such as "Arrived from an ad" or "Checkout in 38 s". The score is calculated on this device. It goes into the on-device (Gemini Nano) prompt, but never into the cloud prompt or the saved decision.
+The overlay shows an impulse score from 0 to 100, its level (low, medium or high) and the reasons behind it, such as "Arrived from an ad" or "Reached checkout in 38 s". The score is calculated on this device. It goes into the on-device (Gemini Nano) prompt, but never into the cloud prompt or the saved decision.
 
 - **Signals:** the content script notices how the store visit started (ad or social tags and click IDs, or a social or ad referrer), tab switches during the visit, and when you reach a product page and the checkout. The background keeps them per tab in `chrome.storage.session`, which store pages can't read and which clears when the tab closes or the browser quits. The time of day is read when the score is calculated. "Save for 24 hours" also remembers the checkout on this device (a one-way hash, not the cart's contents), so coming back to it can count.
 - **Formula:** `src/lib/impulseScore.js` documents the weights. A calm daytime visit scores 10. An ad or social arrival, late night (11 pm to 4 am), a checkout less than a minute after the product page, and tab switches raise the score. Returning within 24 hours of saving the same checkout raises it, and returning after waiting 24 hours lowers it.

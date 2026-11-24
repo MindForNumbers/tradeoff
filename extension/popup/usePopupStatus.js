@@ -21,7 +21,8 @@ const offscreenUrl = chrome.runtime.getURL(OFFSCREEN_PATH);
 
 async function request(message) {
   const reply = await chrome.runtime.sendMessage(message);
-  if (!reply?.ok) throw Object.assign(new Error(reply?.error?.message ?? 'No reply'), { name: reply?.error?.name ?? 'Error' });
+  if (reply === undefined) throw Object.assign(new Error('the background sent no reply'), { name: 'NoReply' });
+  if (!reply.ok) throw Object.assign(new Error(reply.error?.message ?? 'no details'), { name: reply.error?.name ?? 'Error' });
   return reply.result;
 }
 

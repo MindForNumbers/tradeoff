@@ -56,14 +56,15 @@ import {
   POPUP_PATH,
   SIGN_IN_ORIGIN,
   SIGN_IN_URL,
-  isBareRequest,
-  parseCredential,
-  parseDecisionRecord,
+  checkBareRequest,
+  checkCredential,
+  checkDecisionRecord,
+  checkPauseRequest,
+  checkRunPayload,
+  checkSignal,
+  checkToneRequest,
+  formatRejection,
   parseEngineAccountStatus,
-  parsePauseRequest,
-  parseRunPayload,
-  parseSignal,
-  parseToneRequest,
   serializeError,
 } from './messages.js';
 import { siteKey } from './engineStatus.js';
@@ -418,54 +419,84 @@ async function handlePauseSite({ paused }) {
 
 /* ---------- routing ---------- */
 
+/** What kind of extension context sent a message (for rejection logs: no URLs or ids). */
+export function describeSender(sender) {
+  if (fromOverlay(sender)) return 'the overlay';
+  if (fromPopup(sender)) return 'the popup';
+  if (!sender.tab && sender.url === offscreenUrl) return 'the offscreen document';
+  if (fromContentScript(sender)) return 'a content script';
+  if (sender.tab && String(sender.url ?? '').startsWith(extensionOrigin)) return 'an extension page in a tab';
+  return 'an unknown context';
+}
+
+const wrongSender = (expected, sender) => ({
+  reject: { field: 'sender', reason: `expected ${expected}, got ${describeSender(sender)}` },
+});
+// A check*() result: forward or handle its clean value, or reject with its field and reason.
+const orReject = (result, onPass) => (result.ok ? onPass(result.value) : { reject: result });
+
 /**
- * Each route checks who sent the message and returns either
- *   { forward: message }   to send to the offscreen document, or
- *   { handle: () => Promise<result> } to answer here,
- * or null to reject it.
+ * Each route checks who sent the message and returns one of
+ *   { forward: message }                to send to the offscreen document
+ *   { handle: () => Promise<result> }   to answer here
+ *   { reject: { field, reason } }       which check failed (logged; values are never logged)
  */
 const ROUTES = {
   [MSG_WARM]: (message, sender) =>
-    fromContentScript(sender) ? { forward: { type: MSG_WARM, meta: { from: pageHost(sender) } } } : null,
-  [MSG_RUN]: (message, sender) => {
-    if (!fromOverlay(sender)) return null;
-    const payload = parseRunPayload(message.payload);
-    return payload ? { forward: { type: MSG_RUN, payload } } : null;
-  },
-  [MSG_CONTEXT]: (message, sender) => (fromOverlay(sender) ? { forward: { type: MSG_CONTEXT } } : null),
+    fromContentScript(sender)
+      ? { forward: { type: MSG_WARM, meta: { from: pageHost(sender) } } }
+      : wrongSender('a content script', sender),
+  [MSG_RUN]: (message, sender) =>
+    fromOverlay(sender)
+      ? orReject(checkRunPayload(message.payload), (payload) => ({ forward: { type: MSG_RUN, payload } }))
+      : wrongSender('the overlay', sender),
+  [MSG_CONTEXT]: (message, sender) =>
+    fromOverlay(sender) ? { forward: { type: MSG_CONTEXT } } : wrongSender('the overlay', sender),
   [MSG_SIGN_OUT]: (message, sender) =>
-    fromOverlay(sender) || fromPopup(sender) ? { forward: { type: MSG_SIGN_OUT } } : null,
-  [MSG_SIGN_IN]: (message, sender) => (fromOverlay(sender) || fromPopup(sender) ? { handle: openSignInWindow } : null),
+    fromOverlay(sender) || fromPopup(sender) ? { forward: { type: MSG_SIGN_OUT } } : wrongSender('the overlay or popup', sender),
+  [MSG_SIGN_IN]: (message, sender) =>
+    fromOverlay(sender) || fromPopup(sender) ? { handle: openSignInWindow } : wrongSender('the overlay or popup', sender),
   [MSG_STATUS]: (message, sender) =>
-    fromPopup(sender) && isBareRequest(message, MSG_STATUS) ? { handle: handleStatus } : null,
-  [MSG_SET_TONE]: (message, sender) => {
-    if (!fromPopup(sender)) return null;
-    const request = parseToneRequest(message);
-    return request ? { forward: { type: MSG_SET_TONE, ...request } } : null;
-  },
-  [MSG_PAUSE_SITE]: (message, sender) => {
-    if (!fromPopup(sender)) return null;
-    const request = parsePauseRequest(message);
-    return request ? { handle: () => handlePauseSite(request) } : null;
-  },
-  [MSG_DECISION]: (message, sender) => {
-    if (!fromOverlay(sender)) return null;
-    const payload = parseDecisionRecord(message.payload);
-    return payload ? { forward: { type: MSG_DECISION, payload } } : null;
-  },
+    fromPopup(sender)
+      ? orReject(checkBareRequest(message, MSG_STATUS), () => ({ handle: handleStatus }))
+      : wrongSender('the popup', sender),
+  [MSG_SET_TONE]: (message, sender) =>
+    fromPopup(sender)
+      ? orReject(checkToneRequest(message), (request) => ({ forward: { type: MSG_SET_TONE, ...request } }))
+      : wrongSender('the popup', sender),
+  [MSG_PAUSE_SITE]: (message, sender) =>
+    fromPopup(sender)
+      ? orReject(checkPauseRequest(message), (request) => ({ handle: () => handlePauseSite(request) }))
+      : wrongSender('the popup', sender),
+  [MSG_DECISION]: (message, sender) =>
+    fromOverlay(sender)
+      ? orReject(checkDecisionRecord(message.payload), (payload) => ({ forward: { type: MSG_DECISION, payload } }))
+      : wrongSender('the overlay', sender),
   [MSG_SIGNAL]: (message, sender) => {
-    if (!fromContentScript(sender)) return null;
+    if (!fromContentScript(sender)) return wrongSender('a content script', sender);
     const tabId = senderTabId(sender);
+    if (tabId === null) return { reject: { field: 'sender.tab', reason: 'no tab id' } };
     const page = storePage(sender);
-    const signal = parseSignal(message);
-    return tabId !== null && page && signal ? { handle: () => handleSignal(tabId, page, signal) } : null;
+    if (!page) return { reject: { field: 'sender.url', reason: 'not a supported store page' } };
+    return orReject(checkSignal(message), (signal) => ({ handle: () => handleSignal(tabId, page, signal) }));
   },
   [MSG_IMPULSE]: (message, sender) => {
-    if (!fromOverlay(sender)) return null;
+    if (!fromOverlay(sender)) return wrongSender('the overlay', sender);
     const tabId = senderTabId(sender);
-    return tabId !== null ? { handle: () => handleImpulse(tabId) } : null;
+    return tabId !== null ? { handle: () => handleImpulse(tabId) } : { reject: { field: 'sender.tab', reason: 'no tab id' } };
   },
 };
+
+/** Picks the route's action. Never throws: a check that throws becomes a rejection. */
+export function routeMessage(message, sender) {
+  const route = Object.hasOwn(ROUTES, message.type) ? ROUTES[message.type] : null;
+  if (!route) return { reject: { field: 'type', reason: 'not a message the background handles' } };
+  try {
+    return route(message, sender);
+  } catch (err) {
+    return { reject: { field: 'check', reason: `a check threw ${String(err?.name ?? 'Error').slice(0, 60)}` } };
+  }
+}
 
 function reply(sendResponse, work, type) {
   work
@@ -482,19 +513,19 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (!fromOurExtension(sender)) return false;
   if (message === null || typeof message !== 'object' || Array.isArray(message)) return false;
   if (message.target === OFFSCREEN_TARGET) return false; // meant for the offscreen document
+  // Broadcasts between other extension pages (e.g. auth-changed) aren't for the background.
+  if (typeof message.type !== 'string' || !Object.hasOwn(ROUTES, message.type)) return false;
 
-  const route = Object.hasOwn(ROUTES, message.type) ? ROUTES[message.type] : null;
-  if (!route) return false;
-
-  const action = route(message, sender);
-  if (!action) {
-    console.warn(`${LOG} rejected ${message.type}: unexpected sender or payload`, { url: sender.url });
-    sendResponse({ ok: false, error: { name: 'InvalidMessage', message: `Rejected ${message.type}` } });
+  const action = routeMessage(message, sender);
+  if (action.reject) {
+    const { field, reason } = action.reject;
+    console.warn(`${LOG} rejected ${message.type} (${field}: ${reason})`);
+    sendResponse({ ok: false, error: { name: 'InvalidMessage', message: `Rejected ${message.type} (${field}: ${reason})` } });
     return false;
   }
 
   const work = action.handle
-    ? action.handle().then((result) => ({ ok: true, result }))
+    ? Promise.resolve().then(action.handle).then((result) => ({ ok: true, result }))
     : sendToOffscreen(action.forward);
   return reply(sendResponse, work, message.type);
 });
@@ -509,18 +540,20 @@ const fromSignInPage = (sender) =>
 
 chrome.runtime.onMessageExternal.addListener((message, sender, sendResponse) => {
   if (!fromSignInPage(sender)) {
-    console.warn(`${LOG} rejected an external message from an unexpected sender`, { origin: sender.origin });
+    console.warn(`${LOG} rejected an external message (sender: not the hosted sign-in page)`);
     return false;
   }
   if (message === null || typeof message !== 'object' || message.type !== MSG_CREDENTIAL) {
     sendResponse({ ok: false, error: { name: 'InvalidMessage', message: 'Unexpected message' } });
     return false;
   }
-  const credential = parseCredential(message);
-  if (!credential) {
+  const checked = checkCredential(message);
+  if (!checked.ok) {
+    console.warn(`${LOG} rejected ${MSG_CREDENTIAL} (${formatRejection(checked)})`);
     sendResponse({ ok: false, error: { name: 'InvalidMessage', message: 'Invalid credential' } });
     return false;
   }
+  const credential = checked.value;
 
   const work = sendToOffscreen({ type: MSG_CREDENTIAL, ...credential }).then(async (result) => {
     if (result?.ok) await closeSignInWindow(sender).catch(() => {});

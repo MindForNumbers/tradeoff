@@ -26,14 +26,20 @@ const CSS = `
     flex: none; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 999px;
     background: rgba(16, 185, 129, 0.15); color: #6ee7b7;
   }
+  .info .check { background: rgba(251, 191, 36, 0.15); color: #fcd34d; }
   .text { min-width: 0; }
   .title { font-weight: 600; overflow-wrap: anywhere; }
   .sub { color: #a1a1aa; font-size: 12px; margin-top: 2px; }
-  button {
+  .dismiss {
     flex: none; margin-left: 4px; width: 28px; height: 28px; border: 0; border-radius: 8px;
     background: transparent; color: #a1a1aa; font-size: 18px; line-height: 1; cursor: pointer;
   }
-  button:hover { background: rgba(255, 255, 255, 0.08); color: #fafafa; }
+  .dismiss:hover { background: rgba(255, 255, 255, 0.08); color: #fafafa; }
+  .action {
+    flex: none; border: 0; border-radius: 10px; padding: 7px 12px; cursor: pointer;
+    background: #fafafa; color: #18181b; font: 600 13px/1 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  .action:hover { background: #e4e4e7; }
   button:focus-visible { outline: 2px solid #6ee7b7; outline-offset: 2px; }
   @keyframes in { from { opacity: 0; transform: translate(-50%, 8px); } }
   @media (prefers-reduced-motion: reduce) { .toast { animation: none; } }
@@ -46,8 +52,11 @@ export function hideSavedToast() {
   current = null;
 }
 
-/** Shows "Saved $249.99 toward Stocks" (or "Saved $249.99" without a goal). */
-export function showSavedToast({ total, goalName }) {
+/**
+ * Shows a toast: a title, a line below it, an optional action button and a dismiss button.
+ * Text is set with textContent only. Disappears after `showMs` unless hovered.
+ */
+function showToast({ title, sub, icon = '✓', tone = 'ok', actionLabel, onAction, showMs = SHOW_MS }) {
   hideSavedToast();
 
   const host = document.createElement('div');
@@ -58,39 +67,63 @@ export function showSavedToast({ total, goalName }) {
   style.textContent = CSS;
 
   const toast = document.createElement('div');
-  toast.className = 'toast';
+  toast.className = `toast ${tone}`;
   toast.setAttribute('role', 'status');
   toast.setAttribute('aria-live', 'polite');
 
   const check = document.createElement('span');
   check.className = 'check';
   check.setAttribute('aria-hidden', 'true');
-  check.textContent = '✓';
+  check.textContent = icon;
 
   const text = document.createElement('div');
   text.className = 'text';
-  const title = document.createElement('div');
-  title.className = 'title';
-  title.textContent = goalName ? `Saved ${formatPrice(total)} toward ${goalName}` : `Saved ${formatPrice(total)}`;
-  const sub = document.createElement('div');
-  sub.className = 'sub';
-  sub.textContent = 'Come back in 24 hours if you still want it.';
-  text.append(title, sub);
+  const titleEl = document.createElement('div');
+  titleEl.className = 'title';
+  titleEl.textContent = title;
+  const subEl = document.createElement('div');
+  subEl.className = 'sub';
+  subEl.textContent = sub;
+  text.append(titleEl, subEl);
+  toast.append(check, text);
+
+  if (actionLabel && onAction) {
+    const action = document.createElement('button');
+    action.type = 'button';
+    action.className = 'action';
+    action.textContent = actionLabel;
+    action.addEventListener('click', onAction);
+    toast.append(action);
+  }
 
   const dismiss = document.createElement('button');
   dismiss.type = 'button';
+  dismiss.className = 'dismiss';
   dismiss.setAttribute('aria-label', 'Dismiss');
   dismiss.textContent = '×';
   dismiss.addEventListener('click', hideSavedToast);
+  toast.append(dismiss);
 
-  toast.append(check, text, dismiss);
   root.append(style, toast);
   document.documentElement.append(host);
   current = host;
 
   const timer = setTimeout(() => {
     if (current === host) hideSavedToast();
-  }, SHOW_MS);
+  }, showMs);
   host.addEventListener('pointerenter', () => clearTimeout(timer), { once: true }); // keep it while hovered
   return host;
+}
+
+/** Shows "Saved $249.99 toward Stocks" (or "Saved $249.99" without a goal). */
+export function showSavedToast({ total, goalName }) {
+  return showToast({
+    title: goalName ? `Saved ${formatPrice(total)} toward ${goalName}` : `Saved ${formatPrice(total)}`,
+    sub: 'Come back in 24 hours if you still want it.',
+  });
+}
+
+/** For an old content script after an extension update. Uses no chrome.* APIs. */
+export function showNotice({ title, sub, actionLabel, onAction }) {
+  return showToast({ title, sub, actionLabel, onAction, icon: '↻', tone: 'info', showMs: 15_000 });
 }

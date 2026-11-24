@@ -1,0 +1,175 @@
+import assert from 'node:assert/strict';
+import { before, describe, it } from 'node:test';
+import { computeImpulseScore } from '../../src/lib/impulseScore.js';
+import { computeFacts } from '../../src/lib/opportunityMath.js';
+import { readOverlayInputs } from '../overlay/inputs.js';
+import { buildRunMessage } from '../overlay/useRealityCheck.js';
+import { ARRIVAL_VALUES } from './arrival.js';
+import { checkRunPayload, parseContext } from './messages.js';
+
+/*
+ * The real background listener with a stand-in `chrome`: can any real overlay run be
+ * rejected? And when something is rejected, does the log say which check failed?
+ */
+
+const ID = 'kcegoipihmgmfdcpflnlbafjcbgbkgnm';
+const ORIGIN = `chrome-extension://${ID}`;
+let listener;
+const forwarded = [];
+const warnings = [];
+
+before(async () => {
+  const store = () => {
+    const data = {};
+    return {
+      get: async (k) => (typeof k === 'string' ? { [k]: data[k] } : { ...data }),
+      set: async (o) => Object.assign(data, o),
+      remove: async () => {},
+    };
+  };
+  globalThis.chrome = {
+    runtime: {
+      id: ID,
+      getURL: (p) => `${ORIGIN}/${p}`,
+      getContexts: async () => [{ documentUrl: `${ORIGIN}/offscreen.html` }],
+      onMessage: { addListener: (fn) => { listener = fn; } },
+      onMessageExternal: { addListener: () => {} },
+      // The offscreen document: re-checks the run exactly as offscreen/main.js does.
+      sendMessage: async (message) => {
+        forwarded.push(message);
+        if (message.type !== 'tradeoff:run') return { ok: true, result: {} };
+        const again = checkRunPayload(message.payload);
+        return again.ok ? { ok: true, result: { route: 'cloud' } } : { ok: false, error: { name: 'InvalidMessage', message: again.field } };
+      },
+    },
+    offscreen: { createDocument: async () => {} },
+    storage: { session: store(), local: store(), onChanged: { addListener: () => {} } },
+    tabs: { onRemoved: { addListener: () => {} }, query: async () => [] },
+    management: { getSelf: async () => ({ installType: 'normal' }) },
+  };
+  const realWarn = console.warn;
+  console.warn = (...args) => warnings.push(args.join(' '));
+  await import('./background.js');
+  console.warn = realWarn;
+  globalThis.__restoreWarn = realWarn;
+});
+
+const overlaySender = { id: ID, url: `${ORIGIN}/overlay.html?total=1`, tab: { id: 7 }, frameId: 3 };
+const contentSender = { id: ID, url: 'https://www.amazon.com/gp/cart/view.html', tab: { id: 7 }, frameId: 0 };
+const popupSender = { id: ID, url: `${ORIGIN}/popup.html` };
+
+/** Sends through the real listener; resolves with the reply and the warnings it logged. */
+function send(message, sender) {
+  const start = warnings.length;
+  const realWarn = console.warn;
+  console.warn = (...args) => warnings.push(args.join(' '));
+  return new Promise((resolve) => {
+    let sync = true;
+    const handled = listener(message, sender, (reply) => resolve({ reply, logged: warnings.slice(start), sync }));
+    sync = false;
+    if (handled === false && !sync) resolve({ reply: undefined, logged: warnings.slice(start) });
+  }).finally(() => {
+    console.warn = realWarn;
+  });
+}
+
+/* ---------- what real checkouts produce ---------- */
+
+const query = (o) => `?${new URLSearchParams(o)}`;
+const ITEMS = {
+  normal: 'Aurora Wireless Earbuds',
+  'several items': 'Aurora Wireless Earbuds + 12 more',
+  'very long Amazon title': 'Sony WH-1000XM5 Wireless Industry Leading Noise Canceling Headphones '.repeat(80),
+  'emoji everywhere': '🎧'.repeat(400),
+  'right-to-left': 'سماعات لاسلكية مع إلغاء الضوضاء'.repeat(10),
+  'line breaks and tabs': 'Earbuds\n\n\tCase\r\nCharger',
+  'markup characters': '<b>Earbuds</b> {limited} `edition`',
+  'zero-width and NBSP': 'Ear​buds Pro‍',
+  'only symbols': '{}<>`',
+  empty: '',
+};
+const TOTALS = ['249.99', '0.01', '1249.5', '99999.99', '1000000'];
+const GOAL_NAMES = ['Trip', `${'🏝️'.repeat(70)}`.slice(0, 200), 'x'.repeat(200), 'Car "fund" {2027}'];
+const realReasons = computeImpulseScore({
+  arrival: { ad: true, social: true }, localHour: 1, secondsToCheckout: 119, tabSwitches: 1000, sinceSavedMs: 3600e3,
+}).reasons;
+
+function realRun({ item = ITEMS.normal, total = '249.99', store = 'amazon.com', arrivedVia = 'social media', goalName = 'Trip', monthlySavings = 500, assessment = null }) {
+  const inputs = readOverlayInputs(query({ total, store, item, arrivedVia, parentOrigin: 'https://www.amazon.com' }));
+  const ctx = parseContext({
+    signedIn: true, user: { displayName: 'Ana' }, monthlySavings, monthlySavingsIsDefault: false,
+    goals: [{ id: 'g1', goalName, goalTarget: 1e9, goalCurrent: 0 }],
+  });
+  const goal = ctx.goals[0];
+  const facts = computeFacts({ cartTotal: inputs.total, goal, monthlySavings: ctx.monthlySavings });
+  return buildRunMessage({ facts, goal, monthlySavings: ctx.monthlySavings, store: inputs.store, item: inputs.item, arrivedVia: inputs.arrivedVia, assessment });
+}
+
+describe('no real overlay run is rejected', () => {
+  it('real impulse reasons fit (including the longest labels)', () => {
+    assert.ok(realReasons.some((r) => r.label.startsWith('Reached checkout in 1 min 59 s')), JSON.stringify(realReasons));
+  });
+
+  const cases = [
+    ...Object.entries(ITEMS).map(([name, item]) => [`item: ${name}`, { item }]),
+    ...TOTALS.map((total) => [`Amazon total ${total}`, { total }]),
+    ...GOAL_NAMES.map((goalName, i) => [`goal name ${i + 1}`, { goalName }]),
+    ...ARRIVAL_VALUES.map((arrivedVia) => [`arrived via ${arrivedVia}`, { arrivedVia }]),
+    ['arrived via an unknown value', { arrivedVia: 'carrier pigeon' }],
+    ['very long store name', { store: 'Store '.repeat(100) }],
+    ['impulse score unavailable', { assessment: null }],
+    ['high score with the most reasons', { assessment: { score: 100, level: 'high', reasons: realReasons } }],
+    ['lowest monthly savings', { monthlySavings: 0.01 }],
+    ['highest monthly savings', { monthlySavings: 1e9 }],
+  ];
+  for (const [name, input] of cases) {
+    it(name, async () => {
+      const message = realRun(input);
+      const { reply, logged } = await send(message, overlaySender);
+      assert.deepEqual(logged, [], 'nothing rejected');
+      assert.equal(reply?.ok, true, JSON.stringify(reply));
+      assert.ok(!('tone' in forwarded.at(-1).payload), 'the tone override is added in the offscreen document, after the checks');
+    });
+  }
+
+  it('a reopened overlay sends the same run again, and it is accepted again', async () => {
+    const a = await send(realRun({}), overlaySender);
+    const b = await send(realRun({}), overlaySender);
+    assert.equal(a.reply.ok && b.reply.ok, true);
+  });
+});
+
+describe('rejections say which check failed', () => {
+  it('a run from a content script: the sender check, by kind only', async () => {
+    const { reply, logged } = await send(realRun({}), contentSender);
+    assert.equal(reply.ok, false);
+    assert.match(reply.error.message, /^Rejected tradeoff:run \(sender: expected the overlay, got a content script\)$/);
+    assert.equal(logged.length, 1);
+    assert.ok(!logged[0].includes('amazon.com/gp/cart'), 'no URLs in the log');
+  });
+
+  it('a bad payload: the field and the reason, without the value', async () => {
+    const message = realRun({});
+    message.payload.privateContext.itemCategory = 'secret item '.repeat(30);
+    const { reply, logged } = await send(message, overlaySender);
+    assert.match(reply.error.message, /privateContext\.itemCategory: expected text of at most 200 characters, got text of 360 characters/);
+    assert.ok(!logged[0].includes('secret item'));
+  });
+
+  it('popup messages from a tab, and extra fields', async () => {
+    const fromTab = await send({ type: 'tradeoff:status' }, { id: ID, url: `${ORIGIN}/popup.html`, tab: { id: 1 } });
+    assert.match(fromTab.reply.error.message, /sender: expected the popup, got an extension page in a tab/);
+    const extra = await send({ type: 'tradeoff:status', tabId: 2 }, popupSender);
+    assert.match(extra.reply.error.message, /tabId: unexpected field/);
+  });
+
+  it('signals from a page TradeOff does not support', async () => {
+    const { reply } = await send({ type: 'tradeoff:signal', signal: 'hidden' }, { ...contentSender, url: 'https://www.amazon.co.uk/cart' });
+    assert.match(reply.error.message, /sender\.url: not a supported store page/);
+  });
+
+  it('every handled message gets a reply; others are left alone', async () => {
+    const { reply } = await send({ type: 'tradeoff:auth-changed' }, { id: ID, url: `${ORIGIN}/offscreen.html` });
+    assert.equal(reply, undefined, 'broadcasts are not answered by the background');
+  });
+});

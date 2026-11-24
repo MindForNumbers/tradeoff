@@ -139,6 +139,9 @@ import {
     return deviceInitPromise;
   }
 
+  /** True for this module's own timeouts (an expected, normal fallback, not a failure). */
+  export const isTimeout = (err) => err?.name === 'TimeoutError';
+
   /** True if an error looks like Chrome refusing to start the model without a user gesture. */
   export function isUserActivationError(err) {
     for (let e = err, depth = 0; e && depth < 4; e = e.cause, depth += 1) {
@@ -157,6 +160,7 @@ import {
    *   { ok: true, ms }                                   Nano answered the throwaway prompt
    *   { ok: false, reason: 'not-available', status }     availability was not 'available'
    *   { ok: false, reason: 'busy' }                      another Nano generation is still running
+   *   { ok: false, reason: 'timeout', error, ms }               still loading after the setup timeout
    *   { ok: false, reason: 'needs-user-activation', error, ms }
    *   { ok: false, reason: 'error', error, ms }
    */
@@ -187,7 +191,7 @@ import {
           preloadPromise = null; // allow a retry, e.g. after a user gesture
           return {
             ok: false,
-            reason: isUserActivationError(err) ? 'needs-user-activation' : 'error',
+            reason: isTimeout(err) ? 'timeout' : isUserActivationError(err) ? 'needs-user-activation' : 'error',
             error: String(err?.message ?? err),
             ms: elapsed(start),
           };
@@ -204,7 +208,10 @@ import {
   function withTimeout(promise, ms, label) {
     let timer;
     const timeout = new Promise((_, reject) => {
-      timer = setTimeout(() => reject(new Error(`${label} took longer than ${ms / 1000}s`)), ms);
+      timer = setTimeout(
+        () => reject(Object.assign(new Error(`${label} took longer than ${ms / 1000}s`), { name: 'TimeoutError' })),
+        ms
+      );
     });
     return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
   }
@@ -360,7 +367,7 @@ import {
    *
    * The result's fallbackCode says why a run went to the cloud (null on-device):
    * 'forced' | 'disabled' | 'warming-up' | 'busy' | 'downloading' | 'not-downloaded' |
-   * 'unavailable' | 'unsupported' | 'failed'
+   * 'unavailable' | 'unsupported' | 'slow' (Nano took longer than ON_DEVICE_TIMEOUT_MS) | 'failed'
    */
   export async function runOpportunityCostEngine({
     goal,
@@ -429,9 +436,16 @@ import {
             model: elapsed(modelStart),
             total: elapsed(startedAt),
           });
-          console.warn('[engine] Gemini Nano failed, falling back to cloud:', err);
-          fallbackReason = `Gemini Nano failed (${err?.message ?? 'unknown error'}).`;
-          fallbackCode = 'failed';
+          if (isTimeout(err)) {
+            // Expected now and then (a long prompt, a busy device): not an error.
+            console.info(`[engine] Gemini Nano was slower than ${ON_DEVICE_TIMEOUT_MS / 1000} s; the cloud answers this time.`);
+            fallbackReason = `Gemini Nano took longer than ${ON_DEVICE_TIMEOUT_MS / 1000} s.`;
+            fallbackCode = 'slow';
+          } else {
+            console.warn('[engine] Gemini Nano failed, falling back to cloud:', err);
+            fallbackReason = `Gemini Nano failed (${err?.message ?? 'unknown error'}).`;
+            fallbackCode = 'failed';
+          }
         }
       } else {
         fallbackReason = STATUS_REASON[status] ?? `Gemini Nano is ${status}.`;

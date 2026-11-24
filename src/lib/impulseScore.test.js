@@ -45,10 +45,10 @@ describe('computeImpulseScore', () => {
 
   it('scores checkout speed: rushed under 60 s, quick under 120 s', () => {
     const rushed = computeImpulseScore({ ...neutral, secondsToCheckout: 38.4 });
-    assert.deepEqual(rushed.reasons, [{ id: 'speed', label: 'Checkout in 38 s', points: 30 }]);
+    assert.deepEqual(rushed.reasons, [{ id: 'speed', label: 'Reached checkout in 38 s', points: 30 }]);
     assert.equal(computeImpulseScore({ ...neutral, secondsToCheckout: 59.9 }).reasons[0].points, 30);
     const quick = computeImpulseScore({ ...neutral, secondsToCheckout: 90 });
-    assert.deepEqual(quick.reasons, [{ id: 'speed', label: 'Checkout in 1 min 30 s', points: 15 }]);
+    assert.deepEqual(quick.reasons, [{ id: 'speed', label: 'Reached checkout in 1 min 30 s', points: 15 }]);
     assert.deepEqual(computeImpulseScore({ ...neutral, secondsToCheckout: 120 }).reasons, []);
     assert.deepEqual(computeImpulseScore({ ...neutral, secondsToCheckout: -5 }).reasons, []);
     assert.deepEqual(computeImpulseScore({ ...neutral, secondsToCheckout: Number.NaN }).reasons, []);
@@ -81,7 +81,7 @@ describe('computeImpulseScore', () => {
       sinceSavedMs: HOUR,
     });
     assert.equal(r.score, 100);
-    assert.deepEqual(labels(r), ['Arrived from a social media ad', 'Checkout in 20 s', 'Back within 24 hours', 'Late night', 'Switched tabs 5 times']);
+    assert.deepEqual(labels(r), ['Arrived from a social media ad', 'Reached checkout in 20 s', 'Back within 24 hours', 'Late night', 'Switched tabs 5 times']);
     assert.equal(r.breakdown.reduce((s, l) => s + l.points, 0), 10 + 30 + 20 + 30 + 15 + 25);
   });
 

@@ -20,7 +20,7 @@ const highScoreRun = {
   privateContext: {
     impulseScore: 78,
     impulseLevel: 'high',
-    impulseReasons: ['Arrived from a social media ad', 'Checkout in 35 s', 'Late night'],
+    impulseReasons: ['Arrived from a social media ad', 'Reached checkout in 35 s', 'Late night'],
     itemCategory: 'Aurora Wireless Earbuds',
     store: 'Northwind Supply (demo)',
     arrivedVia: 'social media',

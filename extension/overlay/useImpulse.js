@@ -9,6 +9,7 @@ import { MSG_IMPULSE, parseImpulseAssessment } from '../src/messages.js';
 
 const LOG = '[TradeOff overlay]';
 const IMPULSE_TIMEOUT_MS = 4000;
+const RETRY_DELAY_MS = 300;
 
 /**
  * Returns { status: 'loading' } | { status: 'ready', assessment } | { status: 'unavailable' }.
@@ -26,8 +27,14 @@ export function useImpulse() {
 
     (async () => {
       try {
-        const reply = await Promise.race([chrome.runtime.sendMessage({ type: MSG_IMPULSE }), timeout]);
-        if (!reply?.ok) throw new Error(reply?.error?.message ?? 'No reply');
+        let reply = await Promise.race([chrome.runtime.sendMessage({ type: MSG_IMPULSE }), timeout]);
+        // No reply at all: the service worker was restarting. Ask once more.
+        if (reply === undefined) {
+          await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS));
+          reply = await Promise.race([chrome.runtime.sendMessage({ type: MSG_IMPULSE }), timeout]);
+        }
+        if (reply === undefined) throw new Error('the background sent no reply');
+        if (!reply.ok) throw new Error(reply.error?.message ?? 'the background sent an error without details');
         const assessment = parseImpulseAssessment(reply.result);
         if (!assessment) throw new Error('Unexpected impulse reply');
         if (assessment.debug) logBreakdown(assessment);

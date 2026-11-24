@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef } from 'react';
-import { computeFacts, fallbackMessage, money, sanitizeLabel } from '../../src/lib/opportunityMath.js';
-import { ARRIVAL, ARRIVAL_VALUES } from '../src/arrival.js';
+import { computeFacts, fallbackMessage, money } from '../../src/lib/opportunityMath.js';
 import { NANO_HELP_URL, cloudReason } from '../src/engineStatus.js';
-import { DASHBOARD_URL, MSG_CLOSE, MSG_DECISION, MSG_READY, PARAM } from '../src/messages.js';
+import { DASHBOARD_URL, MSG_CLOSE, MSG_DECISION, MSG_READY } from '../src/messages.js';
 import Logo from '../ui/Logo.jsx';
+import { readOverlayInputs } from './inputs.js';
 import { recordDecision } from './recordDecision.js';
 import { useImpulse, useSecondsLeft } from './useImpulse.js';
 import { useRealityCheck } from './useRealityCheck.js';
@@ -11,33 +11,9 @@ import { useSelectedGoal, useUserContext } from './useUserContext.js';
 
 /* ---------- inputs (read once from the iframe URL) ---------- */
 
-const params = new URLSearchParams(location.search);
-
-function readTotal(raw) {
-  const n = Number(raw);
-  return Number.isFinite(n) && n > 0 ? Math.round(n * 100) / 100 : null;
-}
-
-/** Only post to a real http(s) origin; anything else falls back to '*' (messages carry no data). */
-function readParentOrigin(raw) {
-  try {
-    const url = new URL(raw);
-    if ((url.protocol === 'http:' || url.protocol === 'https:') && url.origin === raw) return raw;
-  } catch {
-    // fall through
-  }
-  return '*';
-}
-
-const label = (raw, max) => (raw && raw.trim() ? sanitizeLabel(raw, max) : '');
-
-const TOTAL = readTotal(params.get(PARAM.total));
-const STORE = label(params.get(PARAM.store), 60);
-const ITEM = label(params.get(PARAM.item), 120);
-const ARRIVED_VIA = ARRIVAL_VALUES.includes(params.get(PARAM.arrivedVia))
-  ? params.get(PARAM.arrivedVia)
-  : ARRIVAL.direct;
-const PARENT_ORIGIN = readParentOrigin(params.get(PARAM.parentOrigin));
+const { total: TOTAL, store: STORE, item: ITEM, arrivedVia: ARRIVED_VIA, parentOrigin: PARENT_ORIGIN } = readOverlayInputs(
+  location.search
+);
 
 function post(message) {
   if (window.parent === window) return; // opened directly, not inside a store page

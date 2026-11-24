@@ -96,7 +96,53 @@ export const SIGN_IN_URL = `${SIGN_IN_ORIGIN}${SIGN_IN_PATH}`;
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const isText = (v, max) => typeof v === 'string' && v.length <= max;
 const isNumber = (v, min, max) => typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max;
-const isOptional = (check) => (v) => v === null || check(v);
+
+/* ---------- diagnosable validation ---------- */
+
+/**
+ * What a value is, for rejection logs: its type and size, never its content.
+ * e.g. 'missing', 'null', 'text of 312 characters', 'a number', 'NaN', 'a list of 9', 'an object'.
+ */
+export function describeValue(v) {
+  if (v === undefined) return 'missing';
+  if (v === null) return 'null';
+  if (typeof v === 'string') return `text of ${v.length} characters`;
+  if (typeof v === 'number') return Number.isFinite(v) ? 'a number' : 'NaN or infinite';
+  if (Array.isArray(v)) return `a list of ${v.length}`;
+  return typeof v === 'object' ? 'an object' : `a ${typeof v}`;
+}
+
+/**
+ * The result of a check*() validator:
+ *   { ok: true, value }                 a clean copy
+ *   { ok: false, field, reason }        the first check that failed: a field path such as
+ *                                       'privateContext.itemCategory' and why, without the value
+ */
+const pass = (value) => ({ ok: true, value });
+const fail = (field, reason) => ({ ok: false, field, reason });
+const unwrap = (result) => (result.ok ? result.value : null);
+
+/** Formats a failed check for logs and error replies: "field: reason". */
+export const formatRejection = (result) => `${result.field}: ${result.reason}`;
+
+// Each returns null when v passes, else why it failed (no values).
+const needObject = (v) => (isObject(v) ? null : `expected an object, got ${describeValue(v)}`);
+const needText = (v, max, min = 0) =>
+  typeof v === 'string' && v.length <= max && v.length >= min
+    ? null
+    : `expected text of ${min ? `${min} to ` : 'at most '}${max} characters, got ${describeValue(v)}`;
+const needNumber = (v, min, max) =>
+  isNumber(v, min, max) ? null : `expected a number from ${min} to ${max}, got ${describeValue(v)}${typeof v === 'number' && Number.isFinite(v) ? ' out of range' : ''}`;
+const needOneOf = (v, values) =>
+  values.includes(v) ? null : `expected one of ${values.join(', ')}, got ${typeof v === 'string' ? 'another value' : describeValue(v)}`;
+const needBoolean = (v) => (typeof v === 'boolean' ? null : `expected true or false, got ${describeValue(v)}`);
+const orNull = (reason, v) => (v === null ? null : reason);
+
+/** Runs [field, reason | null] pairs in order; returns the first failure, or null. */
+function firstFailure(checks) {
+  for (const [field, reason] of checks) if (reason) return fail(field, reason);
+  return null;
+}
 
 /* ---------- impulse score (private: on-device only) ---------- */
 
@@ -113,54 +159,75 @@ const isReasonLabels = (v) =>
  * fields, or null if anything is missing, the wrong type or out of range.
  */
 export function parseRunPayload(payload) {
-  if (!isObject(payload)) return null;
-  const { goal, cartTotal, monthlySavings, privateContext } = payload;
-  if (
-    !isObject(goal) ||
-    !isText(goal.goalName, 200) ||
-    !isNumber(goal.goalTarget, 0, 1e9) ||
-    !isNumber(goal.goalCurrent, 0, 1e9) ||
-    !isNumber(cartTotal, 0.01, 1e9) ||
-    !isNumber(monthlySavings, 0.01, 1e9) ||
-    !isObject(privateContext) ||
-    !isOptional((v) => isNumber(v, 0, 100))(privateContext.impulseScore) ||
-    !isText(privateContext.itemCategory, 200) ||
-    !isText(privateContext.store, 200) ||
-    !isText(privateContext.arrivedVia, 100)
-  ) {
-    return null;
-  }
+  return unwrap(checkRunPayload(payload));
+}
+
+/** parseRunPayload() with the reason: { ok: true, value } | { ok: false, field, reason }. */
+export function checkRunPayload(payload) {
+  if (!isObject(payload)) return fail('payload', needObject(payload));
+  const { goal, cartTotal, monthlySavings, privateContext: ctx } = payload;
+  const shape = firstFailure([
+    ['goal', needObject(goal)],
+    ['privateContext', needObject(ctx)],
+  ]);
+  if (shape) return shape;
   // Added in step 3.6, so optional: the level and reasons behind the impulse score.
-  const impulseLevel = privateContext.impulseLevel ?? null;
-  const impulseReasons = privateContext.impulseReasons ?? [];
-  if (
-    !(impulseLevel === null || IMPULSE_LEVEL_VALUES.includes(impulseLevel)) ||
-    !isReasonLabels(impulseReasons) ||
-    (privateContext.impulseScore === null && (impulseLevel !== null || impulseReasons.length > 0))
-  ) {
-    return null;
-  }
-  return {
+  const impulseLevel = ctx.impulseLevel ?? null;
+  const impulseReasons = ctx.impulseReasons ?? [];
+  const failed = firstFailure([
+    ['goal.goalName', needText(goal.goalName, 200)],
+    ['goal.goalTarget', needNumber(goal.goalTarget, 0, 1e9)],
+    ['goal.goalCurrent', needNumber(goal.goalCurrent, 0, 1e9)],
+    ['cartTotal', needNumber(cartTotal, 0.01, 1e9)],
+    ['monthlySavings', needNumber(monthlySavings, 0.01, 1e9)],
+    ['privateContext.impulseScore', orNull(needNumber(ctx.impulseScore, 0, 100), ctx.impulseScore)],
+    ['privateContext.itemCategory', needText(ctx.itemCategory, 200)],
+    ['privateContext.store', needText(ctx.store, 200)],
+    ['privateContext.arrivedVia', needText(ctx.arrivedVia, 100)],
+    ['privateContext.impulseLevel', orNull(needOneOf(impulseLevel, IMPULSE_LEVEL_VALUES), impulseLevel)],
+    [
+      'privateContext.impulseReasons',
+      isReasonLabels(impulseReasons)
+        ? null
+        : `expected up to ${MAX_REASONS} labels of 1 to ${REASON_MAX_LENGTH} characters, got ${describeValue(impulseReasons)}` +
+          (Array.isArray(impulseReasons) ? ` (lengths ${impulseReasons.map((r) => (typeof r === 'string' ? r.length : describeValue(r))).join(', ')})` : ''),
+    ],
+    [
+      'privateContext.impulseScore',
+      ctx.impulseScore === null && (impulseLevel !== null || impulseReasons.length > 0)
+        ? 'no score, but a level or reasons were sent'
+        : null,
+    ],
+  ]);
+  if (failed) return failed;
+  return pass({
     goal: { goalName: goal.goalName, goalTarget: goal.goalTarget, goalCurrent: goal.goalCurrent },
     cartTotal,
     monthlySavings,
     privateContext: {
-      impulseScore: privateContext.impulseScore,
+      impulseScore: ctx.impulseScore,
       impulseLevel,
       impulseReasons: [...impulseReasons],
-      itemCategory: privateContext.itemCategory,
-      store: privateContext.store,
-      arrivedVia: privateContext.arrivedVia,
+      itemCategory: ctx.itemCategory,
+      store: ctx.store,
+      arrivedVia: ctx.arrivedVia,
     },
-  };
+  });
 }
 
 /** Validates a tradeoff:credential message. Returns { idToken } or null. */
 export function parseCredential(message) {
-  if (!isObject(message) || !isText(message.idToken, 8192) || message.idToken.length < 20) return null;
-  // A Google ID token is a JWT: three base64url parts.
-  if (!/^[\w-]+\.[\w-]+\.[\w-]+$/.test(message.idToken)) return null;
-  return { idToken: message.idToken };
+  return unwrap(checkCredential(message));
+}
+
+export function checkCredential(message) {
+  if (!isObject(message)) return fail('message', needObject(message));
+  const failed = firstFailure([
+    ['idToken', needText(message.idToken, 8192, 20)],
+    // A Google ID token is a JWT: three base64url parts.
+    ['idToken', /^[\w-]+\.[\w-]+\.[\w-]+$/.test(message.idToken) ? null : 'not a JWT (three base64url parts)'],
+  ]);
+  return failed ?? pass({ idToken: message.idToken });
 }
 
 /**
@@ -225,25 +292,34 @@ export const AI_ROUTES = ['on-device', 'cloud'];
  * goalId, goalName, daysDelayed and percentOfRemaining are null when the user has no goal.
  */
 export function parseDecisionRecord(payload) {
-  if (!isObject(payload)) return null;
+  return unwrap(checkDecisionRecord(payload));
+}
+
+export function checkDecisionRecord(payload) {
+  if (!isObject(payload)) return fail('payload', needObject(payload));
   const p = payload;
-  if (
-    !RECORDED_DECISIONS.includes(p.decision) ||
-    !isNumber(p.amount, 0.01, 1e9) ||
-    !isOptional((v) => isText(v, 200) && v.length > 0)(p.goalId) ||
-    !isOptional((v) => isText(v, 200))(p.goalName) ||
-    !isText(p.store, 200) ||
-    !isText(p.itemName, 200) ||
-    !RECORDED_ROUTES.includes(p.route) ||
-    typeof p.validated !== 'boolean' ||
-    (p.validated && !AI_ROUTES.includes(p.route)) || // only an AI answer can be validated
-    !isOptional((v) => Number.isInteger(v) && v >= 0 && v <= 1e6)(p.daysDelayed) ||
-    !isOptional((v) => isNumber(v, 0, 1e6))(p.percentOfRemaining) ||
-    (p.goalId === null) !== (p.goalName === null)
-  ) {
-    return null;
-  }
-  return {
+  const failed = firstFailure([
+    ['decision', needOneOf(p.decision, RECORDED_DECISIONS)],
+    ['amount', needNumber(p.amount, 0.01, 1e9)],
+    ['goalId', orNull(needText(p.goalId, 200, 1), p.goalId)],
+    ['goalName', orNull(needText(p.goalName, 200), p.goalName)],
+    ['store', needText(p.store, 200)],
+    ['itemName', needText(p.itemName, 200)],
+    ['route', needOneOf(p.route, RECORDED_ROUTES)],
+    ['validated', needBoolean(p.validated)],
+    // only an AI answer can be validated
+    ['validated', p.validated && !AI_ROUTES.includes(p.route) ? 'true, but the route is not an AI route' : null],
+    [
+      'daysDelayed',
+      p.daysDelayed === null || (Number.isInteger(p.daysDelayed) && p.daysDelayed >= 0 && p.daysDelayed <= 1e6)
+        ? null
+        : `expected a whole number from 0 to 1000000, got ${describeValue(p.daysDelayed)}`,
+    ],
+    ['percentOfRemaining', orNull(needNumber(p.percentOfRemaining, 0, 1e6), p.percentOfRemaining)],
+    ['goalId', (p.goalId === null) !== (p.goalName === null) ? 'goalId and goalName must both be set or both be null' : null],
+  ]);
+  if (failed) return failed;
+  return pass({
     decision: p.decision,
     amount: p.amount,
     goalId: p.goalId,
@@ -254,7 +330,7 @@ export function parseDecisionRecord(payload) {
     validated: p.validated,
     daysDelayed: p.daysDelayed,
     percentOfRemaining: p.percentOfRemaining,
-  };
+  });
 }
 
 /* ---------- impulse signals and Boss Mechanics ---------- */
@@ -270,18 +346,33 @@ export const SIGNALS = ['page', 'checkout', 'hidden', 'saved'];
  *   { signal: 'saved' }                            "Save for 24 hours" on the current checkout
  */
 export function parseSignal(message) {
-  if (!isObject(message) || !SIGNALS.includes(message.signal)) return null;
+  return unwrap(checkSignal(message));
+}
+
+export function checkSignal(message) {
+  if (!isObject(message)) return fail('message', needObject(message));
+  const bad = needOneOf(message.signal, SIGNALS);
+  if (bad) return fail('signal', bad);
   const { signal } = message;
   if (signal === 'page') {
     const a = message.arrival;
-    if (!isObject(a) || typeof a.ad !== 'boolean' || typeof a.social !== 'boolean') return null;
-    return { signal, arrival: { ad: a.ad, social: a.social } };
+    return (
+      firstFailure([
+        ['arrival', needObject(a)],
+        ['arrival.ad', isObject(a) ? needBoolean(a.ad) : null],
+        ['arrival.social', isObject(a) ? needBoolean(a.social) : null],
+      ]) ?? pass({ signal, arrival: { ad: a.ad, social: a.social } })
+    );
   }
   if (signal === 'checkout') {
-    if (!isNumber(message.total, 0.01, 1e9) || !isText(message.item, 300)) return null;
-    return { signal, total: message.total, item: message.item };
+    return (
+      firstFailure([
+        ['total', needNumber(message.total, 0.01, 1e9)],
+        ['item', needText(message.item, 300)],
+      ]) ?? pass({ signal, total: message.total, item: message.item })
+    );
   }
-  return { signal };
+  return pass({ signal });
 }
 
 /**
@@ -342,6 +433,7 @@ export const FALLBACK_CODES = [
   'not-downloaded',
   'unavailable',
   'unsupported',
+  'slow',
   'failed',
 ];
 
@@ -354,19 +446,36 @@ export const CLOUD_STATES = ['available', 'offline'];
 
 /** True if `message` is { type } and nothing else (tradeoff:status takes no fields). */
 export function isBareRequest(message, type) {
-  return isObject(message) && message.type === type && Object.keys(message).every((k) => k === 'type');
+  return checkBareRequest(message, type).ok;
+}
+
+export function checkBareRequest(message, type) {
+  if (!isObject(message)) return fail('message', needObject(message));
+  if (message.type !== type) return fail('type', `expected ${type}`);
+  const extra = Object.keys(message).filter((k) => k !== 'type');
+  return extra.length ? fail(extra[0], 'unexpected field (this message takes none)') : pass({ type });
 }
 
 /** Validates a tradeoff:set-tone message. Returns { tone } or null. */
 export function parseToneRequest(message) {
-  if (!isObject(message) || !TONES.includes(message.tone)) return null;
-  return { tone: message.tone };
+  return unwrap(checkToneRequest(message));
+}
+
+export function checkToneRequest(message) {
+  if (!isObject(message)) return fail('message', needObject(message));
+  const bad = needOneOf(message.tone, TONES);
+  return bad ? fail('tone', bad) : pass({ tone: message.tone });
 }
 
 /** Validates a tradeoff:pause-site message. Returns { paused } or null. */
 export function parsePauseRequest(message) {
-  if (!isObject(message) || typeof message.paused !== 'boolean') return null;
-  return { paused: message.paused };
+  return unwrap(checkPauseRequest(message));
+}
+
+export function checkPauseRequest(message) {
+  if (!isObject(message)) return fail('message', needObject(message));
+  const bad = needBoolean(message.paused);
+  return bad ? fail('paused', bad) : pass({ paused: message.paused });
 }
 
 const isCount = (v) => Number.isInteger(v) && v >= 0 && v <= 1e7;

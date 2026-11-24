@@ -28,7 +28,14 @@ const FRAME_STYLE = [
   .map((rule) => `${rule} !important`)
   .join('; ');
 
-const extensionOrigin = () => chrome.runtime.getURL('').replace(/\/$/, '');
+/** This extension's origin, or null once the extension was reloaded (getURL then throws). */
+function extensionOrigin() {
+  try {
+    return chrome.runtime.getURL('').replace(/\/$/, '');
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Shows overlay.html in a full-viewport iframe and relays its messages.
@@ -43,11 +50,12 @@ export function createOverlay({ onDecision, onFailed }) {
   let restoreFocusTo = null;
   let restoreOverflow = null;
   let readyTimer = null;
+  const origin = extensionOrigin(); // worked out now: a stale script can't call chrome.* later
 
   function onMessage(event) {
     // Only trust messages from our own iframe, served from this extension.
     if (!frame || event.source !== frame.contentWindow) return;
-    if (event.origin !== extensionOrigin()) return;
+    if (!origin || event.origin !== origin) return;
     const data = event.data;
     if (!data || typeof data !== 'object') return;
 

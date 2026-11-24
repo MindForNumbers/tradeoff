@@ -62,7 +62,8 @@ const CLOUD_REASON_COPY = {
   'not-downloaded': 'Gemini Nano isn’t downloaded in Chrome yet, so the cloud answered.',
   unavailable: 'This device can’t run Gemini Nano, so the cloud answered.',
   unsupported: 'This Chrome has no built-in AI, so the cloud answered.',
-  failed: 'Gemini Nano didn’t answer in time, so the cloud did.',
+  slow: 'Gemini Nano took a little long, so the cloud answered this time.',
+  failed: 'Gemini Nano ran into a problem, so the cloud answered.',
 };
 
 /** { text, help } for a cloud answer's fallbackCode. help: link to NANO_HELP_URL. */

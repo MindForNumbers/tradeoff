@@ -36,10 +36,11 @@ import {
   MSG_STATUS,
   MSG_WARM,
   OFFSCREEN_TARGET,
-  parseCredential,
-  parseDecisionRecord,
-  parseRunPayload,
-  parseToneRequest,
+  checkCredential,
+  checkDecisionRecord,
+  checkRunPayload,
+  checkToneRequest,
+  formatRejection,
   serializeError,
 } from '../src/messages.js';
 import {
@@ -77,6 +78,9 @@ async function warm(meta) {
     console.info(`${LOG} warm-up skipped: Nano status is "${result.status}". Runs will use the cloud.`);
   } else if (result?.reason === 'busy') {
     console.info(`${LOG} warm-up skipped: another Nano generation is still running. Nano status: ${after}`);
+  } else if (result?.reason === 'timeout') {
+    // Normal on a slow device or a first load: runs use the cloud until Nano is ready.
+    console.info(`${LOG} warm-up still loading after ${result.ms} ms; runs use the cloud until Nano is ready.`);
   } else {
     console.warn(
       `${LOG} warm-up failed (${result?.reason ?? 'unknown'}) after ${Math.round(performance.now() - started)} ms:`,
@@ -146,10 +150,18 @@ function fromBackground(sender) {
   );
 }
 
+/** Validated again here (never trust the hop). On failure, logs which check failed and replies. */
+function checked(result, type, sendResponse) {
+  if (result.ok) return result.value;
+  console.warn(`${LOG} rejected ${type} (${formatRejection(result)})`);
+  sendResponse({ ok: false, error: { name: 'InvalidMessage', message: `Rejected ${type} (${formatRejection(result)})` } });
+  return null;
+}
+
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message === null || typeof message !== 'object' || message.target !== OFFSCREEN_TARGET) return false;
   if (!fromBackground(sender)) {
-    console.warn(`${LOG} ignored a message that did not come from the background`, { url: sender.url });
+    console.warn(`${LOG} ignored ${String(message.type).slice(0, 40)} (sender: not the background service worker)`);
     return false;
   }
 
@@ -157,40 +169,28 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.type === MSG_WARM) {
     work = warm(message.meta);
   } else if (message.type === MSG_RUN) {
-    const payload = parseRunPayload(message.payload); // validated again: never trust the hop
-    if (!payload) {
-      sendResponse({ ok: false, error: { name: 'InvalidMessage', message: 'Invalid run payload' } });
-      return false;
-    }
+    const payload = checked(checkRunPayload(message.payload), message.type, sendResponse);
+    if (!payload) return false;
     work = run(payload);
   } else if (message.type === MSG_CONTEXT) {
     work = loadContext();
   } else if (message.type === MSG_BOSS_CONFIG) {
     work = getBossConfig();
   } else if (message.type === MSG_DECISION) {
-    const record = parseDecisionRecord(message.payload); // validated again: never trust the hop
-    if (!record) {
-      sendResponse({ ok: false, error: { name: 'InvalidMessage', message: 'Invalid decision' } });
-      return false;
-    }
+    const record = checked(checkDecisionRecord(message.payload), message.type, sendResponse);
+    if (!record) return false;
     work = recordDecision(record);
   } else if (message.type === MSG_STATUS) {
     work = status(); // takes no fields; the background checked the popup's request
   } else if (message.type === MSG_SET_TONE) {
-    const request = parseToneRequest(message); // validated again: never trust the hop
-    if (!request) {
-      sendResponse({ ok: false, error: { name: 'InvalidMessage', message: 'Invalid tone' } });
-      return false;
-    }
+    const request = checked(checkToneRequest(message), message.type, sendResponse);
+    if (!request) return false;
     work = saveUserTone(request.tone);
   } else if (message.type === MSG_SIGN_OUT) {
     work = signOutUser();
   } else if (message.type === MSG_CREDENTIAL) {
-    const credential = parseCredential(message); // validated again: never trust the hop
-    if (!credential) {
-      sendResponse({ ok: false, error: { name: 'InvalidMessage', message: 'Invalid credential' } });
-      return false;
-    }
+    const credential = checked(checkCredential(message), message.type, sendResponse);
+    if (!credential) return false;
     work = signInWithGoogleIdToken(credential.idToken);
   } else {
     return false;

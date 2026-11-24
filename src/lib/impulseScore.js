@@ -14,8 +14,8 @@
  *   Arrived from social media (no ad)          +15    "Came from social media"
  *   Arrived from an ad on social media         +30    "Arrived from a social media ad"
  *   Late night (11 pm to 3:59 am, local)       +20    "Late night"
- *   Product page to checkout under 60 s        +30    "Checkout in 38 s"
- *   Product page to checkout in 60 to 119 s    +15    "Checkout in 1 min 30 s"
+ *   Product page to checkout under 60 s        +30    "Reached checkout in 38 s"
+ *   Product page to checkout in 60 to 119 s    +15    "Reached checkout in 1 min 30 s"
  *   Tab switches during the visit         +5 each, max +15   "Switched tabs 3 times"
  *   Back within 24 h of saving this checkout   +25    "Back within 24 hours"
  *   Back 24 h to 7 days after saving it        -25    "Waited 24 hours"  (deliberate)
@@ -99,8 +99,8 @@ export function computeImpulseScore(signals = {}) {
 
   const secs = signals.secondsToCheckout;
   if (isFiniteNumber(secs) && secs >= 0) {
-    if (secs < RUSHED_SECONDS) add('speed', `Checkout in ${formatDuration(secs)}`, POINTS.rushed);
-    else if (secs < QUICK_SECONDS) add('speed', `Checkout in ${formatDuration(secs)}`, POINTS.quick);
+    if (secs < RUSHED_SECONDS) add('speed', `Reached checkout in ${formatDuration(secs)}`, POINTS.rushed);
+    else if (secs < QUICK_SECONDS) add('speed', `Reached checkout in ${formatDuration(secs)}`, POINTS.quick);
   }
 
   const switches = Number.isInteger(signals.tabSwitches) ? Math.max(0, signals.tabSwitches) : 0;
