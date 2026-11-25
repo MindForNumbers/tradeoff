@@ -27,7 +27,15 @@ Hosted on Firebase Hosting:
 | Demo store: checkout ($249.99) | https://opportunity-cost-fe9d6.web.app/demo-store/checkout.html |
 | Extension sign-in page | https://opportunity-cost-fe9d6.web.app/extension-sign-in.html |
 
-The demo store needs the Chrome extension (below) to show the overlay. The hosted dashboard doesn't have App Check yet (no reCAPTCHA key; planned for S2). Sign-in, goals and decisions work, because Firestore and Auth don't enforce App Check. AI Logic does, so the **Engine Lab** skips the cloud route there and says so. Gemini Nano still answers if your Chrome has it; otherwise you get the sentence built from the facts. The extension uses both routes as usual.
+The demo store needs the Chrome extension (below) to show the overlay.
+
+**App Check**
+- **Hosted dashboard and sign-in page:** reCAPTCHA Enterprise. The key `VITE_RECAPTCHA_ENTERPRISE_SITE_KEY` allows only `opportunity-cost-fe9d6.web.app` and `opportunity-cost-fe9d6.firebaseapp.com`, and is registered in Firebase App Check. This project uses the free tier without billing: up to 10,000 assessments a month, after which App Check tokens stop being issued until the next month.
+- **Chrome extension:** the App Check debug token (`VITE_APPCHECK_DEBUG_TOKEN`). reCAPTCHA can't run in an extension.
+- **`npm run dev` (localhost):** the same debug token.
+- **Enforcement:** AI Logic enforces App Check. Firestore and Auth don't yet; turn that on just before submission, after checking the extension.
+- **Build checks:** the extension build fails if the reCAPTCHA key gets into it. Hosted builds fail if the debug token gets in, or if the dashboard lacks the reCAPTCHA key.
+- **Without a key:** if the key isn't set, the hosted Engine Lab shows a note and skips the cloud route instead of erroring.
 
 ## Chrome extension (in progress)
 
@@ -159,7 +167,7 @@ npm run build:hosting    # dashboard + demo store, then the sign-in page, into h
 npm run deploy:hosting   # build and deploy (needs `npx firebase-tools login`)
 ```
 
-- Every hosted build fails if the App Check debug token appears in any output file (`vite.guard.js`). The token belongs only in the Chrome extension's offscreen chunk.
+- `vite.guard.js` checks every output file after the build. A hosted build fails if it contains the App Check debug token, or if the dashboard is missing `VITE_RECAPTCHA_ENTERPRISE_SITE_KEY`. The extension build fails if it contains that key. The debug token belongs only in the extension's offscreen chunk.
 - `firebase.json` sends unknown paths to the dashboard (`index.html`); real files such as `/extension-sign-in.html` and `/demo-store/*.html` are served as they are. Hashed assets are cached for a year; HTML is revalidated on every load.
 - Google sign-in works on the hosted dashboard because `opportunity-cost-fe9d6.web.app` is an authorized domain in Firebase Auth (Settings → Authorized domains). It's there by default.
 

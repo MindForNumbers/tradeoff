@@ -39,19 +39,19 @@ const debugOnlyProvider = (reason) =>
   new CustomProvider({ getToken: () => Promise.reject(new Error(reason)) });
 
 /**
- * App Check is mandatory for Firebase AI Logic, so it is wired in from day one.
- * - Chrome extension pages: always the debug provider with VITE_APPCHECK_DEBUG_TOKEN.
- *   reCAPTCHA can't run in an extension page; debug tokens are allowed for the hackathon.
- * - Dev: debug provider. A registered debug token from .env.local is used if
- *   present; otherwise the SDK generates one and logs it to the console.
- * - Prod: reCAPTCHA Enterprise.
+ * App Check is mandatory for Firebase AI Logic (enforced), so it is wired in from day one.
+ * Firestore and Auth don't enforce it yet.
+ * - Chrome extension pages: the debug provider with VITE_APPCHECK_DEBUG_TOKEN. reCAPTCHA
+ *   can't run in an extension page; debug tokens are allowed for the hackathon. MODE is
+ *   replaced at build time, so the extension build contains only this branch (no reCAPTCHA).
+ * - Local development (npm run dev, localhost): the debug provider. The reCAPTCHA key only
+ *   allows the hosted domains.
+ * - Production (the hosted dashboard): reCAPTCHA Enterprise with VITE_RECAPTCHA_ENTERPRISE_SITE_KEY.
+ *   That build never contains the debug token (vite.guard.js checks the output).
  */
 function setupAppCheck() {
-  // MODE is replaced at build time, so in the dashboard build this whole branch
-  // (including the debug token) is removed by the minifier.
-  const onExtensionPage =
-    import.meta.env.MODE === 'extension' && globalThis.location?.protocol === 'chrome-extension:';
-  if (onExtensionPage) {
+  if (import.meta.env.MODE === 'extension') {
+    if (globalThis.location?.protocol !== 'chrome-extension:') return null;
     // Must be set BEFORE initializeAppCheck() is called.
     self.FIREBASE_APPCHECK_DEBUG_TOKEN = import.meta.env.VITE_APPCHECK_DEBUG_TOKEN || true;
     return initializeAppCheck(app, {
@@ -60,32 +60,27 @@ function setupAppCheck() {
     });
   }
 
-  const siteKey = import.meta.env.VITE_RECAPTCHA_ENTERPRISE_SITE_KEY;
-
   if (import.meta.env.DEV) {
-    // Must be set BEFORE initializeAppCheck() is called.
-    self.FIREBASE_APPCHECK_DEBUG_TOKEN =
-      import.meta.env.VITE_APPCHECK_DEBUG_TOKEN || true;
+    // A registered debug token from .env.local, or one the SDK generates and logs.
+    self.FIREBASE_APPCHECK_DEBUG_TOKEN = import.meta.env.VITE_APPCHECK_DEBUG_TOKEN || true;
+    return initializeAppCheck(app, {
+      provider: debugOnlyProvider('Local development uses the App Check debug token.'),
+      isTokenAutoRefreshEnabled: true,
+    });
   }
 
-  let provider;
-  if (siteKey) {
-    provider = new ReCaptchaEnterpriseProvider(siteKey);
-  } else if (import.meta.env.DEV) {
-    // In debug mode the SDK uses the debug token and never calls this provider.
-    provider = debugOnlyProvider('No reCAPTCHA site key: dev uses the App Check debug token.');
-  } else {
-    // The hosted dashboard until reCAPTCHA is added (S2). Firestore and Auth don't enforce
-    // App Check, so they work; AI Logic does, so the engine skips the cloud route here.
+  const siteKey = import.meta.env.VITE_RECAPTCHA_ENTERPRISE_SITE_KEY;
+  if (!siteKey) {
+    // Firestore and Auth don't enforce App Check, so they work; AI Logic does, so the
+    // engine skips the cloud route (see cloudAvailable).
     console.info(
       '[firebase] No reCAPTCHA site key, so App Check is off on this site. Firestore and sign-in work; ' +
         'the AI Logic cloud route is unavailable here.'
     );
     return null;
   }
-
   return initializeAppCheck(app, {
-    provider,
+    provider: new ReCaptchaEnterpriseProvider(siteKey),
     isTokenAutoRefreshEnabled: true,
   });
 }

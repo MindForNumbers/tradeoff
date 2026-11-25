@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { build, defineConfig, loadEnv } from 'vite'
+import { outputGuard } from './vite.guard.js'
 
 // Builds the Chrome extension (separate from the dashboard app in vite.config.js).
 //   npm run build:extension   -> extension-dist/
@@ -106,7 +107,14 @@ export default defineConfig({
   base: './', // relative asset URLs inside chrome-extension://<id>/
   // The extension's own public/ (icons). The dashboard's public/ (demo store) stays out.
   publicDir: path('./extension/public'),
-  plugins: [react(), tailwindcss(), contentScript(), copyManifest()],
+  plugins: [
+    react(),
+    tailwindcss(),
+    contentScript(),
+    copyManifest(),
+    // reCAPTCHA can't run in an extension: its site key belongs to the hosted dashboard only.
+    outputGuard({ envDir: path('./'), forbid: ['VITE_RECAPTCHA_ENTERPRISE_SITE_KEY'] }),
+  ],
   build: {
     outDir: path('./extension-dist'),
     emptyOutDir: true,

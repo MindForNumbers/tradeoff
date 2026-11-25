@@ -4,33 +4,45 @@ import { join, relative } from 'node:path'
 import { loadEnv } from 'vite'
 
 /*
- * Build guard for anything deployed to Firebase Hosting (dashboard, demo store, sign-in page):
- * fails the build if the App Check debug token appears in ANY output file, including files
- * copied from public/. The token belongs only in the Chrome extension's offscreen chunk.
+ * Build output guard. After a build, reads every output file (including files copied from
+ * public/) and fails the build if:
+ *   forbid:  any of these env values appears (e.g. the App Check debug token on Hosting)
+ *   require: any of these env values is missing (e.g. the reCAPTCHA site key on Hosting)
+ * `when(outDir)` limits a rule set to some builds (the dashboard builds to dist/ and hosting-dist/).
  */
-export function forbidDebugToken({ envDir }) {
+export function outputGuard({ envDir, forbid = [], require = [], when = () => true }) {
   let outDir = 'dist'
   let root = process.cwd()
   return {
-    name: 'tradeoff-forbid-debug-token',
+    name: 'tradeoff-output-guard',
     apply: 'build',
     configResolved(config) {
       root = config.root
       outDir = config.build.outDir
     },
     closeBundle() {
-      const { VITE_APPCHECK_DEBUG_TOKEN: token } = loadEnv('production', envDir, 'VITE_')
-      if (!token || token.length < 8) return
       const dir = outDir.startsWith('/') ? outDir : join(root, outDir)
+      if (!when(dir)) return
+      const env = loadEnv('production', envDir, 'VITE_')
       const walk = (d) => readdirSync(d).flatMap((name) => {
         const p = join(d, name)
         return statSync(p).isDirectory() ? walk(p) : [p]
       })
-      const leaks = walk(dir).filter((file) => readFileSync(file).includes(token))
-      if (leaks.length) {
-        throw new Error(`App Check debug token found in hosted build output: ${leaks.map((f) => relative(dir, f)).join(', ')}`)
+      const files = walk(dir).map((file) => ({ file, body: readFileSync(file) }))
+      const label = relative(process.cwd(), dir) || dir
+      for (const key of forbid) {
+        const value = env[key]
+        if (!value || value.length < 8) continue
+        const leaks = files.filter((f) => f.body.includes(value)).map((f) => relative(dir, f.file))
+        if (leaks.length) throw new Error(`${key} found in build output (${label}): ${leaks.join(', ')}`)
+        console.log(`  ✓ no ${key} in ${label}/`)
       }
-      console.log(`  ✓ no App Check debug token in ${relative(process.cwd(), dir) || dir}/`)
+      for (const key of require) {
+        const value = env[key]
+        if (!value) throw new Error(`${key} is not set (.env.local), but ${label}/ needs it`)
+        if (!files.some((f) => f.body.includes(value))) throw new Error(`${key} is missing from the build output (${label})`)
+        console.log(`  ✓ ${key} in ${label}/`)
+      }
     },
   }
 }
