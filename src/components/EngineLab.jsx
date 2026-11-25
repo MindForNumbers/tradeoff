@@ -385,7 +385,9 @@ function EngineResult({ result }) {
         <p className="mt-4 text-lg leading-relaxed text-white">{result.message}</p>
 
         {result.fallbackReason && (
-          <p className="mt-3 text-xs text-zinc-500">Fell back to cloud: {result.fallbackReason}</p>
+          <p className="mt-3 text-xs text-zinc-500">
+            {result.fallbackCode === 'forced' ? 'Cloud route forced for testing.' : `Fell back to cloud: ${result.fallbackReason}`}
+          </p>
         )}
       </div>
 

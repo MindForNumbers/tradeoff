@@ -6,6 +6,7 @@ import {
     InferenceMode,
   } from 'firebase/ai';
   import { app, cloudAvailable } from './firebaseCore';
+  import { startTrace } from './perf';
   import { ENGINE_TONES, getEngineConfig } from './remoteConfig';
   import { computeFacts, fallbackMessage, money, sanitizeLabel } from './opportunityMath';
 
@@ -379,7 +380,24 @@ import {
    * 'forced' | 'disabled' | 'warming-up' | 'busy' | 'downloading' | 'not-downloaded' |
    * 'unavailable' | 'unsupported' | 'slow' (Nano took longer than ON_DEVICE_TIMEOUT_MS) | 'failed'
    */
-  export async function runOpportunityCostEngine({
+  /**
+   * Runs the engine with Performance Monitoring traces (hosted dashboard only; a no-op in the
+   * extension and on localhost): engine_total around the whole run, engine_on_device and
+   * engine_cloud around each route. Attributes are technical only (route, outcome, fallback code).
+   */
+  export async function runOpportunityCostEngine(input) {
+    const total = startTrace('engine_total');
+    try {
+      const result = await runEngine(input);
+      total.stop({ route: result.route, outcome: 'ok', fallback_code: result.fallbackCode ?? 'none' });
+      return result;
+    } catch (err) {
+      total.stop({ route: 'none', outcome: err?.name === 'CloudUnavailableError' ? 'cloud-unavailable' : 'error' });
+      throw err;
+    }
+  }
+
+  async function runEngine({
     goal,
     cartTotal,
     monthlySavings,
@@ -418,9 +436,16 @@ import {
       if (status === 'available') {
         const modelStart = performance.now();
         try {
-          const { text, sdkSource } = await runOnDevice(
-            buildOnDevicePrompt(facts, privateContext, config.tone)
-          );
+          const onDeviceTrace = startTrace('engine_on_device');
+          let onDevice;
+          try {
+            onDevice = await runOnDevice(buildOnDevicePrompt(facts, privateContext, config.tone));
+            onDeviceTrace.stop({ route: 'on-device', outcome: 'ok' });
+          } catch (err) {
+            onDeviceTrace.stop({ route: 'on-device', outcome: isTimeout(err) ? 'timeout' : 'error' });
+            throw err;
+          }
+          const { text, sdkSource } = onDevice;
           console.info('[engine] on-device timings (ms)', {
             config: configMs,
             model: elapsed(modelStart),
@@ -475,7 +500,15 @@ import {
     };
   
     const modelStart = performance.now();
-    const cloudText = await runInCloud(sentToCloud, config.templateId);
+    const cloudTrace = startTrace('engine_cloud');
+    let cloudText;
+    try {
+      cloudText = await runInCloud(sentToCloud, config.templateId);
+      cloudTrace.stop({ route: 'cloud', outcome: 'ok', fallback_code: fallbackCode });
+    } catch (err) {
+      cloudTrace.stop({ route: 'cloud', outcome: err?.name === 'CloudUnavailableError' ? 'cloud-unavailable' : 'error' });
+      throw err;
+    }
     console.info('[engine] cloud timings (ms)', {
       config: configMs,
       model: elapsed(modelStart),
