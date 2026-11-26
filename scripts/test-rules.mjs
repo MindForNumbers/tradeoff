@@ -50,6 +50,16 @@ const cases = [
   tc('create continued already confirmed', 'DENY', { data: { ...continued, confirmed: true, confirmedAt: NOW } }),
   tc('create with an unknown decision', 'DENY', { data: { ...continued, decision: 'kept' } }),
   tc('create by another user', 'DENY', { uid: 'u2', data: continued }),
+  // I4a: the intent tag and the impulse level label (optional, fixed lists)
+  tc('create with intent and impulse level', 'ALLOW', { data: { ...saved, intent: 'fomo', impulseLevel: 'high' } }),
+  tc('create with intent and impulse level null', 'ALLOW', { data: { ...continued, intent: null, impulseLevel: null } }),
+  tc('create with every intent', 'ALLOW', { data: { ...continued, intent: 'boredom', impulseLevel: 'low' } }),
+  tc('create with an unknown intent', 'DENY', { data: { ...continued, intent: 'revenge' } }),
+  tc('create with an intent that is not text', 'DENY', { data: { ...continued, intent: 3 } }),
+  tc('create with a raw impulse score instead of the label', 'DENY', { data: { ...continued, impulseLevel: 78 } }),
+  tc('create with an unknown impulse level', 'DENY', { data: { ...continued, impulseLevel: 'extreme' } }),
+  tc('create with raw signals', 'DENY', { data: { ...continued, impulseLevel: 'high', impulseScore: 78 } }),
+  tc('the intent can’t be changed later', 'DENY', { method: 'update', before: earlier, data: { ...earlier, intent: 'stress' } }),
   // the one update: confirmed + confirmedAt, once
   tc('confirm a continued decision (true)', 'ALLOW', { method: 'update', before: earlier, data: { ...earlier, confirmed: true, confirmedAt: NOW } }),
   tc('confirm a continued decision (false)', 'ALLOW', { method: 'update', before: earlier, data: { ...earlier, confirmed: false, confirmedAt: NOW } }),

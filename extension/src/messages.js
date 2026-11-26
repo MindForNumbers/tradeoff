@@ -53,6 +53,7 @@
  */
 
 import { MAX_URGENCY_CANDIDATES, MAX_URGENCY_PHRASE, MAX_URGENCY_TEXT, URGENCY_KINDS } from '../../src/lib/urgencyReview.js';
+import { INTENTS } from '../../src/lib/wrappedStats.js';
 
 /* ---------- overlay <-> content script (postMessage) ---------- */
 
@@ -322,8 +323,11 @@ export const AI_ROUTES = ['on-device', 'cloud'];
  * Validates a tradeoff:decision payload (one overlay choice). Returns a clean copy
  * with only these fields, or null. No impulse or browsing signals are accepted.
  *   { decision, amount, goalId, goalName, store, itemName, route, validated,
- *     daysDelayed, percentOfRemaining }
+ *     daysDelayed, percentOfRemaining, intent, impulseLevel }
  * goalId, goalName, daysDelayed and percentOfRemaining are null when the user has no goal.
+ * intent: the optional "What's behind this one?" tag (INTENTS) or null. impulseLevel: the
+ * score's LABEL only ('low' | 'medium' | 'high', or null if it wasn't ready); never the score
+ * or the signals behind it.
  */
 export function parseDecisionRecord(payload) {
   return unwrap(checkDecisionRecord(payload));
@@ -351,6 +355,8 @@ export function checkDecisionRecord(payload) {
     ],
     ['percentOfRemaining', orNull(needNumber(p.percentOfRemaining, 0, 1e6), p.percentOfRemaining)],
     ['goalId', (p.goalId === null) !== (p.goalName === null) ? 'goalId and goalName must both be set or both be null' : null],
+    ['intent', orNull(needOneOf(p.intent, INTENTS), p.intent)],
+    ['impulseLevel', orNull(needOneOf(p.impulseLevel, IMPULSE_LEVEL_VALUES), p.impulseLevel)],
   ]);
   if (failed) return failed;
   return pass({
@@ -364,6 +370,8 @@ export function checkDecisionRecord(payload) {
     validated: p.validated,
     daysDelayed: p.daysDelayed,
     percentOfRemaining: p.percentOfRemaining,
+    intent: p.intent,
+    impulseLevel: p.impulseLevel,
   });
 }
 
@@ -514,6 +522,7 @@ export function checkPauseRequest(message) {
 
 const isCount = (v) => Number.isInteger(v) && v >= 0 && v <= 1e7;
 const isSum = (v) => isObject(v) && isCount(v.count) && isNumber(v.amount, 0, 1e13);
+const isStreak = (v) => isObject(v) && isCount(v.current) && isCount(v.best) && v.current <= v.best && typeof v.started === 'boolean';
 
 /** Validates the offscreen part of the tradeoff:status reply: { engine, account }. Returns a clean copy or null. */
 export function parseEngineAccountStatus(raw) {
@@ -534,7 +543,8 @@ export function parseEngineAccountStatus(raw) {
     !isText(account.displayName, 200) ||
     !isCount(account.goalsCount) ||
     !(account.tone === null || TONES.includes(account.tone)) ||
-    !(account.saves === null || (isObject(account.saves) && isSum(account.saves.today) && isSum(account.saves.total)))
+    !(account.saves === null || (isObject(account.saves) && isSum(account.saves.today) && isSum(account.saves.total))) ||
+    !(account.streak === undefined || account.streak === null || isStreak(account.streak))
   ) {
     return null;
   }
@@ -546,6 +556,7 @@ export function parseEngineAccountStatus(raw) {
       goalsCount: account.goalsCount,
       defaultTone: account.defaultTone,
       tone: account.tone,
+      streak: account.streak ? { current: account.streak.current, best: account.streak.best, started: account.streak.started } : null,
       saves: account.saves && {
         today: { count: account.saves.today.count, amount: account.saves.today.amount },
         total: { count: account.saves.total.count, amount: account.saves.total.amount },

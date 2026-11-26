@@ -1,4 +1,5 @@
-import { MSG_DECISION } from '../src/messages.js';
+import { INTENTS } from '../../src/lib/wrappedStats.js';
+import { IMPULSE_LEVEL_VALUES, MSG_DECISION } from '../src/messages.js';
 
 const LOG = '[TradeOff overlay]';
 
@@ -8,7 +9,8 @@ const LOG = '[TradeOff overlay]';
  * Fire and forget: never awaited, and the overlay may be gone before it's saved.
  * Only call this when signed in.
  */
-export function buildDecisionRecord({ choice, total, store, item, goal, facts, engine }) {
+export function buildDecisionRecord({ choice, total, store, item, goal, facts, engine, intent = null, impulse = null }) {
+  const level = impulse?.status === 'ready' ? impulse.assessment?.level : null;
   const answered = engine?.status === 'done';
   return {
     decision: choice === 'save' ? 'saved' : 'continued', // "Ignore & Buy": went on to checkout, not (yet) a purchase
@@ -21,6 +23,9 @@ export function buildDecisionRecord({ choice, total, store, item, goal, facts, e
     validated: answered ? engine.result.validated : false,
     daysDelayed: goal && facts ? facts.daysDelayed : null,
     percentOfRemaining: goal && facts ? facts.percentOfRemaining : null,
+    // The optional "What's behind this one?" tag, and the impulse score's label only.
+    intent: INTENTS.includes(intent) ? intent : null,
+    impulseLevel: IMPULSE_LEVEL_VALUES.includes(level) ? level : null,
   };
 }
 

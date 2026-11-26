@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { computeFacts, fallbackMessage, money } from '../../src/lib/opportunityMath.js';
+import { INTENTS, INTENT_LABELS } from '../../src/lib/wrappedStats.js';
 import { NANO_HELP_URL, cloudReason } from '../src/engineStatus.js';
 import { DASHBOARD_URL, MSG_CLOSE, MSG_DECISION, MSG_READY } from '../src/messages.js';
 import Logo from '../ui/Logo.jsx';
@@ -116,10 +117,13 @@ export default function Overlay() {
 
   // Both buttons act instantly. When signed in, the choice is also sent off to be
   // saved (fire and forget: a failed write never blocks checkout or "Save").
+  // The optional "What's behind this one?" tag. Never required; the buttons never wait for it.
+  const [intent, setIntent] = useState(null);
+
   function decide(choice) {
     if (choice === 'buy' && buyLocked) return; // the button says why
     if (user.status === 'ready') {
-      recordDecision({ choice, total: TOTAL, store: STORE, item: ITEM, goal, facts, engine });
+      recordDecision({ choice, total: TOTAL, store: STORE, item: ITEM, goal, facts, engine, intent, impulse });
     }
     // 'save': the content script closes the overlay and shows "Saved $X toward …".
     // 'buy': it closes the overlay and lets the order through.
@@ -163,6 +167,8 @@ export default function Overlay() {
                 buyLocked={buyLocked}
                 onSave={() => decide('save')}
                 onBuy={() => decide('buy')}
+                intent={intent}
+                onIntent={setIntent}
               />
             )}
           </div>
@@ -172,7 +178,7 @@ export default function Overlay() {
   );
 }
 
-function Decide({ primaryRef, user, goal, onSelectGoal, facts, engine, impulse, secondsLeft, buyLocked, onSave, onBuy }) {
+function Decide({ primaryRef, user, goal, onSelectGoal, facts, engine, impulse, secondsLeft, buyLocked, onSave, onBuy, intent, onIntent }) {
   return (
     <>
       <h1 id="tradeoff-title" className="mt-6 text-2xl font-semibold tracking-tight text-white">
@@ -218,6 +224,8 @@ function Decide({ primaryRef, user, goal, onSelectGoal, facts, engine, impulse, 
         </>
       )}
 
+      {user.status === 'ready' && <IntentRow value={intent} onChange={onIntent} />}
+
       <div className="mt-6 flex flex-col gap-2.5 sm:flex-row-reverse">
         <button
           ref={primaryRef}
@@ -247,6 +255,37 @@ function Decide({ primaryRef, user, goal, onSelectGoal, facts, engine, impulse, 
         </p>
       )}
     </>
+  );
+}
+
+/* ---------- "What's behind this one?" (I4a): an optional one-tap tag ---------- */
+
+/** Toggle buttons: tap one to tag the decision, tap it again to clear. Saved with the decision. */
+function IntentRow({ value, onChange }) {
+  return (
+    <div role="group" aria-labelledby="tradeoff-intent" className="mt-5">
+      <p id="tradeoff-intent" className="text-xs text-zinc-400">
+        What’s behind this one? <span className="text-zinc-600">Optional</span>
+      </p>
+      <div className="mt-2 flex flex-wrap gap-1.5">
+        {INTENTS.map((key) => {
+          const on = value === key;
+          return (
+            <button
+              key={key}
+              type="button"
+              aria-pressed={on}
+              onClick={() => onChange(on ? null : key)}
+              className={`rounded-full border px-3 py-1 text-xs font-medium motion-safe:transition-colors ${focusRing} ${
+                on ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-200' : 'border-white/10 text-zinc-400 hover:border-white/20 hover:text-zinc-200'
+              }`}
+            >
+              {INTENT_LABELS[key]}
+            </button>
+          );
+        })}
+      </div>
+    </div>
   );
 }
 

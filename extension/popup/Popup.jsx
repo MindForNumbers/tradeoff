@@ -1,4 +1,5 @@
 import { money } from '../../src/lib/opportunityMath.js';
+import { streakCopy } from '../../src/lib/wrappedStats.js';
 import { NANO_DETAIL_COPY, NANO_HELP_URL, NANO_STATE_LABEL, TONE_HINT, TONE_LABEL } from '../src/engineStatus.js';
 import { DASHBOARD_URL, TONES } from '../src/messages.js';
 import Logo from '../ui/Logo.jsx';
@@ -106,6 +107,20 @@ function NotResponding({ onRetry, compact = false }) {
 
 /* ---------- account and saves ---------- */
 
+/** The calm-day streak (I4a): positive copy only, e.g. "5 calm days in a row". */
+function StreakChip({ streak }) {
+  if (!streak?.started) return null;
+  const copy = streakCopy(streak);
+  return (
+    <span
+      className="shrink-0 rounded-full border border-emerald-400/25 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-medium text-emerald-200"
+      title={`Days in a row without a high-impulse purchase.${copy.best ? ` ${copy.best}.` : ''}`}
+    >
+      {copy.title}
+    </span>
+  );
+}
+
 function Account({ popup }) {
   const { account } = popup.data;
   if (!account) return null; // the engine card explains that the offscreen document didn't answer
@@ -142,9 +157,12 @@ function Account({ popup }) {
       <h2 id="popup-account" className="sr-only">
         Your savings
       </h2>
-      <p className="truncate text-xs text-zinc-400">
-        Signed in as <span className="text-zinc-200">{account.displayName}</span>
-      </p>
+      <div className="flex items-center justify-between gap-2">
+        <p className="truncate text-xs text-zinc-400">
+          Signed in as <span className="text-zinc-200">{account.displayName}</span>
+        </p>
+        <StreakChip streak={account.streak} />
+      </div>
       {saves ? (
         <dl className="mt-3 grid grid-cols-2 gap-2.5">
           <Stat

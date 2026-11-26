@@ -1,13 +1,15 @@
 import { collection, limit, onSnapshot, orderBy, query, where } from 'firebase/firestore';
 import { readRoute } from './decisionRoutes';
 import { db } from './firebase';
+import { normalizeDecision } from './wrappedStats';
 
 /*
  * Checkout decisions saved by the Chrome extension: users/{uid}/intercepts/{id}
  *   decision ('saved' | 'continued'; 'bought' in records from before R2), amount, goalId,
  *   goalName, store, itemName, route ('on-device' | 'cloud' | 'pending' | 'fallback'),
  *   validated, daysDelayed, percentOfRemaining, createdAt, revisitAfter (saved only),
- *   confirmed and confirmedAt (continued only: set once, when an order confirmation was seen)
+ *   confirmed and confirmedAt (continued only: set once, when an order confirmation was seen),
+ *   intent and impulseLevel (I4a, optional: the overlay's tag and the impulse score's label)
  * Written only by the extension; the dashboard reads them. What became of each decision
  * (bought, continued, didn't buy) is worked out in decisionStatus.js.
  * Routes: see decisionRoutes.js ('pending' is new in step 3.7).
@@ -86,3 +88,22 @@ export function subscribeToContinued(uid, onData, onError) {
   );
 }
 
+
+/**
+ * Live decision history for the Wrapped card and the calm-day streak: the newest `max`
+ * decisions as normalizeDecision() records (wrappedStats.js), newest first.
+ */
+export function subscribeToDecisionHistory(uid, onData, onError, max = 500) {
+  return onSnapshot(
+    query(interceptsRef(uid), orderBy('createdAt', 'desc'), limit(max)),
+    (snapshot) => {
+      onData(
+        snapshot.docs.map((d) => {
+          const data = d.data({ serverTimestamps: 'estimate' });
+          return normalizeDecision({ ...data, createdAt: data.createdAt?.toDate?.() ?? null });
+        })
+      );
+    },
+    onError
+  );
+}

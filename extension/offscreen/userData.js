@@ -31,6 +31,7 @@ import {
 } from 'firebase/firestore';
 import { app } from '../../src/lib/firebaseCore.js';
 import { DEFAULT_MONTHLY_SAVINGS, sanitizeText } from '../../src/lib/opportunityMath.js';
+import { computeStreak, normalizeDecision } from '../../src/lib/wrappedStats.js';
 import { TONES } from '../src/messages.js';
 import { pickDecisionToConfirm } from '../src/confirmations.js';
 import { writeWithOneRetry } from './retry.js';
@@ -176,6 +177,19 @@ function withTimeout(promise, ms) {
 }
 
 /** Today's and all-time "saved" decisions: { today: { count, amount }, total: { count, amount } }. */
+/**
+ * The calm-day streak for the popup (wrappedStats.js computeStreak): read only, from the newest
+ * 500 decisions. { current, best, started }.
+ */
+async function loadStreak(uid) {
+  const snap = await getDocs(query(collection(db, 'users', uid, 'intercepts'), orderBy('createdAt', 'desc'), limit(500)));
+  const records = snap.docs.map((d) => {
+    const data = d.data({ serverTimestamps: 'estimate' });
+    return normalizeDecision({ ...data, createdAt: data.createdAt?.toDate?.() ?? null });
+  });
+  return computeStreak(records, new Date());
+}
+
 async function loadSaves(uid) {
   const snap = await getDocs(query(collection(db, 'users', uid, 'intercepts'), where('decision', '==', 'saved')));
   const startOfToday = new Date();
@@ -211,7 +225,7 @@ export async function loadAccountStatus(defaultTone) {
   const user = auth.currentUser;
   if (!user) return { signedIn: false, defaultTone };
 
-  const [goals, saves, tone] = await Promise.all([
+  const [goals, saves, tone, streak] = await Promise.all([
     withTimeout(loadContext(), SAVES_TIMEOUT_MS)
       .then((ctx) => (ctx.signedIn ? ctx.goals.length : 0))
       .catch(() => 0),
@@ -222,10 +236,15 @@ export async function loadAccountStatus(defaultTone) {
     withTimeout(getDoc(doc(db, 'users', user.uid)), SAVES_TIMEOUT_MS)
       .then((snap) => (snap.exists() ? snap.get('tone') : null))
       .catch(() => userTone),
+    withTimeout(loadStreak(user.uid), SAVES_TIMEOUT_MS).catch((err) => {
+      console.info(`${LOG} popup: couldn't load the streak (${err?.code ?? err?.message})`);
+      return null;
+    }),
   ]);
 
   return {
     signedIn: true,
+    streak,
     displayName: displayNameOf(user),
     goalsCount: goals,
     defaultTone,
@@ -262,6 +281,8 @@ export async function recordDecision(record) {
     validated: record.validated,
     daysDelayed: record.daysDelayed,
     percentOfRemaining: record.percentOfRemaining,
+    intent: record.intent ?? null,
+    impulseLevel: record.impulseLevel ?? null,
     createdAt: serverTimestamp(),
     // "Save for 24 hours": when to check back. No money moved, so goalCurrent is unchanged.
     ...(record.decision === 'saved' ? { revisitAfter: Timestamp.fromMillis(Date.now() + REVISIT_AFTER_MS) } : {}),

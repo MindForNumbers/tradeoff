@@ -15,7 +15,9 @@ service cloud.firestore {
     }
 
     // A checkout decision from the Chrome extension (users/{uid}/intercepts/{id}).
-    // No impulse or browsing signals: only these fields are allowed.
+    // No impulse or browsing signals: only these fields are allowed. impulseLevel is the
+    // score's label only; intent is the optional "What's behind this one?" tag. Both are
+    // optional (older extension builds don't send them) and may be null.
     // 'saved': "Save for 24 hours". 'continued': "Ignore & Buy" (went on to checkout; marked
     // confirmed later if an order confirmation page is seen). Records from before R2 say
     // 'bought'; they stay readable, but new ones can't be created.
@@ -23,7 +25,8 @@ service cloud.firestore {
       return d.keys().hasAll(['decision', 'amount', 'goalId', 'goalName', 'store', 'itemName', 'route',
                               'validated', 'daysDelayed', 'percentOfRemaining', 'createdAt'])
         && d.keys().hasOnly(['decision', 'amount', 'goalId', 'goalName', 'store', 'itemName', 'route',
-                             'validated', 'daysDelayed', 'percentOfRemaining', 'createdAt', 'revisitAfter'])
+                             'validated', 'daysDelayed', 'percentOfRemaining', 'createdAt', 'revisitAfter',
+                             'intent', 'impulseLevel'])
         && d.decision in ['saved', 'continued']
         && d.amount is number && d.amount > 0 && d.amount <= 1000000000
         // goalId and goalName are both set, or both null (no goal yet)
@@ -39,6 +42,9 @@ service cloud.firestore {
         && (d.daysDelayed == null || (d.daysDelayed is int && d.daysDelayed >= 0 && d.daysDelayed <= 1000000))
         && (d.percentOfRemaining == null
             || (d.percentOfRemaining is number && d.percentOfRemaining >= 0 && d.percentOfRemaining <= 1000000))
+        && (!('intent' in d) || d.intent == null
+            || d.intent in ['planned', 'upgrade', 'stress', 'boredom', 'fomo'])
+        && (!('impulseLevel' in d) || d.impulseLevel == null || d.impulseLevel in ['low', 'medium', 'high'])
         && d.createdAt == request.time
         // "Save for 24 hours": revisitAfter is about 24 h from now (an hour either way for clock skew).
         // "Ignore & Buy" ('continued') has no revisitAfter.

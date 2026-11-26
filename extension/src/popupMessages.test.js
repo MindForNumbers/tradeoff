@@ -20,6 +20,7 @@ const signedIn = {
   defaultTone: 'direct',
   tone: 'tough',
   saves: { today: { count: 1, amount: 249.99 }, total: { count: 4, amount: 812.5 } },
+  streak: { current: 5, best: 9, started: true },
 };
 
 describe('tradeoff:status request', () => {
@@ -73,6 +74,20 @@ describe('parseStatus', () => {
       { site, sites, engine: null, account: signedIn },
     ];
     for (const reply of bad) assert.equal(parseStatus(reply), null, JSON.stringify(reply));
+  });
+});
+
+describe('the calm-day streak in the popup status (I4a)', () => {
+  it('a streak, or null when it didn’t load (or an older offscreen document sent none)', () => {
+    assert.equal(parseStatus({ site, sites, engine, account: { ...signedIn, streak: null } }).account.streak, null);
+    const noStreak = { ...signedIn };
+    delete noStreak.streak;
+    assert.equal(parseStatus({ site, sites, engine, account: noStreak }).account.streak, null);
+  });
+  it('a malformed streak rejects the reply', () => {
+    for (const streak of [{ current: -1, best: 2, started: true }, { current: 5, best: 2, started: true }, { current: 1, best: 1 }, 'five']) {
+      assert.equal(parseStatus({ site, sites, engine, account: { ...signedIn, streak } }), null, JSON.stringify(streak));
+    }
   });
 });
 

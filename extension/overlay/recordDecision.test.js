@@ -63,7 +63,35 @@ describe('decision route after a high-score run (3.6 regression)', () => {
     // The background and the offscreen document both re-validate it; the route must survive.
     const saved = parseDecisionRecord(parseDecisionRecord(record));
     assert.equal(saved.route, 'on-device');
-    assert.ok(!/impulse|score|reason/i.test(JSON.stringify(saved)), 'no impulse data in the record');
+    const { impulseLevel, ...rest } = saved;
+    assert.equal(impulseLevel, null, 'no impulse score was passed in');
+    assert.ok(!/impulse|score|reason/i.test(JSON.stringify(rest)), 'no other impulse data in the record');
+  });
+
+  it('I4a: stores the impulse level LABEL only (never the score, reasons or signals) and the optional intent tag', () => {
+    const engine = { status: 'done', result: onDeviceResult };
+    const impulse = { status: 'ready', assessment: { score: 82, level: 'high', reasons: [{ label: 'Late night', points: 20 }], cooldownSeconds: 30 } };
+    const record = buildDecisionRecord({ choice: 'save', total: 249.99, store: 'S', item: 'I', goal, facts, engine, impulse, intent: 'fomo' });
+    assert.equal(record.impulseLevel, 'high');
+    assert.equal(record.intent, 'fomo');
+    const saved = parseDecisionRecord(parseDecisionRecord(record));
+    assert.deepEqual(saved, record, 'both hops accept it unchanged');
+    assert.ok(!/82|Late night|score|reasons|cooldown/i.test(JSON.stringify(saved)), 'only the label');
+  });
+
+  it('I4a: no intent (never required), an unknown intent, or an impulse score that is still loading: null', () => {
+    for (const [intent, impulse] of [[null, { status: 'loading' }], ['revenge', { status: 'unavailable' }], [undefined, undefined]]) {
+      const record = buildDecisionRecord({ choice: 'buy', total: 5, store: 'S', item: 'I', goal, facts, engine: undefined, intent, impulse });
+      assert.equal(record.intent, null);
+      assert.equal(record.impulseLevel, null);
+      assert.ok(parseDecisionRecord(record));
+    }
+  });
+
+  it('I4a: the background and offscreen checks refuse an unknown intent or a raw score as the level', () => {
+    const record = buildDecisionRecord({ choice: 'buy', total: 5, store: 'S', item: 'I', goal, facts });
+    assert.equal(parseDecisionRecord({ ...record, intent: 'revenge' }), null);
+    assert.equal(parseDecisionRecord({ ...record, impulseLevel: 82 }), null);
   });
 
   it('records "pending" when the choice came before the AI answered (step 3.7)', () => {

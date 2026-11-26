@@ -10,6 +10,7 @@ import {
   import { ENGINE_TONES, getEngineConfig } from './remoteConfig';
   import { computeFacts, fallbackMessage, money, sanitizeLabel, sanitizeText } from './opportunityMath';
   import { buildUrgencyPrompt, parseUrgencyAnswer } from './urgencyReview';
+  import { buildWrappedPrompt, cleanSummary, cloudVariables, fallbackSummary, validateSummary } from './wrappedSummary';
 
   // Re-exported so existing imports from this module keep working.
   export { computeFacts };
@@ -270,6 +271,63 @@ import {
       if (isTimeout(err)) return { items: null, reason: 'timeout' };
       console.info('[engine] Gemini Nano could not describe urgency messages:', err?.message ?? err);
       return { items: null, reason: 'error' };
+    }
+  }
+
+  /* ---------- Wrapped summary (dashboard, iteration I4a) ---------- */
+
+  const WRAPPED_ON_DEVICE_TIMEOUT_MS = 12_000;
+
+  /**
+   * Writes the Wrapped card's summary. Separate from the reality check's routing above.
+   *   1. Gemini Nano on this device, from the full stats (nothing leaves the device).
+   *   2. If Nano isn't available: the Server Prompt Template (Remote Config wrapped_template_id),
+   *      with only cloudVariables(stats): totals, counts and labels.
+   *   3. If neither answers, or the AI text mentions a number that isn't in the stats: the
+   *      summary built in code.
+   * Never throws. Resolves with { route: 'on-device' | 'cloud' | 'code', text, validated,
+   *   aiRoute (which AI was tried, or null), sentToCloud (null unless the cloud was asked),
+   *   templateId, reason, latencyMs }.
+   */
+  export async function runWrappedSummary(stats, { forceCloud = false } = {}) {
+    const startedAt = performance.now();
+    const done = (fields) => ({ sentToCloud: null, templateId: null, reason: null, aiRoute: null, ...fields, latencyMs: elapsed(startedAt) });
+    const config = await getEngineConfig();
+    let reason;
+    const status = forceCloud ? 'forced' : config.onDeviceEnabled ? await getOnDeviceStatus() : 'disabled';
+    if (status === 'available' && !preloadInProgress && onDeviceGenerationsInFlight === 0) {
+      try {
+        await withTimeout(warmUpOnDevice(), ON_DEVICE_SETUP_TIMEOUT_MS, 'Gemini Nano setup');
+        const result = await withTimeout(generateOnDevice(buildWrappedPrompt(stats)), WRAPPED_ON_DEVICE_TIMEOUT_MS, 'Gemini Nano');
+        onDeviceWarm = true;
+        const text = cleanSummary(result.response.text());
+        const check = validateSummary(text, stats);
+        if (check.ok) return done({ route: 'on-device', aiRoute: 'on-device', text, validated: true });
+        console.info('[engine] Wrapped summary from Gemini Nano failed the check; using the summary built in code.', { reason: check.reason });
+        return done({ route: 'code', aiRoute: 'on-device', text: fallbackSummary(stats), validated: false, reason: `Gemini Nano's text had ${check.reason}.` });
+      } catch (err) {
+        reason = isTimeout(err) ? 'Gemini Nano was too slow.' : `Gemini Nano failed (${err?.message ?? 'unknown error'}).`;
+      }
+    } else {
+      reason = status === 'forced' ? 'Cloud route forced.' : status === 'disabled' ? 'On-device route is switched off in Remote Config.' : status === 'available' ? 'Gemini Nano is busy.' : STATUS_REASON[status] ?? `Gemini Nano is ${status}.`;
+    }
+
+    // Only these values ever leave the device.
+    const sentToCloud = cloudVariables(stats);
+    const templateId = config.wrappedTemplateId;
+    if (!cloudAvailable) {
+      return done({ route: 'code', text: fallbackSummary(stats), validated: false, reason: `${reason} The cloud route needs App Check, which isn't set up on this site.` });
+    }
+    try {
+      const model = getTemplateGenerativeModel(ai);
+      const result = await withTimeout(model.generateContent({ templateId, templateVariables: sentToCloud }), CLOUD_TIMEOUT_MS, 'The cloud model');
+      const text = cleanSummary(result.response.text());
+      const check = validateSummary(text, stats);
+      if (check.ok) return done({ route: 'cloud', aiRoute: 'cloud', text, validated: true, sentToCloud, templateId, reason });
+      console.info('[engine] Wrapped summary from the cloud failed the check; using the summary built in code.', { reason: check.reason });
+      return done({ route: 'code', aiRoute: 'cloud', text: fallbackSummary(stats), validated: false, sentToCloud, templateId, reason: `The cloud text had ${check.reason}.` });
+    } catch (err) {
+      return done({ route: 'code', aiRoute: 'cloud', text: fallbackSummary(stats), validated: false, sentToCloud, templateId, reason: friendlyCloudError(err, templateId) });
     }
   }
 

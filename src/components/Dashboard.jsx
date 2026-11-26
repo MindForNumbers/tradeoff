@@ -4,10 +4,12 @@ import { auth, googleProvider } from '../lib/firebase';
 import { useAuth } from '../hooks/useAuth';
 import { GOAL_TYPES, createGoal, deleteGoal, subscribeToGoals } from '../lib/goals';
 import { decisionStatus, summarizeDidntBuy } from '../lib/decisionStatus';
-import { subscribeToContinued, subscribeToRecentDecisions, subscribeToSavedTotal } from '../lib/intercepts';
+import { subscribeToContinued, subscribeToDecisionHistory, subscribeToRecentDecisions, subscribeToSavedTotal } from '../lib/intercepts';
+import { computeStreak } from '../lib/wrappedStats';
 import { DEFAULT_MONTHLY_SAVINGS } from '../lib/opportunityMath';
 import { saveMonthlySavings, subscribeToSettings } from '../lib/userSettings';
 import EngineLab from './EngineLab';
+import WrappedCard, { StreakChip } from './WrappedCard';
 
 /* ---------- helpers ---------- */
 
@@ -209,7 +211,10 @@ function DashboardView({ user }) {
   const [savings, setSavings] = useState({ loading: true, total: 0, count: 0 });
   const [recent, setRecent] = useState({ loading: true, items: [] });
   const [continued, setContinued] = useState({ loading: true, items: [] });
+  const [history, setHistory] = useState({ loading: true, items: null });
   const now = useNow();
+  // Calm-day streak (no confirmed purchase at a high impulse level), for the header chip.
+  const streak = useMemo(() => (history.items ? computeStreak(history.items, new Date(now)) : null), [history.items, now]);
   // "Didn't buy": continued to checkout, but no order confirmation within 24 hours.
   // Shown on its own; not part of Total Money Saved.
   const didntBuy = useMemo(() => ({ loading: continued.loading, ...summarizeDidntBuy(continued.items, now) }), [continued, now]);
@@ -235,6 +240,19 @@ function DashboardView({ user }) {
         (err) => {
           setError(friendlyFirestoreError(err));
           setContinued((c) => ({ ...c, loading: false }));
+        }
+      ),
+    [user.uid]
+  );
+  // The decision history behind Wrapped and the streak (newest 500).
+  useEffect(
+    () =>
+      subscribeToDecisionHistory(
+        user.uid,
+        (items) => setHistory({ loading: false, items }),
+        (err) => {
+          setError(friendlyFirestoreError(err));
+          setHistory({ loading: false, items: [] });
         }
       ),
     [user.uid]
@@ -296,7 +314,7 @@ function DashboardView({ user }) {
 
   return (
     <Backdrop>
-      <Header user={user} />
+      <Header user={user} streak={streak} />
 
       <main className="mx-auto max-w-6xl px-6 pb-16">
         <section className="pt-6 pb-8">
@@ -304,6 +322,7 @@ function DashboardView({ user }) {
             Welcome back{user.displayName ? `, ${user.displayName.split(' ')[0]}` : ''}.
           </p>
           <h1 className="mt-1 text-3xl font-semibold tracking-tight text-white">Your financial runway</h1>
+          <StreakChip streak={streak} className="mt-3 sm:hidden" />
         </section>
 
         {error && (
@@ -313,6 +332,10 @@ function DashboardView({ user }) {
         )}
 
         <TotalSavedCard savings={savings} didntBuy={didntBuy} stats={stats} loading={loading} />
+
+        <div className="mt-6">
+          <WrappedCard uid={user.uid} history={history} now={now} />
+        </div>
 
         <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-5">
           <div className="space-y-6 lg:col-span-2">
@@ -336,7 +359,7 @@ function DashboardView({ user }) {
   );
 }
 
-function Header({ user }) {
+function Header({ user, streak }) {
   const [imgFailed, setImgFailed] = useState(false);
   const initials = (user.displayName || user.email || '?')
     .split(/[\s@]/)
@@ -349,6 +372,7 @@ function Header({ user }) {
     <header className="mx-auto flex max-w-6xl items-center justify-between px-6 py-5">
       <Logo />
       <div className="flex items-center gap-3">
+        <StreakChip streak={streak} className="hidden sm:inline-flex" />
         {user.photoURL && !imgFailed ? (
           <img
             src={user.photoURL}

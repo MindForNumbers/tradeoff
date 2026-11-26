@@ -8,6 +8,8 @@ const DEFAULTS = {
   engine_template_id: 'tradeoff-reality-check-v1-0-0',
   engine_tone: 'direct',
   engine_on_device_enabled: true,
+  // Wrapped summary on the dashboard (I4a): the cloud fallback's Server Prompt Template.
+  wrapped_template_id: 'tradeoff-wrapped-v1-0-0',
   // Boss Mechanics (extension overlay): impulse-score thresholds and Ignore & Buy cooldowns.
   boss_medium_threshold: DEFAULT_BOSS_CONFIG.mediumThreshold,
   boss_high_threshold: DEFAULT_BOSS_CONFIG.highThreshold,
@@ -49,10 +51,12 @@ export function getEngineConfig() {
     configPromise = loadRemoteConfig().then((rc) => {
       const tone = getValue(rc, 'engine_tone').asString().trim().toLowerCase();
       const templateId = getValue(rc, 'engine_template_id').asString().trim();
+      const wrappedTemplateId = getValue(rc, 'wrapped_template_id').asString().trim();
       return {
         tone: ENGINE_TONES.includes(tone) ? tone : DEFAULTS.engine_tone,
         templateId: templateId || DEFAULTS.engine_template_id,
         onDeviceEnabled: getValue(rc, 'engine_on_device_enabled').asBoolean(),
+        wrappedTemplateId: wrappedTemplateId || DEFAULTS.wrapped_template_id,
       };
     });
   }

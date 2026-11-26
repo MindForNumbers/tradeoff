@@ -191,6 +191,29 @@ Besides the built-in stores (the demo store and Amazon), TradeOff runs on any ht
 - **Other stores:** common total selectors, then labels such as "Order total", "Estimated total" or "Subtotal". Checkout buttons are found the same way as on Shopify ("Check out", "Proceed to checkout", "Place order", "Pay now"). "Buy now" is left out, because it skips the cart.
 - **Last resort, on this device only:** TradeOff collects up to 8 short snippets near "Total" or "Subtotal" and asks Gemini Nano in the extension's offscreen document which one is the order total. The snippets never go to the cloud. The answer is used only if that exact amount appears in a snippet and in the page text. Otherwise the console logs `detection failed`, with Gemini Nano's reason, and the click goes through.
 
+**Wrapped, the calm-day streak and the intent tag (I4a)**
+
+- **Intent tag:** in the overlay, signed in, an optional one-tap row asks "What's behind this one?": Planned, Upgrade, Stress, Boredom or FOMO. Tap again to clear it. It is never required and never blocks the buttons. It's saved on the decision as `intent` (that fixed list, or null).
+- **Impulse level:** each decision now also stores `impulseLevel`, only the score's label (`low`, `medium` or `high`, worked out on the device). The score, its reasons and the signals behind it are never stored.
+- **Rules:** both fields are optional (older extension builds don't send them), may be null, and must come from their fixed lists.
+- **Stats:** `src/lib/wrappedStats.js` (pure, unit-tested) works out, for this week (from Monday) or this month:
+  - money saved and the number of saves;
+  - bought (confirmed), continued (waiting) and didn't buy;
+  - top stores and intent counts;
+  - the riskiest hour band and day of the week, where "Ignore & Buy" decisions and high impulse levels cluster;
+  - the average impulse level;
+  - the on-device versus cloud share of reality checks;
+  - the calm-day streak.
+- **Calm-day streak:** consecutive days, up to today, with no confirmed purchase made at a high impulse level. Calm or medium purchases, saves and "didn't buy" never break it. It shows as a chip in the dashboard header and in the popup, with positive copy only ("5 calm days in a row", "A fresh start today").
+- **Wrapped card:** on the dashboard, with a Weekly / Monthly toggle. It shows the stats and a three-sentence summary: what went well, one pattern, one encouraging suggestion.
+  - **Written by:** Gemini Nano on this device, from the full stats.
+  - **Cloud fallback:** without Nano, the Server Prompt Template `tradeoff-wrapped-v1-0-0` (Remote Config `wrapped_template_id`). It gets only totals, counts and labels: no item or store names, and no time beyond the hour band.
+  - **Number check:** any number in the AI's text must be one of the stats' numbers, and shaming wording is rejected. Otherwise the card uses a summary built in code.
+  - **What the card shows:** the On-device, Cloud or "Written from your stats" badge, and what left this device.
+  - **Caching:** the summary is cached for the browser session, so the cloud isn't asked again on every visit.
+  - **Before there's data:** with no decisions in the period the card shows an empty state. With fewer than 3, it shows the stats without a written summary.
+  - **History:** the dashboard reads the newest 500 decisions for Wrapped and the streak.
+
 **Product pages (I2): the goal-damage bar and urgency messaging**
 
 Everything here is computed on this device. Nothing is written to Firestore, and nothing about the page or its price is sent to the cloud.
