@@ -236,3 +236,29 @@ describe('enabled sites (iteration R)', () => {
     assert.match(bad.reply.error.message, /host: expected a host name/);
   });
 });
+
+describe('order confirmations (R2)', () => {
+  const demoConfirm = 'http://localhost:5173/demo-store/confirmation.html?total=249.99';
+  const shopThanks = 'https://shop.example.com/checkouts/cn/abc123/thank-you';
+  const fromPage = (url) => ({ id: ID, url, tab: { id: 21, url }, frameId: 0 });
+
+  it('forwards only the total, with the store name taken from the page URL', async () => {
+    const { reply } = await send({ type: 'tradeoff:order-confirmed', total: 249.99 }, fromPage(demoConfirm));
+    assert.equal(reply.ok, true, JSON.stringify(reply));
+    assert.deepEqual(forwarded.at(-1), { type: 'tradeoff:confirm-decision', store: 'Northwind Supply (demo)', total: 249.99, target: 'offscreen' });
+    await send({ type: 'tradeoff:order-confirmed', total: null }, fromPage(shopThanks));
+    assert.deepEqual(forwarded.at(-1), { type: 'tradeoff:confirm-decision', store: 'shop.example.com', total: null, target: 'offscreen' });
+  });
+
+  it('refuses it from pages that are not order confirmations, from other senders, and with extra fields', async () => {
+    const cart = await send({ type: 'tradeoff:order-confirmed', total: 10 }, fromPage('https://shop.example.com/cart'));
+    assert.match(cart.reply.error.message, /sender\.url: not an order confirmation page/);
+    const notEnabled = await send({ type: 'tradeoff:order-confirmed', total: 10 }, fromPage('https://evil.example/checkouts/cn/x/thank-you'));
+    assert.equal(notEnabled.reply.ok, false);
+    const overlay = await send({ type: 'tradeoff:order-confirmed', total: 10 }, { ...overlaySender, tab: { id: 9, url: demoConfirm } });
+    assert.match(overlay.reply.error.message, /expected a content script/);
+    const extra = await send({ type: 'tradeoff:order-confirmed', total: 10, orderNumber: '1001' }, fromPage(demoConfirm));
+    assert.match(extra.reply.error.message, /orderNumber: not a field this message has/);
+  });
+});
+

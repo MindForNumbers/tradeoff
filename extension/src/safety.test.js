@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 
 // TradeOff must never place an order or submit a form for the shopper.
-const files = ['content.js', 'detect.js', 'adapters.js', 'shopifyCheckout.js', 'overlay.js', 'toast.js', 'stale.js'].map((f) => [
+const files = ['content.js', 'detect.js', 'adapters.js', 'shopifyCheckout.js', 'orderPage.js', 'overlay.js', 'toast.js', 'stale.js'].map((f) => [
   f,
   readFileSync(new URL(`./${f}`, import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, ''),
 ]);
@@ -71,4 +71,20 @@ describe('safety: the content script never acts for the shopper', () => {
     assert.equal(uses.length, 1, 'one call');
     assert.match(content.slice(uses[0] - 200, uses[0]), /showOverlay\(result\.total, result\.item, \(\) => \{/, 'inside the onShown callback');
   });
+
+  it('on an order confirmation page nothing is intercepted, and only the order total is sent', () => {
+    const content = files.find(([n]) => n === 'content.js')[1];
+    assert.match(content, /const onPaymentPage = \(\) => pageType === 'payment' \|\| pageType === 'confirmation';/);
+    assert.match(content, /pageType !== 'payment' && pageType !== 'confirmation'/, 'active() is false there');
+    const sends = [...content.matchAll(/send\(\{ type: MSG_ORDER_CONFIRMED([^}]*)\}\)/g)].map((m) => m[1].trim());
+    assert.deepEqual(sends, [', total: orderTotal']);
+    const orderPage = files.find(([n]) => n === 'orderPage.js')[1];
+    assert.ok(!/\.value\b|addEventListener|innerText/.test(orderPage), 'orderPage.js reads no fields and no page text');
+  });
+
+  it('with the amount from the checkout button label, the items still come from /cart.js', () => {
+    const content = files.find(([n]) => n === 'content.js')[1];
+    assert.match(content, /source: 'checkout button label', item: store\.kind === 'shopify' \? shopifyCart\.read\(\)\?\.item/);
+  });
 });
+

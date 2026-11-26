@@ -85,6 +85,8 @@ export const MSG_PAUSE_SITE = 'tradeoff:pause-site';
 export const MSG_DISABLE_SITE = 'tradeoff:disable-site';
 export const MSG_SITE_DISABLED = 'tradeoff:site-disabled';
 export const MSG_PICK_TOTAL = 'tradeoff:pick-total';
+export const MSG_ORDER_CONFIRMED = 'tradeoff:order-confirmed'; // content script -> background
+export const MSG_CONFIRM_DECISION = 'tradeoff:confirm-decision'; // background -> offscreen
 export const OFFSCREEN_TARGET = 'offscreen';
 export const OFFSCREEN_PATH = 'offscreen.html';
 export const OVERLAY_PATH = 'overlay.html';
@@ -287,7 +289,12 @@ export function parseContext(ctx) {
 
 /* ---------- decisions (Firestore: users/{uid}/intercepts) ---------- */
 
-export const RECORDED_DECISIONS = ['saved', 'bought'];
+/**
+ * Decisions the extension records now: 'saved' ("Save for 24 hours") and 'continued'
+ * ("Ignore & Buy": went on to checkout; confirmed later only if an order confirmation page is
+ * seen). Records from before R2 may say 'bought'; the dashboard still reads them as bought.
+ */
+export const RECORDED_DECISIONS = ['saved', 'continued'];
 /*
  * Which reality check the user had when they decided:
  *   'on-device' | 'cloud'   the AI answered (validated says whether its sentence passed the fact check)
@@ -614,3 +621,33 @@ export function serializeError(err, fallbackName = 'Error') {
     message: String(err?.message ?? err ?? 'Unknown error').slice(0, 1000),
   };
 }
+
+/* ---------- order confirmations ---------- */
+
+/**
+ * Validates a tradeoff:order-confirmed message from the content script: an order confirmation
+ * page was seen. Only the order total travels (or null if the page shows none); the store
+ * comes from the sender's tab URL, and nothing else about the order (number, address, email,
+ * payment) is ever read or sent.
+ */
+export function checkOrderConfirmed(message) {
+  if (!isObject(message)) return fail('message', needObject(message));
+  const extra = Object.keys(message).find((k) => k !== 'type' && k !== 'total');
+  if (extra) return fail(extra, 'not a field this message has');
+  if (message.total !== null) {
+    const bad = needNumber(message.total, 0.01, 1e9);
+    if (bad) return fail('total', bad);
+  }
+  return pass({ total: message.total });
+}
+
+/** Validates the background's tradeoff:confirm-decision request to the offscreen document. */
+export function checkConfirmDecision(message) {
+  if (!isObject(message)) return fail('message', needObject(message));
+  const failed = firstFailure([
+    ['store', needText(message.store, 200, 1)],
+    ['total', message.total === null ? null : needNumber(message.total, 0.01, 1e9)],
+  ]);
+  return failed ?? pass({ store: message.store, total: message.total });
+}
+

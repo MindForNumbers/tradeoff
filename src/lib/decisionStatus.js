@@ -1,0 +1,38 @@
+/*
+ * What became of a checkout decision, for the dashboard:
+ *   'saved'       "Save for 24 hours"
+ *   'bought'      the order was confirmed (an order confirmation page was seen after
+ *                 "Ignore & Buy"), or an old record from before R2 that says 'bought'
+ *   'continued'   "Ignore & Buy", waiting for an order confirmation (within 24 hours)
+ *   'didnt-buy'   "Ignore & Buy", but no order confirmation within 24 hours: changed their mind
+ * "Didn't buy" is counted on its own, never in Total Money Saved.
+ */
+
+export const CONFIRM_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+const millis = (date) => (date instanceof Date && !Number.isNaN(date.getTime()) ? date.getTime() : null);
+
+/** The status of one decision ({ decision, confirmed, createdAt: Date | null }) at `now`. */
+export function decisionStatus({ decision, confirmed, createdAt }, now = Date.now()) {
+  if (decision === 'saved') return 'saved';
+  if (decision !== 'continued') return 'bought'; // 'bought' (before R2)
+  if (confirmed === true) return 'bought';
+  if (confirmed === false) return 'didnt-buy';
+  const at = millis(createdAt);
+  // Not yet stamped by the server (just written): still waiting.
+  if (at === null || now - at < CONFIRM_WINDOW_MS) return 'continued';
+  return 'didnt-buy';
+}
+
+/** "Didn't buy" decisions among `records`: { count, total } (summed in cents). */
+export function summarizeDidntBuy(records, now = Date.now()) {
+  let cents = 0;
+  let count = 0;
+  for (const r of records) {
+    if (decisionStatus(r, now) !== 'didnt-buy') continue;
+    if (typeof r.amount !== 'number' || !Number.isFinite(r.amount) || r.amount <= 0) continue;
+    cents += Math.round(r.amount * 100);
+    count += 1;
+  }
+  return { count, total: cents / 100 };
+}

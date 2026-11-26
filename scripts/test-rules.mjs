@@ -1,0 +1,96 @@
+// Tests firestore.rules with Google's Firebase Rules API (projects.test): the local file is
+// evaluated against these cases on Google's servers, without deploying anything.
+// Needs a signed-in Firebase CLI (`npx firebase-tools login`); run any firebase-tools command
+// first if the stored access token has expired. Usage: npm run test:rules
+import { readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import process from 'node:process';
+
+const PROJECT = 'opportunity-cost-fe9d6';
+const config = JSON.parse(readFileSync(`${homedir()}/.config/configstore/firebase-tools.json`, 'utf8'));
+const token = config.tokens?.access_token;
+const source = { files: [{ name: 'firestore.rules', content: readFileSync(new URL('../firestore.rules', import.meta.url), 'utf8') }] };
+
+const NOW = '2026-11-25T20:00:00Z';
+const H = 3600e3;
+const at = (ms) => new Date(Date.parse(NOW) + ms).toISOString();
+
+const saved = {
+  decision: 'saved', amount: 249.99, goalId: 'g1', goalName: 'Stocks', store: 'allbirds.com', itemName: 'Tree Runner',
+  route: 'cloud', validated: true, daysDelayed: 16, percentOfRemaining: 16, createdAt: NOW, revisitAfter: at(24 * H),
+};
+const { revisitAfter: _r, ...noRevisit } = saved;
+const continued = { ...noRevisit, decision: 'continued' };
+const bought = { ...noRevisit, decision: 'bought' };
+const earlier = { ...continued, createdAt: at(-2 * H) }; // a decision made 2 hours ago
+const confirmedTrue = { ...earlier, confirmed: true, confirmedAt: NOW };
+
+const base = '/databases/(default)/documents/users';
+const tc = (name, expectation, { uid = 'u1', method = 'create', data, before, coll = 'intercepts', doc } = {}) => ({
+  name,
+  tc: {
+    expectation,
+    request: {
+      auth: uid ? { uid } : null,
+      path: doc ? `${base}/u1` : `${base}/u1/${coll}/x`,
+      method,
+      time: NOW,
+      ...(data ? { resource: { data } } : {}),
+    },
+    ...(before ? { resource: { data: before } } : {}),
+  },
+});
+
+const cases = [
+  // creating decisions
+  tc('create saved', 'ALLOW', { data: saved }),
+  tc('create continued (R2: "Ignore & Buy")', 'ALLOW', { data: continued }),
+  tc('create bought (old value): denied for new records', 'DENY', { data: bought }),
+  tc('create continued with revisitAfter', 'DENY', { data: { ...continued, revisitAfter: at(24 * H) } }),
+  tc('create continued already confirmed', 'DENY', { data: { ...continued, confirmed: true, confirmedAt: NOW } }),
+  tc('create with an unknown decision', 'DENY', { data: { ...continued, decision: 'kept' } }),
+  tc('create by another user', 'DENY', { uid: 'u2', data: continued }),
+  // the one update: confirmed + confirmedAt, once
+  tc('confirm a continued decision (true)', 'ALLOW', { method: 'update', before: earlier, data: { ...earlier, confirmed: true, confirmedAt: NOW } }),
+  tc('confirm a continued decision (false)', 'ALLOW', { method: 'update', before: earlier, data: { ...earlier, confirmed: false, confirmedAt: NOW } }),
+  tc('confirm twice', 'DENY', { method: 'update', before: confirmedTrue, data: { ...confirmedTrue, confirmed: false, confirmedAt: NOW } }),
+  tc('confirm without confirmedAt', 'DENY', { method: 'update', before: earlier, data: { ...earlier, confirmed: true } }),
+  tc('confirmedAt without confirmed', 'DENY', { method: 'update', before: earlier, data: { ...earlier, confirmedAt: NOW } }),
+  tc('confirmedAt not server time', 'DENY', { method: 'update', before: earlier, data: { ...earlier, confirmed: true, confirmedAt: at(-H) } }),
+  tc('confirmed not a bool', 'DENY', { method: 'update', before: earlier, data: { ...earlier, confirmed: 'yes', confirmedAt: NOW } }),
+  tc('confirm and change the amount', 'DENY', { method: 'update', before: earlier, data: { ...earlier, amount: 1, confirmed: true, confirmedAt: NOW } }),
+  tc('confirm and add another field', 'DENY', { method: 'update', before: earlier, data: { ...earlier, confirmed: true, confirmedAt: NOW, orderNumber: '1001' } }),
+  tc('confirm a saved decision', 'DENY', { method: 'update', before: { ...saved, createdAt: at(-2 * H) }, data: { ...saved, createdAt: at(-2 * H), confirmed: true, confirmedAt: NOW } }),
+  tc('confirm an old bought decision', 'DENY', { method: 'update', before: { ...bought, createdAt: at(-2 * H) }, data: { ...bought, createdAt: at(-2 * H), confirmed: true, confirmedAt: NOW } }),
+  tc('confirm true after more than a day', 'DENY', { method: 'update', before: { ...continued, createdAt: at(-26 * H) }, data: { ...continued, createdAt: at(-26 * H), confirmed: true, confirmedAt: NOW } }),
+  tc('confirm false after more than a day', 'ALLOW', { method: 'update', before: { ...continued, createdAt: at(-26 * H) }, data: { ...continued, createdAt: at(-26 * H), confirmed: false, confirmedAt: NOW } }),
+  tc('another user confirms', 'DENY', { uid: 'u2', method: 'update', before: earlier, data: { ...earlier, confirmed: true, confirmedAt: NOW } }),
+  tc('signed out confirms', 'DENY', { uid: null, method: 'update', before: earlier, data: { ...earlier, confirmed: true, confirmedAt: NOW } }),
+  tc('other updates still denied', 'DENY', { method: 'update', before: earlier, data: { ...earlier, itemName: 'x' } }),
+  // reading, deleting, other collections (regression)
+  tc('owner reads a bought (old) decision', 'ALLOW', { method: 'get', before: bought }),
+  tc('owner lists decisions', 'ALLOW', { method: 'list' }),
+  tc('owner deletes a decision', 'ALLOW', { method: 'delete', before: continued }),
+  tc('other user reads', 'DENY', { uid: 'u2', method: 'get', before: continued }),
+  tc('owner sets tone', 'ALLOW', { doc: true, method: 'update', before: {}, data: { tone: 'tough' } }),
+  tc('goal create still validated', 'ALLOW', { coll: 'goals', data: { goalName: 'Trip', goalType: 'trip', goalTarget: 3000, goalCurrent: 0, createdAt: NOW, updatedAt: NOW } }),
+  tc('bad goal still denied', 'DENY', { coll: 'goals', data: { goalName: '', goalType: 'trip', goalTarget: 3000, goalCurrent: 0 } }),
+];
+
+const res = await fetch(`https://firebaserules.googleapis.com/v1/projects/${PROJECT}:test`, {
+  method: 'POST',
+  headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+  body: JSON.stringify({ source, testSuite: { testCases: cases.map((c) => c.tc) } }),
+});
+const json = await res.json();
+if (!res.ok || json.issues?.length) {
+  console.log(res.status === 401 ? 'The Firebase CLI token expired: run any `npx firebase-tools` command, then try again.' : JSON.stringify(json, null, 2).slice(0, 3000));
+}
+let fails = 0;
+(json.testResults ?? []).forEach((r, i) => {
+  const ok = r.state === 'SUCCESS';
+  if (!ok) fails += 1;
+  console.log(ok ? 'PASS' : 'FAIL', cases[i].name, ok ? '' : JSON.stringify(r.debugMessages ?? r.errorPosition ?? r).slice(0, 300));
+});
+console.log(`${(json.testResults ?? []).length - fails}/${cases.length} rules cases passed`);
+process.exit(fails || !json.testResults ? 1 : 0);

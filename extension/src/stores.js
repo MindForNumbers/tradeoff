@@ -22,11 +22,13 @@ export const STORES = [
       (url.hostname === 'localhost' || (url.protocol === 'https:' && url.hostname === HOSTED_DEMO_HOST)) &&
       url.pathname.startsWith('/demo-store/'),
     pageType: (url) => {
+      if (/\/confirmation(\.html)?$/.test(url.pathname)) return 'confirmation'; // after "Place your order"
       if (/\/checkout(\.html)?$/.test(url.pathname)) return 'checkout';
       if (/\/product(\.html)?$/.test(url.pathname)) return 'product';
       return 'unknown';
     },
     totalSelectors: ['[data-order-total]'],
+    confirmationTotalSelectors: ['[data-order-total]'],
     itemSelectors: ['[data-item-name]'],
     placeOrderSelectors: ['[data-place-order]'],
   },
@@ -35,6 +37,8 @@ export const STORES = [
     name: 'amazon.com',
     matches: (url) => url.hostname === 'www.amazon.com',
     pageType: (url) => {
+      // Order confirmation ("Order placed, thanks!"): /gp/buy/thankyou/…, /checkout/…/thankyou
+      if (/^\/(gp\/buy\/|checkout\/)/.test(url.pathname) && /thank-?you/i.test(url.pathname)) return 'confirmation';
       // The cart (and the "Added to cart" page) is the step before checkout; treat it the same way.
       if (/^\/(gp\/cart\/|cart(\/|$)|gp\/aw\/c(\/|$))/.test(url.pathname)) return 'checkout';
       if (/^\/(gp\/buy\/|checkout\/)/.test(url.pathname)) return 'checkout';
@@ -84,6 +88,18 @@ export const STORES = [
     ],
   },
 ];
+
+/**
+ * The store name decisions are recorded under: a built-in store's name, or for a site the
+ * user enabled, its host without "www." (as the adapters name it). Null on a built-in host
+ * outside its store pages.
+ */
+export function storeNameFor(url) {
+  const store = findStore(url);
+  if (store) return store.name;
+  if (BUILT_IN_HOSTS.includes(url.host)) return null;
+  return url.hostname.replace(/^www\./, '');
+}
 
 export function findStore(url) {
   return STORES.find((store) => store.matches(url)) ?? null;

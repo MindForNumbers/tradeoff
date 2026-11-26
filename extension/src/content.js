@@ -17,6 +17,7 @@ import {
   visibleCheckoutControls,
 } from './detect.js';
 import {
+  MSG_ORDER_CONFIRMED,
   MSG_PICK_TOTAL,
   MSG_SIGNAL,
   MSG_SITE_DISABLED,
@@ -24,6 +25,7 @@ import {
   PAUSED_SITES_KEY,
   parsePickTotalReply,
 } from './messages.js';
+import { readConfirmationTotal } from './orderPage.js';
 import { createOverlay } from './overlay.js';
 import { parsePrice } from './price.js';
 import {
@@ -50,6 +52,10 @@ import { hideSavedToast, showNotice, showSavedToast } from './toast.js';
  *     generic adapter (adapters.js). Those never auto-open the overlay at the cart; they step
  *     in only when a checkout button is pressed (in the page or in a cart drawer added later:
  *     the listeners are on window, so new buttons are covered without re-scanning).
+ *   - Order confirmation pages (Shopify's thank-you and order status pages, Amazon's "Order
+ *     placed", the demo store's confirmation): nothing is intercepted; only the order total is
+ *     read and sent, so the latest "Ignore & Buy" decision for this store can be marked as
+ *     confirmed. The order number, address, email and payment details are never read.
  *   - Shopify's checkout page (/checkouts/…): no click, key or submit is ever intercepted or
  *     read there. Instead a last-chance overlay opens once per checkout when the page opens,
  *     with the total from the order summary (shopifyCheckout.js). That covers Shop Pay, PayPal
@@ -74,6 +80,9 @@ const ALIVE_CHECK_MS = 2000; // notices an extension reload even when nothing ha
 const LAST_CHANCE_WAIT_MS = 15_000; // how long the checkout page may take to show its order summary
 const BACK_TO_CART_DELAY_MS = 1800; // after Save on the checkout page: time to read the confirmation
 const CART_SCAN_MS = 1500; // "cart seen, no checkout button" check: at most this often
+const CONFIRMATION_WAIT_MS = 10_000; // how long an order confirmation page may take to show its total
+const CONFIRMATIONS_KEY = 'orderConfirmations'; // chrome.storage.local: { "<host>|<total>": reportedAt }
+const CONFIRMATION_MEMORY_MS = 24 * 60 * 60 * 1000;
 
 const html = document.documentElement;
 const instanceId = Math.random().toString(36).slice(2);
@@ -399,11 +408,13 @@ function start() {
   const staleGate = createStaleGate();
 
   const active = () =>
-    !paused && !stale && !overlayBroken && ownsPage() && store !== null && pageType !== 'payment';
+    !paused && !stale && !overlayBroken && ownsPage() && store !== null && pageType !== 'payment' && pageType !== 'confirmation';
   const realStore = () => store !== null && store.kind !== 'builtin';
-  // Shopify's checkout (payment) page: nothing there is intercepted or read, except the order
-  // summary for the last-chance overlay. Every input listener checks this first.
-  const onPaymentPage = () => pageType === 'payment';
+  // Shopify's checkout (payment) page or an order confirmation page: nothing there is
+  // intercepted or read, except the order summary (last-chance overlay) or the order total
+  // (confirmation). Every input listener checks this first.
+  const onPaymentPage = () => pageType === 'payment' || pageType === 'confirmation';
+  const confirmationTried = new Set(); // confirmation routes handled on this page
   const lastChanceTried = new Set(); // "<host>/<checkout token>" handled on this page
   const shopifyCart = createShopifyCart();
   const nanoTotals = createNanoTotals(() => active() && realStore());
@@ -585,7 +596,11 @@ function start() {
     }
     if (!active() || (pageType !== 'checkout' && !store.interceptAnywhere)) return;
     const onControl = amountOnControl(control);
-    const result = onControl ? { total: onControl, source: 'checkout button label' } : currentTotal(); // read now: it may have changed
+    // Read now: it may have changed. With the button's amount, the items still come from the
+    // cart (Shopify's /cart.js), so the decision doesn't say just "A purchase".
+    const result = onControl
+      ? { total: onControl, source: 'checkout button label', item: store.kind === 'shopify' ? shopifyCart.read()?.item : undefined }
+      : currentTotal();
     if (!result.total) {
       logDetectionFailed(result, `place order (${how})`);
       nanoTotals.maybeRun(); // maybe ready next time
@@ -814,6 +829,55 @@ function start() {
     }
   }
 
+  /* ----- order confirmation: mark the latest "Ignore & Buy" as confirmed ----- */
+
+  function orderConfirmation() {
+    const route = routeOf(location.href);
+    if (confirmationTried.has(route)) return;
+    waitForTotal(route, {
+      read: () => readConfirmationTotal(document, store), // the order total only
+      onFound: (result) => {
+        confirmationTried.add(route);
+        reportConfirmation(result.total);
+      },
+      onGiveUp: () => {
+        confirmationTried.add(route);
+        reportConfirmation(null);
+      },
+      when: 'order confirmation page',
+      timeoutMs: CONFIRMATION_WAIT_MS,
+    });
+  }
+
+  /** Sends only the total (or null). Once per store and total a day, so a reload confirms nothing twice. */
+  async function reportConfirmation(orderTotal) {
+    if (stale || !ownsPage() || paused) return;
+    const now = Date.now();
+    const key = `${location.host}|${orderTotal ?? 'none'}`;
+    const raw = await readLocal(CONFIRMATIONS_KEY);
+    const seen = {};
+    if (raw && typeof raw === 'object') {
+      for (const [k, at] of Object.entries(raw)) {
+        if (typeof k === 'string' && k.length <= 300 && Number.isInteger(at) && at <= now && now - at < CONFIRMATION_MEMORY_MS) seen[k] = at;
+      }
+    }
+    if (seen[key]) {
+      console.info(`${LOG} order confirmation page: already reported today`, { store: store.name, total: orderTotal });
+      return;
+    }
+    const reply = await send({ type: MSG_ORDER_CONFIRMED, total: orderTotal });
+    const result = reply?.ok ? reply.result : null;
+    if (result?.confirmed) {
+      console.info(`${LOG} order confirmation page: your "Ignore & Buy" decision is now marked as bought`, { store: store.name, total: orderTotal });
+      await writeLocal(CONFIRMATIONS_KEY, { ...seen, [key]: now });
+    } else {
+      console.info(`${LOG} order confirmation page: nothing marked (${result?.reason ?? reply?.error?.message ?? 'no answer'})`, {
+        store: store.name,
+        total: orderTotal,
+      });
+    }
+  }
+
   /* ----- "cart seen, but no checkout button found" ----- */
 
   // Checks (throttled, on DOM changes) whether a cart is on screen and has a checkout button
@@ -886,6 +950,10 @@ function start() {
     store = resolveStore(url);
     pageType = store ? store.pageType(url) : 'unknown';
     if (!store || paused || stale) return;
+    if (pageType === 'confirmation') {
+      orderConfirmation(); // reads only the order total; nothing is intercepted here
+      return;
+    }
     if (pageType === 'payment') {
       if (store.kind === 'shopify') {
         lastChance(); // shows the overlay once when the page opens; never holds a payment button

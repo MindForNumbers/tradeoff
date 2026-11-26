@@ -119,18 +119,27 @@ The extension's ID is fixed by the `key` in `extension/manifest.json`: `kcegoipi
 **What gets saved**
 
 When you're signed in, each choice in the overlay is saved to Firestore as `users/{uid}/intercepts/{id}`:
-- **Fields:** decision (`saved` or `bought`), the amount, the goal, the store and item names, which reality check you had when you chose (`route`), whether its facts were verified, and the days-delayed and percentage figures.
+- **Fields:** decision (`saved` for "Save for 24 hours", `continued` for "Ignore & Buy"), the amount, the goal, the store and item names, which reality check you had when you chose (`route`), whether its facts were verified, and the days-delayed and percentage figures.
 - **Route:**
   - `on-device` or `cloud`: the AI had answered.
   - `pending`: you chose before the AI answered, or there was no goal to compare. The dashboard shows it as **Before AI** in grey.
   - `fallback`: the engine failed, so you saw the sentence built on your device. The dashboard shows it as **Fallback** in amber.
   - Records saved before step 3.7 used `fallback` for both of the last two.
 - **"Save for 24 hours"** also records `revisitAfter`, 24 hours later. It doesn't change the goal's saved amount, because no money actually moved.
+- **"Ignore & Buy"** records `continued`: you went on to checkout, which isn't yet a purchase. Records saved before R2 say `bought`; they're shown as they are.
+- **Order confirmations:** when an order confirmation page opens, the content script reads only the order total and sends it to the background, which takes the store's name from the page address. Confirmation pages are Shopify's thank-you and order status pages (`/checkouts/…/thank-you`, `/orders/…`), Amazon's "Order placed" page, and the demo store's `confirmation.html`, which its "Place your order" now leads to. The offscreen document then marks the most recent `continued` decision for that store, made within 24 hours with a similar amount (10% below to 30% above, for shipping, tax or a protection add-on), with `confirmed: true` and `confirmedAt`. Without a total on the page (some Amazon pages), only the latest decision for the store from the last 2 hours is marked. The order number, address, email and payment details are never read or stored. A reload of the confirmation page doesn't confirm a second decision.
+- **Firestore rules:** a decision can be updated exactly once, only to add `confirmed` (true or false) and `confirmedAt` (server time) to a `continued` decision, with `confirmed: true` only within a day of the decision. `npm run test:rules` checks the rules with Google's Rules API (needs a signed-in Firebase CLI).
 - **Never saved:** impulse or browsing signals.
 
 The buttons never wait for the save. The offscreen document retries once and logs a failure. When you're signed out, nothing is saved.
 
-The dashboard's **Total Money Saved** is the live sum of your `saved` decisions, and **Recent decisions** lists the last 10.
+The dashboard's **Total Money Saved** is the live sum of your `saved` decisions, and **Recent decisions** lists the last 10, each marked:
+- **Saved**.
+- **Bought**: confirmed by an order confirmation page, or an old `bought` record.
+- **Continued to checkout**: "Ignore & Buy", waiting up to 24 hours for an order confirmation.
+- **Didn't buy**, with a **Changed your mind** pill: "Ignore & Buy", but no order confirmation within 24 hours.
+
+"Didn't buy" is counted separately (a **Didn't buy** tile and a line under the total), never in Total Money Saved.
 
 **Impulse score and Boss Mechanics**
 

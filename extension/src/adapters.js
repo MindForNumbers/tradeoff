@@ -22,12 +22,23 @@ const SHOPIFY_PRODUCT_RE = new RegExp(`^${LOCALE}(?:/collections/[^/]+)?/product
 // Shopify's own checkout (payment step): /checkouts/…, /checkout, /<shop id>/checkouts/…
 const SHOPIFY_PAYMENT_RE = /(^|\/)checkouts?(\/|$)/i;
 const SHOPIFY_CHECKOUTS_RE = /(^|\/)checkouts\//i;
+// Order confirmation: the checkout's thank-you page, or the order status page
+// (/orders/<token>, optionally after the shop id), never the account's order history.
+const SHOPIFY_THANK_YOU_RE = /(^|\/)checkouts\/.*thank[-_]?you|(^|\/)thank[-_]you\/?$/i;
+const SHOPIFY_ORDER_STATUS_RE = /^\/(\d+\/)?orders\/[A-Za-z0-9_-]+/;
+
+/** True for Shopify's order confirmation (thank-you or order status) page. */
+export function isShopifyConfirmation(url) {
+  return SHOPIFY_THANK_YOU_RE.test(url.pathname) || SHOPIFY_ORDER_STATUS_RE.test(url.pathname);
+}
 
 /**
- * 'product' | 'checkout' (the cart page) | 'payment' (Shopify's checkout: TradeOff doesn't
- * run there) | 'other'.
+ * 'product' | 'checkout' (the cart page) | 'payment' (Shopify's checkout: nothing is
+ * intercepted there; only the last-chance overlay) | 'confirmation' (the order was placed:
+ * only the order total is read) | 'other'.
  */
 export function shopifyPageType(url) {
+  if (isShopifyConfirmation(url)) return 'confirmation';
   if (url.hostname.startsWith('checkout.') || url.hostname === 'shop.app' || SHOPIFY_PAYMENT_RE.test(url.pathname)) {
     return 'payment';
   }
@@ -42,6 +53,7 @@ export function shopifyPageType(url) {
  */
 export function genericPageType(url) {
   const path = url.pathname.toLowerCase();
+  if (SHOPIFY_THANK_YOU_RE.test(path)) return 'confirmation';
   if (SHOPIFY_CHECKOUTS_RE.test(path)) return 'payment';
   if (/(^|\/)(cart|basket|bag|shopping-?cart|shopping-?bag|checkout)(\/|\.|$)/.test(path)) return 'checkout';
   if (/(^|\/)(products?|item|items|p|dp)\/[^/]/.test(path)) return 'product';
@@ -54,7 +66,7 @@ export function genericPageType(url) {
  */
 export function enabledSitePageType(url) {
   const shopify = shopifyPageType(url);
-  if (shopify === 'payment') return 'other';
+  if (shopify === 'payment' || shopify === 'confirmation') return 'other';
   if (shopify !== 'other') return shopify;
   return genericPageType(url);
 }

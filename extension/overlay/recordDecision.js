@@ -11,7 +11,7 @@ const LOG = '[TradeOff overlay]';
 export function buildDecisionRecord({ choice, total, store, item, goal, facts, engine }) {
   const answered = engine?.status === 'done';
   return {
-    decision: choice === 'save' ? 'saved' : 'bought',
+    decision: choice === 'save' ? 'saved' : 'continued', // "Ignore & Buy": went on to checkout, not (yet) a purchase
     amount: total,
     goalId: goal && facts ? goal.id : null,
     goalName: goal && facts ? facts.goalName : null,

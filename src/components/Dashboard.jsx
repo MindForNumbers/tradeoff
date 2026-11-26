@@ -3,7 +3,8 @@ import { signInWithPopup, signOut } from 'firebase/auth';
 import { auth, googleProvider } from '../lib/firebase';
 import { useAuth } from '../hooks/useAuth';
 import { GOAL_TYPES, createGoal, deleteGoal, subscribeToGoals } from '../lib/goals';
-import { subscribeToRecentDecisions, subscribeToSavedTotal } from '../lib/intercepts';
+import { decisionStatus, summarizeDidntBuy } from '../lib/decisionStatus';
+import { subscribeToContinued, subscribeToRecentDecisions, subscribeToSavedTotal } from '../lib/intercepts';
 import { DEFAULT_MONTHLY_SAVINGS } from '../lib/opportunityMath';
 import { saveMonthlySavings, subscribeToSettings } from '../lib/userSettings';
 import EngineLab from './EngineLab';
@@ -207,6 +208,11 @@ function DashboardView({ user }) {
   const [settings, setSettings] = useState({ loading: true, monthlySavings: null });
   const [savings, setSavings] = useState({ loading: true, total: 0, count: 0 });
   const [recent, setRecent] = useState({ loading: true, items: [] });
+  const [continued, setContinued] = useState({ loading: true, items: [] });
+  const now = useNow();
+  // "Didn't buy": continued to checkout, but no order confirmation within 24 hours.
+  // Shown on its own; not part of Total Money Saved.
+  const didntBuy = useMemo(() => ({ loading: continued.loading, ...summarizeDidntBuy(continued.items, now) }), [continued, now]);
 
   // Decisions saved by the Chrome extension (users/{uid}/intercepts), live.
   useEffect(
@@ -217,6 +223,18 @@ function DashboardView({ user }) {
         (err) => {
           setError(friendlyFirestoreError(err));
           setSavings((s) => ({ ...s, loading: false }));
+        }
+      ),
+    [user.uid]
+  );
+  useEffect(
+    () =>
+      subscribeToContinued(
+        user.uid,
+        (items) => setContinued({ loading: false, items }),
+        (err) => {
+          setError(friendlyFirestoreError(err));
+          setContinued((c) => ({ ...c, loading: false }));
         }
       ),
     [user.uid]
@@ -294,7 +312,7 @@ function DashboardView({ user }) {
           </div>
         )}
 
-        <TotalSavedCard savings={savings} stats={stats} loading={loading} />
+        <TotalSavedCard savings={savings} didntBuy={didntBuy} stats={stats} loading={loading} />
 
         <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-5">
           <div className="space-y-6 lg:col-span-2">
@@ -307,7 +325,7 @@ function DashboardView({ user }) {
         </div>
 
         <div className="mt-6">
-          <RecentDecisions recent={recent} />
+          <RecentDecisions recent={recent} now={now} />
         </div>
 
         <div className="mt-6">
@@ -356,7 +374,7 @@ function Header({ user }) {
   );
 }
 
-function TotalSavedCard({ savings, stats, loading }) {
+function TotalSavedCard({ savings, didntBuy, stats, loading }) {
   return (
     <section className="relative overflow-hidden rounded-3xl border border-emerald-400/20 bg-linear-to-br from-emerald-500/15 via-zinc-900/80 to-zinc-900/80 p-8 shadow-2xl shadow-emerald-950/40 backdrop-blur-xl">
       <div aria-hidden="true" className="absolute -right-16 -top-16 h-56 w-56 rounded-full bg-emerald-400/10 blur-2xl" />
@@ -381,10 +399,16 @@ function TotalSavedCard({ savings, stats, loading }) {
                 ? `From ${savings.count} ${savings.count === 1 ? 'purchase' : 'purchases'} you saved instead of buying`
                 : 'Choose "Save for 24 hours" at a checkout to start counting'}
           </p>
+          {!didntBuy.loading && didntBuy.count > 0 && (
+            <p className="mt-1 text-sm text-teal-300/90">
+              {`You also changed your mind on ${didntBuy.count} ${didntBuy.count === 1 ? 'purchase' : 'purchases'} (${formatMoney(didntBuy.total)}) after continuing to checkout. Not counted above.`}
+            </p>
+          )}
         </div>
 
-        <dl className="grid grid-cols-3 gap-3 md:w-96">
+        <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4 md:w-[30rem]">
           <Stat label="Saves" value={savings.loading ? '–' : savings.count} />
+          <Stat label="Didn't buy" value={didntBuy.loading ? '–' : didntBuy.count} />
           <Stat label="Goals" value={stats.count} />
           <Stat label="Goal progress" value={`${Math.round(stats.progress)}%`} />
         </dl>
@@ -455,8 +479,24 @@ function useNow(intervalMs = 60_000) {
   return now;
 }
 
-function RecentDecisions({ recent }) {
-  const now = useNow();
+// What became of each decision (decisionStatus.js): the label, its pill and a screen-reader hint.
+const STATUS_UI = {
+  saved: { label: 'Saved', className: 'bg-emerald-500/15 text-emerald-300' },
+  bought: { label: 'Bought', className: 'bg-amber-500/15 text-amber-300', hint: 'the order was confirmed' },
+  continued: {
+    label: 'Continued to checkout',
+    className: 'bg-sky-500/10 text-sky-300',
+    hint: 'waiting for an order confirmation, up to 24 hours',
+  },
+  'didnt-buy': {
+    label: "Didn't buy",
+    className: 'bg-zinc-500/10 text-zinc-300',
+    pill: 'Changed your mind',
+    hint: 'no order confirmation within 24 hours',
+  },
+};
+
+function RecentDecisions({ recent, now }) {
   return (
     <section
       aria-labelledby="recent-decisions"
@@ -491,7 +531,7 @@ function RecentDecisions({ recent }) {
         <ul className="mt-5 divide-y divide-white/5">
           {recent.items.map((d) => {
             const route = ROUTE_UI[d.route] ?? ROUTE_UI.fallback;
-            const saved = d.decision === 'saved';
+            const status = STATUS_UI[decisionStatus(d, now)];
             return (
               <li key={d.id} className="flex items-center gap-4 py-3.5">
                 <div className="min-w-0 flex-1">
@@ -522,13 +562,15 @@ function RecentDecisions({ recent }) {
                 </div>
                 <div className="flex shrink-0 flex-col items-end gap-1">
                   <span className="text-sm font-semibold text-white tabular-nums">{formatMoney(d.amount)}</span>
-                  <span
-                    className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
-                      saved ? 'bg-emerald-500/15 text-emerald-300' : 'bg-amber-500/15 text-amber-300'
-                    }`}
-                  >
-                    {saved ? 'Saved' : 'Bought'}
+                  <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${status.className}`} title={status.hint}>
+                    {status.label}
+                    {status.hint && <span className="sr-only"> ({status.hint})</span>}
                   </span>
+                  {status.pill && (
+                    <span className="rounded-full border border-teal-400/30 bg-teal-500/15 px-2 py-0.5 text-[11px] font-semibold text-teal-200">
+                      {status.pill}
+                    </span>
+                  )}
                 </div>
               </li>
             );

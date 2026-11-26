@@ -164,7 +164,7 @@
       <div class="row total"><span>Order total</span><span data-order-total>$249.99</span></div>
       <button class="btn" type="button" id="place-order" data-place-order>Place your order</button>
       <p class="fine">By placing your order you agree to nothing: this is a demo.</p>
-      <div class="notice" id="notice" role="status">Demo store: no order was placed and nothing was charged.</div>
+      <div class="notice" id="notice" role="status">Demo store: nothing is charged. Taking you to the order confirmation…</div>
     </aside>
   </main>
 
@@ -181,8 +181,14 @@
           });
         }
       }
+      // "Place your order" (once TradeOff lets it through) goes to the demo order confirmation,
+      // with the order total, like a real store's thank-you page.
       document.getElementById('place-order').addEventListener('click', function () {
         document.getElementById('notice').classList.add('show');
+        var total = document.querySelector('[data-order-total]').textContent.replace(/[$,\s]/g, '');
+        setTimeout(function () {
+          location.href = 'confirmation.html?total=' + encodeURIComponent(total);
+        }, 600);
       });
     })();
   </script>

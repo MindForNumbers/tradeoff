@@ -20,16 +20,19 @@ import {
   getDoc,
   getDocs,
   getFirestore,
+  limit,
   onSnapshot,
   orderBy,
   query,
   serverTimestamp,
   setDoc,
+  updateDoc,
   where,
 } from 'firebase/firestore';
 import { app } from '../../src/lib/firebaseCore.js';
 import { DEFAULT_MONTHLY_SAVINGS, sanitizeText } from '../../src/lib/opportunityMath.js';
 import { TONES } from '../src/messages.js';
+import { pickDecisionToConfirm } from '../src/confirmations.js';
 import { writeWithOneRetry } from './retry.js';
 
 const auth = getAuth(app);
@@ -278,5 +281,46 @@ export async function recordDecision(record) {
   }
   console.error(`${LOG} couldn't save the decision after ${result.attempts} attempts`, result.error);
   return { saved: false, reason: 'error', error: String(result.error?.code ?? result.error?.message ?? result.error) };
+}
+
+/* ---------- order confirmations ---------- */
+
+const RECENT_FOR_CONFIRMATION = 30;
+
+/**
+ * An order confirmation page was seen on `store` with this order total (or null): marks the
+ * matching "Ignore & Buy" decision (see pickDecisionToConfirm) as confirmed. Writes only
+ * confirmed: true and confirmedAt, once per decision (the rules allow nothing else).
+ * Returns { confirmed: true } or { confirmed: false, reason }.
+ */
+export async function confirmDecision({ store, total }) {
+  await authReady;
+  const user = auth.currentUser;
+  if (!user) return { confirmed: false, reason: 'signed out' };
+  const name = sanitizeText(store, 120); // stored the same way in recordDecision()
+  const snap = await getDocs(
+    query(collection(db, 'users', user.uid, 'intercepts'), orderBy('createdAt', 'desc'), limit(RECENT_FOR_CONFIRMATION))
+  );
+  const records = snap.docs.map((d) => ({
+    id: d.id,
+    decision: d.get('decision'),
+    store: d.get('store'),
+    amount: d.get('amount'),
+    confirmed: d.get('confirmed'),
+    createdAt: d.get('createdAt')?.toMillis?.() ?? null,
+  }));
+  const pick = pickDecisionToConfirm(records, { store: name, total });
+  if (!pick.id) {
+    console.info(`${LOG} order confirmation: nothing marked (${pick.reason})`);
+    return { confirmed: false, reason: pick.reason };
+  }
+  const ref = doc(db, 'users', user.uid, 'intercepts', pick.id);
+  const result = await writeWithOneRetry(() => updateDoc(ref, { confirmed: true, confirmedAt: serverTimestamp() }));
+  if (result.ok || result.queued) {
+    console.info(`${LOG} order confirmation: decision marked as bought`, { id: pick.id });
+    return { confirmed: true };
+  }
+  console.warn(`${LOG} order confirmation: couldn't mark the decision`, result.error);
+  return { confirmed: false, reason: 'error' };
 }
 

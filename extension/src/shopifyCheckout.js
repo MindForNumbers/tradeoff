@@ -120,6 +120,19 @@ export function readCheckoutSummary(doc) {
   return { total, subtotal, item };
 }
 
+/**
+ * The order total on an order confirmation page, and nothing else: { total } or
+ * { total: null, reason }. Shopify's thank-you and order status pages show the same order
+ * summary ("Total" row); other stores' pages are read by `fallback(doc)` (labels such as
+ * "Order total"). The order number, address, email and payment details are never read.
+ */
+export function readOrderTotal(doc, fallback = () => ({ total: null, reason: 'no-total-element' })) {
+  const { total, reason } = readMoneyLines(doc);
+  if (total) return { total };
+  const other = fallback(doc);
+  return other?.total ? { total: other.total } : { total: null, reason: other?.reason ?? reason ?? 'no-total-element' };
+}
+
 /* ---------- once per checkout, and not right after the cart's overlay ---------- */
 
 const isHost = (v) => typeof v === 'string' && v.length > 0 && v.length <= 253 && /^[a-z0-9.-]+(:\d+)?$/i.test(v);

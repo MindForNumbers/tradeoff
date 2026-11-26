@@ -56,7 +56,7 @@ describe('rejections name the field and reason, never the value', () => {
   it('covers the other messages', () => {
     const fails = [
       [checkDecisionRecord({ decision: 'saved', amount: 5, goalId: null, goalName: null, store: '', itemName: '', route: 'pending', validated: true, daysDelayed: null, percentOfRemaining: null }), 'validated', /not an AI route/],
-      [checkDecisionRecord({ decision: 'kept' }), 'decision', /one of saved, bought/],
+      [checkDecisionRecord({ decision: 'kept' }), 'decision', /one of saved, continued/],
       [checkSignal({ signal: 'checkout', total: 5, item: SECRET.repeat(20) }), 'item', /at most 300 characters, got text of 540/],
       [checkSignal({ signal: 'page', arrival: { ad: 'yes', social: false } }), 'arrival.ad', /true or false, got text of 3/],
       [checkToneRequest({ tone: SECRET }), 'tone', /gentle, direct, tough, got another value/],

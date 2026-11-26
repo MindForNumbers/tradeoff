@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Order placed · Northwind Supply (demo)</title>
+  <style>
+    :root {
+      --ink: #1c2430;
+      --muted: #5f6b7a;
+      --line: #e3e7ec;
+      --bg: #f6f7f9;
+      --brand: #1f5f8b;
+      --brand-dark: #174a6d;
+      --cta: #f2b33d;
+      --cta-dark: #e0a22c;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      color: var(--ink);
+      background: var(--bg);
+      line-height: 1.5;
+    }
+    .demo-banner {
+      background: #fff4d6;
+      color: #6b4e00;
+      text-align: center;
+      font-size: 13px;
+      padding: 6px 12px;
+      border-bottom: 1px solid #f0dfa8;
+    }
+    header { background: #fff; border-bottom: 1px solid var(--line); }
+    .bar {
+      max-width: 1040px;
+      margin: 0 auto;
+      padding: 14px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .logo { font-weight: 700; font-size: 20px; letter-spacing: -0.02em; color: var(--brand); text-decoration: none; }
+    .logo span { color: var(--ink); font-weight: 500; }
+    .step { font-size: 14px; color: var(--muted); }
+    main {
+      max-width: 1040px;
+      margin: 32px auto;
+      padding: 0 20px;
+      display: grid;
+      grid-template-columns: 1.4fr 1fr;
+      gap: 28px;
+      align-items: start;
+    }
+    h1 { font-size: 26px; margin: 0 0 20px; letter-spacing: -0.01em; grid-column: 1 / -1; }
+    .card {
+      background: #fff;
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      padding: 20px;
+      margin-bottom: 16px;
+    }
+    .card h2 { font-size: 16px; margin: 0 0 10px; }
+    .card p { margin: 0; color: var(--muted); font-size: 14px; }
+    .item { display: flex; gap: 14px; align-items: center; }
+    .thumb {
+      width: 64px;
+      height: 64px;
+      border-radius: 10px;
+      background: #e8eef4;
+      display: grid;
+      place-items: center;
+      flex: none;
+    }
+    .item-name { font-weight: 600; }
+    .item-meta { font-size: 13px; color: var(--muted); }
+    .item-price { margin-left: auto; font-weight: 600; }
+    .summary h2 { font-size: 18px; margin: 0 0 14px; }
+    .row { display: flex; justify-content: space-between; font-size: 14px; margin: 6px 0; color: var(--muted); }
+    .row.total {
+      border-top: 1px solid var(--line);
+      margin-top: 14px;
+      padding-top: 14px;
+      font-size: 20px;
+      font-weight: 700;
+      color: var(--ink);
+    }
+    .free { color: #2f7d4f; }
+    .btn {
+      display: block;
+      width: 100%;
+      margin-top: 18px;
+      padding: 13px 16px;
+      border: 0;
+      border-radius: 999px;
+      background: var(--cta);
+      color: var(--ink);
+      font: inherit;
+      font-weight: 700;
+      font-size: 16px;
+      cursor: pointer;
+    }
+    .btn:hover { background: var(--cta-dark); }
+    .fine { font-size: 12px; color: var(--muted); margin: 12px 0 0; text-align: center; }
+    .notice {
+      display: none;
+      margin-top: 14px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: #eaf3fa;
+      color: var(--brand-dark);
+      font-size: 14px;
+    }
+    .notice.show { display: block; }
+    @media (max-width: 760px) { main { grid-template-columns: 1fr; } }
+  </style>
+  <style>
+    .confirm { max-width: 640px; margin: 32px auto; padding: 0 20px; }
+    .confirm .card { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 24px; }
+    .confirm h1 { margin: 0 0 6px; font-size: 24px; }
+    .confirm .ok { color: #1d7a46; font-weight: 600; }
+    .confirm .row { display: flex; justify-content: space-between; padding: 8px 0; border-top: 1px solid var(--line); }
+    .confirm .row.total { font-weight: 700; font-size: 18px; }
+    .confirm .muted { color: var(--muted); font-size: 14px; }
+  </style>
+</head>
+<body>
+  <div class="demo-banner">Demo store for testing TradeOff. Northwind Supply is fictional and nothing here is for sale.</div>
+  <header>
+    <div class="bar">
+      <a class="logo" href="product.html">Northwind <span>Supply</span></a>
+      <span class="step">Order placed</span>
+    </div>
+  </header>
+  <main class="confirm">
+    <div class="card">
+      <p class="ok">Order placed, thank you!</p>
+      <h1>Your order is confirmed</h1>
+      <p class="muted">Order <span data-order-number>#NW-10482</span> · a confirmation was sent to <span data-email>you@example.com</span></p>
+      <div class="row"><span>Shipping to</span><span data-address>1 Demo Way, Springfield</span></div>
+      <div class="row"><span>Paid with</span><span data-payment>Visa ending in 4242</span></div>
+      <div class="row total"><span>Order total</span><span data-order-total>$249.99</span></div>
+      <p class="muted">Demo store: no order was placed and nothing was charged. The order number, address and card above are made up.</p>
+      <p><a href="product.html">Back to the store</a></p>
+    </div>
+  </main>
+
+  <script>
+    // ?total= from the checkout page (the amount that was "ordered").
+    (function () {
+      var raw = new URLSearchParams(location.search).get('total');
+      var amount = Number(String(raw ?? '').replace(/[$,\s]/g, ''));
+      if (raw !== null && Number.isFinite(amount) && amount > 0) {
+        document.querySelector('[data-order-total]').textContent = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(amount);
+      }
+    })();
+  </script>
+</body>
+</html>

@@ -13,6 +13,8 @@
  *   tradeoff:status      -> the popup's engine and account status (the background adds the site part)
  *   tradeoff:set-tone    -> save the user's tone to users/{uid}.tone (overrides the Remote Config default)
  *   tradeoff:pick-total  -> Gemini Nano picks an unknown store's total from page snippets (on this device only)
+ *   tradeoff:confirm-decision -> an order confirmation page was seen: mark the matching
+ *                           "Ignore & Buy" decision confirmed (confirmed: true, confirmedAt)
  * After a sign-in or sign-out it broadcasts tradeoff:auth-changed so an open overlay reloads.
  *
  * View the logs at chrome://extensions → TradeOff → Inspect views: offscreen.html
@@ -29,6 +31,7 @@ import { describeNano } from '../src/engineStatus.js';
 import {
   MSG_AUTH_CHANGED,
   MSG_BOSS_CONFIG,
+  MSG_CONFIRM_DECISION,
   MSG_CONTEXT,
   MSG_CREDENTIAL,
   MSG_DECISION,
@@ -39,6 +42,7 @@ import {
   MSG_STATUS,
   MSG_WARM,
   OFFSCREEN_TARGET,
+  checkConfirmDecision,
   checkCredential,
   checkDecisionRecord,
   checkPickTotal,
@@ -48,6 +52,7 @@ import {
   serializeError,
 } from '../src/messages.js';
 import {
+  confirmDecision,
   getUserTone,
   loadAccountStatus,
   loadContext,
@@ -184,6 +189,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     const record = checked(checkDecisionRecord(message.payload), message.type, sendResponse);
     if (!record) return false;
     work = recordDecision(record);
+  } else if (message.type === MSG_CONFIRM_DECISION) {
+    const request = checked(checkConfirmDecision(message), message.type, sendResponse);
+    if (!request) return false;
+    work = confirmDecision(request);
   } else if (message.type === MSG_STATUS) {
     work = status(); // takes no fields; the background checked the popup's request
   } else if (message.type === MSG_SET_TONE) {

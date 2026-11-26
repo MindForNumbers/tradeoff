@@ -47,7 +47,9 @@ import {
   MSG_BOSS_CONFIG,
   MSG_CONTEXT,
   MSG_CREDENTIAL,
+  MSG_CONFIRM_DECISION,
   MSG_DECISION,
+  MSG_ORDER_CONFIRMED,
   MSG_DISABLE_SITE,
   MSG_IMPULSE,
   MSG_PAUSE_SITE,
@@ -70,6 +72,7 @@ import {
   checkBareRequest,
   checkCredential,
   checkDecisionRecord,
+  checkOrderConfirmed,
   checkDisableSite,
   checkPauseRequest,
   checkPickTotal,
@@ -81,9 +84,9 @@ import {
   serializeError,
 } from './messages.js';
 import { siteKey } from './engineStatus.js';
-import { enabledSitePageType } from './adapters.js';
+import { enabledSitePageType, genericPageType, shopifyPageType } from './adapters.js';
 import { canEnableUrl, enabledOriginsFrom, isBuiltInUrl, originFromPattern, originPattern, scriptIdFor } from './sites.js';
-import { findStore } from './stores.js';
+import { findStore, storeNameFor } from './stores.js';
 import { VISIT_IDLE_MS, recordCheckout, recordHidden, recordPage, signalsFor } from './visit.js';
 
 const LOG = '[TradeOff background]';
@@ -237,6 +240,25 @@ async function storePage(sender) {
   }
   if (!(await isEnabledOrigin(url.origin))) return null;
   return { storeId: url.host, pageType: enabledSitePageType(url) };
+}
+
+/**
+ * The store name for a content script on an order confirmation page, or null if the sender's
+ * page isn't one (by its URL: a built-in store's confirmation page, or Shopify's thank-you /
+ * order status page on an enabled site). The site itself is checked by the onSite gate.
+ */
+function confirmationStore(sender) {
+  let url;
+  try {
+    url = new URL(sender.url);
+  } catch {
+    return null;
+  }
+  const store = findStore(url);
+  const isConfirmation = store
+    ? store.pageType(url) === 'confirmation'
+    : shopifyPageType(url) === 'confirmation' || genericPageType(url) === 'confirmation';
+  return isConfirmation ? storeNameFor(url) : null;
 }
 
 // Runs one task at a time per key, in arrival order, so a checkout signal is stored
@@ -629,6 +651,14 @@ const ROUTES = {
     fromOverlay(sender)
       ? orReject(checkDecisionRecord(message.payload), (payload) => onSite({ forward: { type: MSG_DECISION, payload } }))
       : wrongSender('the overlay', sender),
+  [MSG_ORDER_CONFIRMED]: (message, sender) => {
+    if (!fromContentScript(sender)) return wrongSender('a content script', sender);
+    const store = confirmationStore(sender);
+    if (!store) return { reject: { field: 'sender.url', reason: 'not an order confirmation page' } };
+    return orReject(checkOrderConfirmed(message), ({ total }) =>
+      onSite({ forward: { type: MSG_CONFIRM_DECISION, store, total } })
+    );
+  },
   [MSG_SIGNAL]: (message, sender) => {
     if (!fromContentScript(sender)) return wrongSender('a content script', sender);
     const tabId = senderTabId(sender);

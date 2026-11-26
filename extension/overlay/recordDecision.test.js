@@ -57,7 +57,7 @@ describe('decision route after a high-score run (3.6 regression)', () => {
     const record = buildDecisionRecord({
       choice: 'buy', total: 249.99, store: 'Northwind Supply (demo)', item: 'Aurora Wireless Earbuds', goal, facts, engine,
     });
-    assert.equal(record.decision, 'bought');
+    assert.equal(record.decision, 'continued'); // R2: went on to checkout, not (yet) bought
     assert.equal(record.route, 'on-device');
     assert.equal(record.validated, true);
     // The background and the offscreen document both re-validate it; the route must survive.

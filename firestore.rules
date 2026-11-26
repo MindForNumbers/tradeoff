@@ -16,12 +16,15 @@ service cloud.firestore {
 
     // A checkout decision from the Chrome extension (users/{uid}/intercepts/{id}).
     // No impulse or browsing signals: only these fields are allowed.
+    // 'saved': "Save for 24 hours". 'continued': "Ignore & Buy" (went on to checkout; marked
+    // confirmed later if an order confirmation page is seen). Records from before R2 say
+    // 'bought'; they stay readable, but new ones can't be created.
     function validIntercept(d) {
       return d.keys().hasAll(['decision', 'amount', 'goalId', 'goalName', 'store', 'itemName', 'route',
                               'validated', 'daysDelayed', 'percentOfRemaining', 'createdAt'])
         && d.keys().hasOnly(['decision', 'amount', 'goalId', 'goalName', 'store', 'itemName', 'route',
                              'validated', 'daysDelayed', 'percentOfRemaining', 'createdAt', 'revisitAfter'])
-        && d.decision in ['saved', 'bought']
+        && d.decision in ['saved', 'continued']
         && d.amount is number && d.amount > 0 && d.amount <= 1000000000
         // goalId and goalName are both set, or both null (no goal yet)
         && ((d.goalId == null && d.goalName == null)
@@ -38,12 +41,25 @@ service cloud.firestore {
             || (d.percentOfRemaining is number && d.percentOfRemaining >= 0 && d.percentOfRemaining <= 1000000))
         && d.createdAt == request.time
         // "Save for 24 hours": revisitAfter is about 24 h from now (an hour either way for clock skew).
-        // "Ignore & Buy" has no revisitAfter.
+        // "Ignore & Buy" ('continued') has no revisitAfter.
         && (d.decision == 'saved'
             ? ('revisitAfter' in d && d.revisitAfter is timestamp
                && d.revisitAfter > request.time + duration.value(23, 'h')
                && d.revisitAfter < request.time + duration.value(25, 'h'))
             : !('revisitAfter' in d));
+    }
+
+    // The one update a decision allows: an order confirmation sets confirmed (true or false)
+    // and confirmedAt (server time), once, on a 'continued' decision. Nothing else changes.
+    // confirmed: true only within a day of the decision (an hour's slack for clock skew).
+    function validConfirmation(before, after) {
+      return before.decision == 'continued'
+        && !('confirmed' in before) && !('confirmedAt' in before)
+        && after.diff(before).affectedKeys().hasOnly(['confirmed', 'confirmedAt'])
+        && after.diff(before).addedKeys().hasAll(['confirmed', 'confirmedAt'])
+        && after.confirmed is bool
+        && after.confirmedAt == request.time
+        && (after.confirmed == false || request.time < before.createdAt + duration.value(25, 'h'));
     }
 
     // users/{uid}: monthlySavings (dashboard) and tone (extension popup). Only tone is
@@ -61,10 +77,12 @@ service cloud.firestore {
         allow create, update: if isOwner(uid) && validGoal(request.resource.data);
       }
 
-      // Decisions are a log: create and delete only, never updated.
+      // Decisions are a log: created and deleted, and updated only once, to record whether
+      // an "Ignore & Buy" ended in an order (validConfirmation).
       match /intercepts/{interceptId} {
         allow read, delete: if isOwner(uid);
         allow create: if isOwner(uid) && validIntercept(request.resource.data);
+        allow update: if isOwner(uid) && validConfirmation(resource.data, request.resource.data);
       }
     }
   }
