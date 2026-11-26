@@ -22,8 +22,7 @@ stats lines. It also gets the top stores and the riskiest day, which stay on the
 
 ## Template text
 
-The sentence 3 line follows the console edit as described ("a suggestion the person can act on").
-Check that it matches the console word for word.
+Checked against the live template through the AI Logic API on 26 November 2026: identical.
 
 ```
 ---
@@ -50,7 +49,7 @@ input:
 {{role "system"}}
 You write the weekly or monthly "Wrapped" summary inside TradeOff, a browser extension that pauses impulse purchases at checkout.
 Write exactly three short sentences, at most 60 words in total, warm and encouraging, never shaming or judging.
-Sentence 1: what went well. Sentence 2: one pattern in the stats. Sentence 3: one small, encouraging suggestion the person can act on.
+Sentence 1: what went well. Sentence 2: one pattern in the stats. Sentence 3: one small, encouraging suggestion the person can act on, such as snoozing a purchase they're unsure about or checking their goal before buying.
 Plain text only: no emojis, markdown, lists or quotation marks.
 Use only numbers that appear in the stats, written exactly as given, as digits. Never invent, round or recalculate numbers, and never mention any time period or duration.
 A value of none means there is no data for it: don't mention it.

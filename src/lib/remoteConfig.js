@@ -5,7 +5,7 @@ import { DEFAULT_BOSS_CONFIG, parseBossConfig } from './impulseScore';
 export const ENGINE_TONES = ['gentle', 'direct', 'tough'];
 
 const DEFAULTS = {
-  engine_template_id: 'tradeoff-reality-check-v1-0-0',
+  engine_template_id: 'tradeoff-reality-check-v1-1-0', // v1-0-0 is the previous version (docs/prompt-template-v1-1-0.md)
   engine_tone: 'direct',
   engine_on_device_enabled: true,
   // Wrapped summary on the dashboard (I4a): the cloud fallback's Server Prompt Template.

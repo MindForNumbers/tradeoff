@@ -88,6 +88,18 @@ The popup reads the current tab's address through the `activeTab` permission, wh
 
 **Icons:** `npm run icons` redraws the extension icons (`extension/public/icons/`, 16 to 128 px) and the dashboard favicon from the logo. No image tools are needed.
 
+**Server Prompt Templates (the cloud route)**
+
+The cloud route uses Firebase AI Logic Server Prompt Templates. The Firebase console holds the live copies; `docs/` keeps a record of each.
+
+| Template | Used for | Status | Text |
+| --- | --- | --- | --- |
+| `tradeoff-reality-check-v1-1-0` | the overlay's reality check (and the Engine Lab) | current default (`engine_template_id`) | `docs/prompt-template-v1-1-0.md` |
+| `tradeoff-reality-check-v1-0-0` | the same | previous version | same file (v1-1-0 is v1-0-0 plus three rules) |
+| `tradeoff-wrapped-v1-0-0` | the dashboard's Wrapped summary | current default (`wrapped_template_id`) | `docs/prompt-template-wrapped-v1-0-0.md` |
+
+Remote Config has neither parameter yet, so the code defaults in `src/lib/remoteConfig.js` apply. Set `engine_template_id` to `tradeoff-reality-check-v1-0-0` to roll back without a release.
+
 **Where the engine runs, and its logs**
 
 The Opportunity Cost Engine (Gemini Nano and the Firebase calls) runs in a hidden offscreen document that stays open for the whole browser session, so Nano stays loaded across pages. The extension asks it to warm Nano up on supported product, cart and checkout pages, before you reach the overlay.

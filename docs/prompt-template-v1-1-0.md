@@ -1,9 +1,10 @@
-# Server Prompt Template `tradeoff-reality-check-v1-1-0` (pending)
+# Server Prompt Template `tradeoff-reality-check-v1-1-0` (live)
 
-**Status:** drafted, not yet created in Firebase. The code default is still
-`tradeoff-reality-check-v1-0-0` (`src/lib/remoteConfig.js`), and Remote Config has no
-`engine_template_id` parameter. Don't switch the default until this template exists and is locked,
-or cloud answers will fail.
+**Status:** created in Firebase on 26 November 2026, and the code default since then
+(`engine_template_id` in `src/lib/remoteConfig.js`). Remote Config has no `engine_template_id`
+parameter, so the default applies; set one to roll back to `tradeoff-reality-check-v1-0-0` (the
+previous version) without a release. The Firebase console holds the live copy. Checked through the
+AI Logic API on 26 November 2026: the live text is identical to the text below.
 
 **What changed from v1-0-0:** the text is identical, plus three rules at the end of the system
 section:
@@ -52,17 +53,16 @@ This purchase delays the goal by {{daysDelayed}} days.
 This purchase equals {{percentOfRemaining}}% of what is still needed.
 ```
 
-## To finish
+## Rollout (done, 26 November 2026)
 
-1. Firebase console → AI Logic → Prompt templates → Create template:
-   - ID `tradeoff-reality-check-v1-1-0`, display name `TradeOff Reality Check`.
-   - Paste the text above.
-   - Test with `cartTotal` `$249.99`, `goalName` `Trip`, `goalRemaining` `$1,600.00`, `daysDelayed` `16`,
-     `percentOfRemaining` `16` and `tone` `direct`.
-   - Lock it.
-2. Check that it exists through the AI Logic API
-   (`GET https://firebasevertexai.googleapis.com/v1beta/projects/opportunity-cost-fe9d6/locations/global/templates`).
-3. In `src/lib/remoteConfig.js`, set `engine_template_id` in `DEFAULTS` to `tradeoff-reality-check-v1-1-0`.
+1. Created in the Firebase console (AI Logic → Prompt templates), ID `tradeoff-reality-check-v1-1-0`,
+   display name `TradeOff Reality Check`, and tested there.
+2. Checked through the AI Logic API (`GET …/locations/global/templates`): it exists, and its text
+   is identical to the text above.
+3. `engine_template_id` in `DEFAULTS` (`src/lib/remoteConfig.js`) is now `tradeoff-reality-check-v1-1-0`.
    Remote Config can still override it.
-4. Confirm a cloud answer from the extension and the hosted Engine Lab.
-5. Add both templates to the README, with v1-0-0 as the previous version, and redeploy hosting.
+4. Live cloud answer from the extension (demo store checkout, Nano not downloaded so the cloud
+   answered). Template `tradeoff-reality-check-v1-1-0`, facts check passed:
+   "Spending $249.99 on this purchase equals 16% of what is still needed for your Trip goal and
+   delays it by 16 days. Close the tab and wait 24 hours before deciding if you still want it."
+5. Both versions are listed in the README (v1-0-0 as the previous version); hosting redeployed.

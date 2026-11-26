@@ -58,11 +58,11 @@ describe('the on-device prompt matches the cloud template’s wording (docs/prom
       'Purchases snoozed instead of bought: 2 ($289.99)',
       "Share of TradeOff's checks done privately on their device: 75%",
       'and never mention any time period or duration.',
-      'Sentence 3: one small, encouraging suggestion the person can act on.',
+      "Sentence 3: one small, encouraging suggestion the person can act on, such as snoozing a purchase they're unsure about or checking their goal before buying.",
     ]) {
       assert.ok(prompt.includes(line), line);
     }
-    for (const line of ['Purchases snoozed instead of bought:', "Share of TradeOff's checks done privately on their device:", 'and never mention any time period or duration.', 'one small, encouraging suggestion the person can act on.']) {
+    for (const line of ['Purchases snoozed instead of bought:', "Share of TradeOff's checks done privately on their device:", 'and never mention any time period or duration.', "one small, encouraging suggestion the person can act on, such as snoozing a purchase they're unsure about or checking their goal before buying."]) {
       assert.ok(doc.includes(line), `doc: ${line}`);
     }
     assert.doesNotMatch(prompt, /Saved for 24 hours|Reality checks written|no hours, days or dates/);
