@@ -1,0 +1,84 @@
+<!doctype html>
+<!--
+  A sample Shopify checkout page (/checkouts/cn/<token>/en-us), modelled on the markup of a live
+  one-page checkout, trimmed: express buttons, contact and delivery fields, card fields (frames),
+  "Pay now", and the order summary (Shopping cart and Cost summary tables) in the aside.
+  Class names are hashed on the real page, so TradeOff relies on roles and labels only.
+  Used by shopifyCheckout.test.js.
+-->
+<html lang="en">
+<head>
+  <title>Checkout - Sample Store</title>
+  <meta name="serialized-checkoutSessionIdentifier" content="&quot;abc&quot;">
+  <script src="https://shop.example.com/cdn/shopifycloud/checkout-web/assets/c1/app.js" type="module"></script>
+</head>
+<body>
+<div class="Sxi8I">
+  <main>
+    <form action="" method="POST" novalidate id="checkout-one-page-form" class="km09ry0">
+      <section aria-labelledby="express-checkout-heading">
+        <h2 id="express-checkout-heading">Express checkout</h2>
+        <iframe title="Pay with PayPal" src="https://checkout.shopify.com/1/sandboxes/wallets?paypal"></iframe>
+        <iframe title="Pay with Google Pay" src="https://checkout.shopify.com/1/sandboxes/wallets?gpay"></iframe>
+        <button type="button" aria-label="Shop Pay" class="_1m2hr9g1"><span>shop</span></button>
+      </section>
+      <section aria-label="Contact">
+        <h2 id="contact">Contact</h2>
+        <input id="email" name="email" type="email" autocomplete="shipping email" placeholder="Email" value="shopper@example.com">
+        <input id="marketing_opt_in" name="marketing_opt_in" type="checkbox">
+      </section>
+      <section aria-label="Delivery">
+        <h2>Delivery</h2>
+        <select name="countryCode"><option value="US" selected>United States</option></select>
+        <input name="firstName" value="Sam"><input name="lastName" value="Shopper">
+        <input name="address1" value="1 Market St"><input name="city" value="San Francisco"><input name="postalCode" value="94105">
+        <textarea name="note">Leave at the door. Total $1.00</textarea>
+      </section>
+      <section aria-labelledby="payment">
+        <h2 id="payment"><span>Payment</span></h2>
+        <p>All transactions are secure and encrypted.</p>
+        <iframe title="Card number" src="https://checkout.pci.shopifyinc.com/build/c07a878/number-ltr.html"></iframe>
+        <iframe title="Expiration date (MM / YY)" src="https://checkout.pci.shopifyinc.com/build/c07a878/expiry-ltr.html"></iframe>
+        <iframe title="Security code" src="https://checkout.pci.shopifyinc.com/build/c07a878/verification_value-ltr.html"></iframe>
+        <input id="shop_pay_approval_id" name="shop_pay_approval_id" type="text" tabindex="-1" aria-hidden="true" value="">
+      </section>
+      <div>
+        <h2 id="checkout-pay-heading" tabindex="-1">Finalize order</h2>
+        <div id="checkout-pay-button-section">
+          <button aria-busy="false" aria-label="Pay now
+$112.35" aria-live="polite" id="checkout-pay-button" type="submit" data-event-name="pay_button_inline"><span>Pay now</span><span aria-label="$112.35">$112.35</span></button>
+        </div>
+      </div>
+    </form>
+  </main>
+  <aside>
+    <section>
+      <h2>Order summary</h2>
+      <section aria-label="Shopping cart">
+        <h3 id="ResourceListPS2t-45">Shopping cart</h3>
+        <div role="table" aria-labelledby="ResourceListPS2t-45">
+          <div role="rowgroup"><div role="row"><div role="columnheader">Product image</div><div role="columnheader">Description</div><div role="columnheader">Quantity</div><div role="columnheader">Price</div></div></div>
+          <div role="rowgroup">
+            <div role="row"><div aria-hidden="true"></div><div role="cell"><div><img src="https://cdn.shopify.com/s/files/runner_64x64.png" alt=""><div><div><span>Quantity</span>1</div></div></div></div><div role="cell"><div><p>Men's Tree Runners</p><div><p>Basin Blue / 10</p></div></div></div><div role="cell"><div><span>1</span></div></div><div role="cell"><div><span>$98.00</span></div></div></div>
+            <div role="row"><div aria-hidden="true"></div><div role="cell"><div><img src="https://cdn.shopify.com/s/files/socks_64x64.png" alt=""><div><div><span>Quantity</span>1</div></div></div></div><div role="cell"><div><p>Anytime No Show Sock</p><div><p>$15</p><small>Final Sale</small></div></div></div><div role="cell"><div><span>1</span></div></div><div role="cell"><div><span>$15.00</span></div></div></div>
+          </div>
+        </div>
+      </section>
+      <section>
+        <div><h3 id="MoneyLine-HeadingPS2t-84">Cost summary</h3></div>
+        <div role="table" aria-labelledby="MoneyLine-HeadingPS2t-84">
+          <div role="rowgroup"><div role="row"><div role="columnheader">Item</div><div role="columnheader">Value</div></div></div>
+          <div role="rowgroup">
+            <div role="row"><div role="rowheader"><span>Subtotal · 2 items</span></div><div role="cell"><span>$113.00</span></div></div>
+            <div role="row"><div role="rowheader"><span>Discount</span></div><div role="cell"><span>-$10.00</span></div></div>
+            <div role="row"><div role="rowheader"><span>Shipping</span></div><div role="cell"><span>FREE</span></div></div>
+            <div role="row"><div role="rowheader"><span>Estimated taxes</span></div><div role="cell"><span>$9.35</span></div></div>
+            <div role="row"><div role="rowheader"><strong>Total</strong></div><div role="cell"><div><abbr><span>USD</span></abbr><strong><span aria-hidden="true"><span>$112.35</span></span></strong><strong><span><span aria-label="$112.35"><span>$</span><span>1</span><span>1</span><span>2</span><span>.</span><span>3</span><span>5</span></span></span></strong></div></div></div>
+          </div>
+        </div>
+      </section>
+    </section>
+  </aside>
+</div>
+</body>
+</html>

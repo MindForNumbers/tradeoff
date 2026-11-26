@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 
 // TradeOff must never place an order or submit a form for the shopper.
-const files = ['content.js', 'detect.js', 'adapters.js', 'overlay.js', 'toast.js', 'stale.js'].map((f) => [
+const files = ['content.js', 'detect.js', 'adapters.js', 'shopifyCheckout.js', 'overlay.js', 'toast.js', 'stale.js'].map((f) => [
   f,
   readFileSync(new URL(`./${f}`, import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, ''),
 ]);
@@ -28,5 +28,33 @@ describe('safety: the content script never acts for the shopper', () => {
     const intercept = content.slice(content.indexOf('function intercept('), content.indexOf('const onClick'));
     assert.ok(intercept.indexOf('if (!opened) return;') < intercept.lastIndexOf('block(event)'), 'block() comes after the overlay opened');
     assert.match(intercept, /if \(!result\.total\) \{[\s\S]*?return;/, 'no total: let it through');
+  });
+
+  it('on the checkout (payment) page, every input listener returns before looking at the event', () => {
+    const content = files.find(([n]) => n === 'content.js')[1];
+    for (const name of ['onClick', 'onKeyDown', 'onSubmit', 'onApproach', 'onCartChange']) {
+      const start = content.indexOf(`const ${name} = safe((event) => {`);
+      assert.ok(start >= 0, `${name} found`);
+      const body = content.slice(start, content.indexOf('});', start));
+      const guard = body.indexOf('onPaymentPage()');
+      assert.ok(guard > 0, `${name} checks onPaymentPage()`);
+      const afterBrace = body.indexOf('{') + 1;
+      const firstUse = body.slice(afterBrace).search(/\bevent\b/) + afterBrace;
+      assert.ok(firstUse > afterBrace && guard < firstUse, `${name}: the payment-page check comes before the event is used`);
+      assert.match(body.slice(0, body.indexOf('\n', body.indexOf('onPaymentPage()'))), /return;/, `${name} returns there`);
+    }
+  });
+
+  it('the last-chance code never reads form fields or listens to the page', () => {
+    const code = files.find(([n]) => n === 'shopifyCheckout.js')[1];
+    assert.ok(!/\.value\b/.test(code), 'no .value');
+    assert.ok(!/addEventListener|querySelector[^(]*\(\s*['"`][^'"`]*(input|select|textarea)/.test(code), 'no listeners, no field selectors');
+  });
+
+  it('the only navigation is back to the cart, after Save on the checkout page', () => {
+    const content = files.find(([n]) => n === 'content.js')[1];
+    const navigations = [...content.matchAll(/location\.(assign|replace|href\s*=)\(?([^);]*)/g)].map((m) => `${m[1]}(${m[2]})`);
+    assert.deepEqual(navigations, ['assign(cartUrl)']);
+    assert.match(content, /const cartUrl = new URL\('\/cart', location\.origin\)\.href;/);
   });
 });

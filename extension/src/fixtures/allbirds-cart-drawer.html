@@ -1,0 +1,49 @@
+<!doctype html>
+<!--
+  Allbirds' cart drawer (a Vue app on a Shopify storefront), as rendered in Chrome, trimmed:
+  upsell carousel, line item, subtotal, the "Proceed To Checkout" button and the wallet buttons
+  (logo-only links) under it. Used by adapters.dom.test.js.
+-->
+<html>
+<head>
+  <title>Allbirds</title>
+  <link rel="stylesheet" href="//www.allbirds.com/cdn/shop/t/4159/assets/theme.css">
+  <script src="//www.allbirds.com/cdn/shop/t/4159/assets/cart-drawer-section.js" type="module"></script>
+</head>
+<body>
+<div id="shopify-section-sections--16476871000144__cart_drawer_section_4VCgQr" class="shopify-section shopify-section-group-header-group vue-cart-drawer-section">
+  <div id="vue-cart-drawer-app-sections--16476871000144__cart_drawer_section_4VCgQr" data-section-type="cart-drawer-section" data-subtotal-label="Subtotal" data-checkout-button-label="Proceed To Checkout">
+    <div role="dialog" aria-modal="true" aria-label="Cart" class="fixed top-0 right-0 z-50 flex h-full w-full flex-col bg-white md:w-[440px]">
+      <div class="flex items-center justify-between px-2.5 py-3.5">
+        <h2 class="text-lg font-semibold">Cart</h2>
+        <button class="cursor-pointer" aria-label="Close cart"><svg></svg></button>
+      </div>
+      <ul class="flex-1 overflow-y-auto">
+        <li class="flex gap-3 px-2.5 py-3">
+          <img src="https://cdn.shopify.com/s/files/1/1104/4168/files/gift-card_64x64.png" alt="">
+          <div class="flex-1">
+            <p class="font-semibold">Digital Gift Card</p>
+            <p class="text-xs">$15</p>
+            <div class="flex items-center gap-2">
+              <button aria-label="Decrease quantity">-</button><span>1</span><button aria-label="Increase quantity">+</button>
+              <button class="text-xs underline">Remove</button>
+            </div>
+          </div>
+        </li>
+      </ul>
+      <div class="cart-upsells">
+        <div class="flex justify-between"><select id="size-select-color-fbc4733877d0d063bcc83e15a03544fd" aria-label="Select size"><option value="41271031660624">Size: S (W5-7)</option></select><button class="w-fit cursor-pointer text-sm font-medium underline">Add+</button></div>
+        <div class="cart-upsells-navigation"><button class="swiper-prev-button" aria-label="Previous slide" disabled></button><button class="swiper-next-button" aria-label="Next slide"></button></div>
+      </div>
+      <div class="border-light-charcoal-0.3 border-t bg-white px-2.5 py-3.5"><div class="mb-2 flex items-center justify-between font-semibold"><p>Subtotal</p><p>$15</p></div><!----><button id="cart-drawer-checkout-button" class="btn btn-secondary w-full flex-grow py-4 tracking-wider hover:border-black">Proceed To Checkout</button></div>
+      <div class="overflow-hidden px-2.5 pb-3.5"><ul class="flex justify-between gap-2">
+        <li class="w-full"><a class="btn w-full flex-grow hover:border-black" role="button" style="background-color: rgb(250, 214, 118);"><img src="https://images.ctfassets.net/x/Amazon_Pay_-_Black.svg" alt="Proceed with Amazon Pay" class="h-4 w-full rounded object-contain px-3"></a></li>
+        <li class="w-full"><a class="btn w-full flex-grow hover:border-black" role="button" style="background-color: rgb(0, 0, 0);"><img src="https://images.ctfassets.net/x/G_Pay.png" alt="Proceed with Google Pay" class="h-4 w-full rounded object-contain px-3"></a></li>
+        <li class="w-full"><a class="btn w-full flex-grow hover:border-black" role="button" style="background-color: rgb(255, 196, 57);"><img src="https://images.ctfassets.net/x/PayPal_-_Color.svg" alt="Proceed with PayPal" class="h-4 w-full rounded object-contain px-3"></a></li>
+        <li class="w-full"><a class="btn w-full flex-grow hover:border-black" role="button" style="background-color: rgb(90, 49, 244);"><img src="https://images.ctfassets.net/x/ShopPay_-_White.svg" alt="Proceed with Shop Pay" class="h-4 w-full rounded object-contain px-3"></a></li>
+      </ul></div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

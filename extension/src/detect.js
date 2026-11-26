@@ -1,4 +1,4 @@
-import { checkoutButtonByText } from './adapters.js';
+import { CLICKABLE, checkoutControl, formGoesToCheckout, onScreen } from './adapters.js';
 import { parsePrice } from './price.js';
 
 /*
@@ -111,7 +111,8 @@ export function readItem(doc, store) {
 
 /**
  * The place-order control (or its wrapper) that `target` is inside, if any: by the store's
- * selectors, then (Shopify and unknown stores) by a checkout label such as "Check out".
+ * selectors, then (Shopify and unknown stores) by checkoutControl(): a checkout label such as
+ * "Check out", a link to /checkout, a form posting to /checkout or a "checkout" id or class.
  */
 export function placeOrderTarget(target, store) {
   if (!target || typeof target.closest !== 'function') return null;
@@ -123,7 +124,35 @@ export function placeOrderTarget(target, store) {
       // invalid selector: skip it
     }
   }
-  return store.placeOrderByText ? checkoutButtonByText(target) : null;
+  return store.placeOrderByText ? checkoutControl(target) : null;
+}
+
+/**
+ * placeOrderTarget() for an event, including controls inside open shadow roots (web
+ * components): the event's real target first, then each shadow host around it.
+ */
+export function placeOrderFromEvent(event, store) {
+  const path = typeof event.composedPath === 'function' ? event.composedPath() : [];
+  let node = path[0] ?? event.target;
+  for (let hops = 0; node && hops < 6; hops += 1) {
+    const el = node.nodeType === 1 ? node : node.parentElement;
+    const hit = el ? placeOrderTarget(el, store) : null;
+    if (hit) return hit;
+    const root = typeof node.getRootNode === 'function' ? node.getRootNode() : null;
+    node = root && root !== node && root.host ? root.host : null;
+  }
+  return null;
+}
+
+/** The checkout controls on screen (deduplicated), for the "cart seen" log. */
+export function visibleCheckoutControls(doc, store, isVisible = onScreen) {
+  const found = [];
+  const candidates = [...store.placeOrderSelectors.flatMap((s) => queryAll(doc, s)), ...queryAll(doc, CLICKABLE)];
+  for (const el of candidates) {
+    const hit = placeOrderTarget(el, store);
+    if (hit && !found.includes(hit) && isVisible(hit)) found.push(hit);
+  }
+  return found;
 }
 
 const SUBMIT_CONTROLS = 'button:not([type]), button[type="submit"], input[type="submit"], input[type="image"]';
@@ -133,10 +162,12 @@ const SUBMIT_CONTROLS = 'button:not([type]), button[type="submit"], input[type="
  *   - the submitter is a place-order control, or
  *   - there is no submitter (Enter in a field with no submit button, or requestSubmit()),
  *     and every submit control in the form is a place-order control.
- * A form that also has other submit buttons (Amazon's cart: Delete, Save for later) is
- * only intercepted through its place-order button, so those keep working.
+ * A form that also has other submit buttons (Amazon's cart: Delete, Save for later; Shopify's
+ * cart form posting to /cart: Update) is only intercepted through its place-order button, so
+ * those keep working. A form posting to /checkout (Shopify and unknown stores) always counts.
  */
 export function submitPlacesOrder(form, submitter, store) {
+  if (store.placeOrderByText && formGoesToCheckout(form)) return true; // a form posting to /checkout
   if (submitter) return Boolean(placeOrderTarget(submitter, store));
   const controls = queryAll(form, SUBMIT_CONTROLS);
   const placeOrder = store.placeOrderSelectors.flatMap((s) => queryAll(form, s));

@@ -116,10 +116,10 @@ function showToast({ title, sub, icon = '✓', tone = 'ok', actionLabel, onActio
 }
 
 /** Shows "Saved $249.99 toward Stocks" (or "Saved $249.99" without a goal). */
-export function showSavedToast({ total, goalName }) {
+export function showSavedToast({ total, goalName, sub = 'Come back in 24 hours if you still want it.' }) {
   return showToast({
     title: goalName ? `Saved ${formatPrice(total)} toward ${goalName}` : `Saved ${formatPrice(total)}`,
-    sub: 'Come back in 24 hours if you still want it.',
+    sub,
   });
 }
 

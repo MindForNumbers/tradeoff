@@ -142,7 +142,7 @@ The overlay shows an impulse score from 0 to 100, its level (low, medium or high
 - **Tuning:** Remote Config parameters `boss_medium_threshold` (40), `boss_high_threshold` (70), `boss_medium_cooldown_seconds` (10) and `boss_high_cooldown_seconds` (30). The defaults in brackets apply until you add them in the Firebase console, and invalid values fall back to them.
 - **Signal breakdown (development only):** with the unpacked extension, the store page's console shows a collapsed group, `[TradeOff overlay] impulse score … signal breakdown`, with every line of the formula. The service worker's console logs the same. Store installs don't include it.
 
-**Tests:** `npm test` runs the unit tests (Node's built-in test runner): the score formula, the visit signals, arrival detection, decision routes, the popup's messages, engine status copy, total detection, Amazon page types, enabled sites, the Shopify and generic adapters, the check on Gemini Nano's picked total, and the safety rules.
+**Tests:** `npm test` runs the unit tests (Node's built-in test runner): the score formula, the visit signals, arrival detection, decision routes, the popup's messages, engine status copy, total detection, Amazon page types, enabled sites, the Shopify and generic adapters, checkout-button matching on real markup (Allbirds' cart drawer, in `extension/src/fixtures/`, loaded with jsdom), reading a sample Shopify checkout page and the last-chance rules, the check on Gemini Nano's picked total, and the safety rules.
 
 **Checking Amazon**
 
@@ -166,26 +166,32 @@ Besides the built-in stores (the demo store and Amazon), TradeOff runs on any ht
 1. Build and load the extension (`npm run build:extension`, then reload TradeOff on `chrome://extensions`).
 2. Open a store, for example a Shopify store's product page. To test the impulse score, arrive the way a shopper would: from an Instagram, Facebook or TikTok link, or with ad tags (`utm_*`, `fbclid`, `gclid`, `ttclid`) in the address.
 3. Click the TradeOff icon, then **Enable TradeOff on this site**. Chrome asks to let TradeOff "read and change your data" on that one site; click **Allow**. TradeOff starts on that tab right away (no reload) and on every later visit.
-4. Add something to the cart, then press **Check out**, either in the cart drawer or on `/cart`. The overlay opens with the cart total and items. Its console (the store page's DevTools) logs `[TradeOff] Shopify store detected` and `place order (click) intercepted {total, source}`. `source` says where the total came from: `/cart.js`, a page selector, or Gemini Nano.
-5. Choose **Save for 24 hours** or **Ignore & Buy**. After Ignore & Buy, press Check out again to go on. On Shopify's payment page (`/checkouts/…`), TradeOff doesn't run at all.
-6. To turn it off: in the popup, pause the site, or under **Sites you enabled** click **Remove**. Remove also gives back Chrome's access to the site.
+4. Add something to the cart and open the cart drawer or `/cart`. The console (the store page's DevTools) logs `[TradeOff] Shopify store detected`, then `cart seen; checkout button ready {button}`, or a warning `cart seen, but no checkout button found` with the labels of the cart's buttons (send those if a store's button isn't recognized).
+5. Press **Check out**. The overlay opens with the cart total and items, and the console logs `place order (click) intercepted {total, source}`. `source` says where the total came from: `/cart.js`, a page selector, or Gemini Nano.
+6. Choose **Save for 24 hours** or **Ignore & Buy**. After Ignore & Buy, press Check out again to go on.
+7. **Last chance on Shopify's checkout page** (`/checkouts/…`): when that page opens, the overlay appears once per checkout with the total from the order summary, and the console logs `last chance: overlay shown on the checkout page`. This covers Shop Pay, PayPal and other express buttons, and wallet buttons in a cart drawer that skip the Check out button. Nothing on the page is held: the payment buttons work even while the overlay is up. **Save for 24 hours** shows the confirmation and goes back to the cart; **Ignore & Buy** just closes the overlay. It's skipped (with a console line saying why) if it was already shown for this checkout, or if the overlay appeared at the cart for the same amount (the checkout's total or subtotal) in the last 10 minutes.
+8. To turn it off: in the popup, pause the site, or under **Sites you enabled** click **Remove**. Remove also gives back Chrome's access to the site.
 
 **How totals are found**
 - **Shopify:** the store is recognized from its markup (Shopify's meta tags and scripts). The total and items come from the cart JSON (`GET /cart.js`, read-only), fetched when the page loads, when you point at the checkout button and after cart changes. If the cart just changed and the JSON isn't updated yet, the total shown in the cart page or drawer is used. Only USD totals are read; others log `detection failed` with the reason.
-- **Other stores:** common total selectors, then labels such as "Order total", "Estimated total" or "Subtotal". Checkout buttons are found by name (`name="checkout"`) or by their label ("Check out", "Proceed to checkout", "Place order", "Pay now"). "Buy now" is left out, because it skips the cart.
+- **Shopify checkout buttons:** `name="checkout"` (Update on the same cart form still works), any submit button of a form posting to `/checkout`, links to `/checkout` or `/checkouts/…` (also with a locale such as `/en-ca`), labels such as "Checkout", "Check out", "Proceed to checkout" or "Secure checkout" (also with a price, as in "Checkout • $98.00"), and an id, class or test id containing "checkout" (Allbirds' `#cart-drawer-checkout-button`). The listeners are on the window, so cart drawers added after the page loaded are covered, and so are buttons inside web components (open shadow roots). Express and wallet buttons, and buttons labelled like "Close", "Remove" or "View cart", never match.
+- **Shopify's checkout page:** the order summary's "Total" row (and "Subtotal"), read by role and label because the class names are hashed. Only the text of those table cells is read, never anything typed into the checkout form.
+- **Other stores:** common total selectors, then labels such as "Order total", "Estimated total" or "Subtotal". Checkout buttons are found the same way as on Shopify ("Check out", "Proceed to checkout", "Place order", "Pay now"). "Buy now" is left out, because it skips the cart.
 - **Last resort, on this device only:** TradeOff collects up to 8 short snippets near "Total" or "Subtotal" and asks Gemini Nano in the extension's offscreen document which one is the order total. The snippets never go to the cloud. The answer is used only if that exact amount appears in a snippet and in the page text. Otherwise the console logs `detection failed`, with Gemini Nano's reason, and the click goes through.
 
 **Safety rules (also covered by tests)**
-- TradeOff never clicks, submits or posts anything for the shopper. The only request it makes to a store is `GET /cart.js`.
+- TradeOff never clicks, submits or posts anything for the shopper. The only request it makes to a store is `GET /cart.js`. Its only navigation is back to the cart after **Save** on Shopify's checkout page.
 - A checkout click is held only after the overlay has really opened. With no total, on any error, on a payment page or when the site is paused, the click goes through untouched.
+- On Shopify's checkout page, no click, key or form event is intercepted or read: every listener returns there before looking at the event. Only the order summary's text is read, never the payment form.
 - The longest a checkout is held is the Boss Mechanics cooldown (at most 30 s by default). Save for 24 hours is always available at once. If the overlay doesn't load within 8 seconds, it's removed and checkout continues.
 - The overlay page can be framed on any https site, which it needs in order to open on enabled stores. So the background serves goals, runs and decisions only to an overlay whose tab is on a built-in store or a site you enabled.
 
 **What to check on a real Shopify store**
 1. The total in the overlay matches the cart, also right after you change a quantity in the drawer.
 2. Check out in the drawer and on `/cart` both open the overlay. Update, remove and quantity buttons don't.
-3. Express buttons (Shop Pay, PayPal, Google Pay) aren't caught. They run in their own frames, so expect them to go straight through.
-4. The console shows no errors from TradeOff.
+3. Express buttons (Shop Pay, PayPal, Google Pay) aren't held at the cart. Those that lead to Shopify's checkout page get the last-chance overlay there; Apple Pay and Google Pay sheets that finish payment without that page aren't covered.
+4. On the checkout page, the last-chance overlay shows the order summary's total once; reloading doesn't show it again. Don't fill in the payment form.
+5. The console shows no errors from TradeOff.
 
 **Firestore rules** live in `firestore.rules`. Deploy them with `npx firebase-tools deploy --only firestore:rules`.
 

@@ -1,6 +1,13 @@
-import { adapterFor, collectTotalCandidates, parseShopifyCart, verifyPickedTotal } from './adapters.js';
+import { adapterFor, collectTotalCandidates, controlLabels, findCartView, parseShopifyCart, verifyPickedTotal } from './adapters.js';
 import { detectArrival, detectArrivalSignals } from './arrival.js';
-import { DETECTION_REASONS, placeOrderTarget, readItem, readTotal, submitPlacesOrder } from './detect.js';
+import {
+  DETECTION_REASONS,
+  placeOrderFromEvent,
+  readItem,
+  readTotal,
+  submitPlacesOrder,
+  visibleCheckoutControls,
+} from './detect.js';
 import {
   MSG_PICK_TOTAL,
   MSG_SIGNAL,
@@ -10,6 +17,14 @@ import {
   parsePickTotalReply,
 } from './messages.js';
 import { createOverlay } from './overlay.js';
+import {
+  LAST_CHANCE_KEY,
+  checkoutToken,
+  readCheckoutSummary,
+  shouldShowLastChance,
+  withCartOverlay,
+  withLastChance,
+} from './shopifyCheckout.js';
 import { UPDATED_NOTICE, createStaleGate, guard, isContextInvalidated } from './stale.js';
 import { BUILT_IN_HOSTS, findStore } from './stores.js';
 import { hideSavedToast, showNotice, showSavedToast } from './toast.js';
@@ -23,8 +38,13 @@ import { hideSavedToast, showNotice, showSavedToast } from './toast.js';
  *   - Never blocks the page: if the total can't be read, the overlay can't open or TradeOff is
  *     paused on this site, the event goes through untouched.
  *   - Stores: the built-in ones (stores.js), or on a site the user enabled, the Shopify or
- *     generic adapter (adapters.js). Those never auto-open the overlay and never run on a
- *     payment page; they step in only when a checkout button is pressed.
+ *     generic adapter (adapters.js). Those never auto-open the overlay at the cart; they step
+ *     in only when a checkout button is pressed (in the page or in a cart drawer added later:
+ *     the listeners are on window, so new buttons are covered without re-scanning).
+ *   - Shopify's checkout page (/checkouts/…): no click, key or submit is ever intercepted or
+ *     read there. Instead a last-chance overlay opens once per checkout when the page opens,
+ *     with the total from the order summary (shopifyCheckout.js). That covers Shop Pay, PayPal
+ *     and the other express buttons, which TradeOff never holds.
  *   - The click is decided synchronously (it can't wait for a network answer), so slow totals
  *     are fetched ahead of time: Shopify's /cart.js, and for unknown stores Gemini Nano's
  *     pick of the total, on this device, checked against the page text.
@@ -42,6 +62,9 @@ const DETECT_TIMEOUT_MS = 10_000;
 const RETRY_THROTTLE_MS = 250;
 const URL_CHECK_THROTTLE_MS = 300;
 const ALIVE_CHECK_MS = 2000; // notices an extension reload even when nothing happens on the page
+const LAST_CHANCE_WAIT_MS = 15_000; // how long the checkout page may take to show its order summary
+const BACK_TO_CART_DELAY_MS = 1800; // after Save on the checkout page: time to read the confirmation
+const CART_SCAN_MS = 1500; // "cart seen, no checkout button" check: at most this often
 
 const html = document.documentElement;
 const instanceId = Math.random().toString(36).slice(2);
@@ -105,6 +128,25 @@ async function readPaused() {
   } catch (err) {
     if (isContextInvalidated(err)) handleStale();
     return false;
+  }
+}
+
+/* ---------- chrome.storage.local (best effort, never throw) ---------- */
+
+async function readLocal(key) {
+  try {
+    return (await chrome.storage.local.get(key))[key];
+  } catch (err) {
+    if (isContextInvalidated(err)) handleStale();
+    return undefined;
+  }
+}
+
+async function writeLocal(key, value) {
+  try {
+    await chrome.storage.local.set({ [key]: value });
+  } catch (err) {
+    if (isContextInvalidated(err)) handleStale();
   }
 }
 
@@ -338,6 +380,10 @@ function start() {
   const active = () =>
     !paused && !stale && !overlayBroken && ownsPage() && store !== null && pageType !== 'payment';
   const realStore = () => store !== null && store.kind !== 'builtin';
+  // Shopify's checkout (payment) page: nothing there is intercepted or read, except the order
+  // summary for the last-chance overlay. Every input listener checks this first.
+  const onPaymentPage = () => pageType === 'payment';
+  const lastChanceTried = new Set(); // "<host>/<checkout token>" handled on this page
   const shopifyCart = createShopifyCart();
   const nanoTotals = createNanoTotals(() => active() && realStore());
   watchers.push(() => shopifyCart.stop());
@@ -351,8 +397,22 @@ function start() {
       // "Save for 24 hours": the order stays unplaced (place-order reopens the overlay).
       if (choice === 'save') {
         sendSignal({ signal: 'saved' }); // coming back within 24 hours raises the next score
-        showSavedToast({ total, goalName });
+        if (onPaymentPage()) {
+          // Last chance on the checkout page: leave the checkout by going back to the cart.
+          // Nothing in the checkout form is touched; this is an ordinary navigation.
+          showSavedToast({ total, goalName, sub: 'Taking you back to your cart…' });
+          const cartUrl = new URL('/cart', location.origin).href;
+          setTimeout(
+            safe(() => {
+              if (onPaymentPage() && !stale) location.assign(cartUrl);
+            }),
+            BACK_TO_CART_DELAY_MS
+          );
+        } else {
+          showSavedToast({ total, goalName });
+        }
       }
+      // "Ignore & Buy" just closes the overlay.
     }),
     onFailed() {
       overlayBroken = true;
@@ -436,12 +496,22 @@ function start() {
     // Before the overlay loads, so the background knows which checkout it is scoring.
     sendSignal({ signal: 'checkout', total, item: item.slice(0, 300) });
     if (stale) return false; // sending found out the extension was updated
-    return overlay.open({
+    const opened = overlay.open({
       total,
       store: store.name,
       item,
       arrivedVia: detectArrival(location.href, document.referrer),
     });
+    // Remembered for 10 minutes, so the checkout page doesn't ask again for the same amount.
+    if (opened && realStore() && !onPaymentPage()) rememberCartOverlay(found);
+    return opened;
+  }
+
+  function rememberCartOverlay(amount) {
+    const host = location.host;
+    readLocal(LAST_CHANCE_KEY).then(
+      safe((state) => writeLocal(LAST_CHANCE_KEY, withCartOverlay(state, { host, total: amount })))
+    );
   }
 
   const block = (event) => {
@@ -503,16 +573,20 @@ function start() {
     console.info(`${LOG} place order (${how}) intercepted`, { total: result.total, store: store.name, source: result.source });
   }
 
+  // Each listener first returns on the checkout (payment) page, before looking at the event,
+  // so nothing typed or pressed there is ever read.
   const onClick = safe((event) => {
-    if (store && placeOrderTarget(event.target, store)) intercept(event, 'click');
+    if (!store || onPaymentPage()) return;
+    if (placeOrderFromEvent(event, store)) intercept(event, 'click');
   });
   const onKeyDown = safe((event) => {
+    if (!store || onPaymentPage()) return;
     if (event.key !== 'Enter' && event.key !== ' ') return;
     if (event.isComposing || event.repeat) return;
-    if (store && placeOrderTarget(event.target, store)) intercept(event, event.key === 'Enter' ? 'Enter key' : 'Space key');
+    if (placeOrderFromEvent(event, store)) intercept(event, event.key === 'Enter' ? 'Enter key' : 'Space key');
   });
   const onSubmit = safe((event) => {
-    if (!store || !(event.target instanceof HTMLFormElement)) return;
+    if (!store || onPaymentPage() || !(event.target instanceof HTMLFormElement)) return;
     if (submitPlacesOrder(event.target, event.submitter ?? null, store)) intercept(event, 'form submit');
   });
 
@@ -530,13 +604,13 @@ function start() {
   // button refreshes Shopify's cart and lets Gemini Nano look for the total; anything that
   // can change the cart (clicks, edits, submits) refreshes the cart shortly after.
   const onApproach = safe((event) => {
-    if (!realStore() || !active() || !placeOrderTarget(event.target, store)) return;
+    if (onPaymentPage() || !realStore() || !active() || !placeOrderFromEvent(event, store)) return;
     if (store.kind === 'shopify') shopifyCart.refresh();
     if (!readTotal(document, store).total) nanoTotals.maybeRun();
   });
   const onCartChange = safe((event) => {
-    if (store?.kind !== 'shopify' || !active()) return;
-    if (event.type === 'click' && placeOrderTarget(event.target, store)) return;
+    if (onPaymentPage() || store?.kind !== 'shopify' || !active()) return;
+    if (event.type === 'click' && placeOrderFromEvent(event, store)) return;
     shopifyCart.changed();
   });
   for (const type of ['pointerover', 'focusin']) window.addEventListener(type, onApproach, true);
@@ -566,8 +640,20 @@ function start() {
     }
   });
 
-  /** Watches the page for a total (DOM updates, throttled) until found or timed out. */
-  function waitForTotal(route) {
+  /**
+   * Watches the page for a total (DOM updates, throttled) until found or timed out.
+   * Defaults: a built-in store's checkout page. The last-chance overlay passes its own reader.
+   */
+  function waitForTotal(
+    route,
+    {
+      read = () => readTotal(document, store),
+      onFound = (result) => onTotalFound(route, result),
+      onGiveUp = () => {},
+      when = 'checkout page load',
+      timeoutMs = DETECT_TIMEOUT_MS,
+    } = {}
+  ) {
     stopWaiting?.();
     let pendingCheck = null;
     let done = false;
@@ -578,15 +664,16 @@ function start() {
       clearTimeout(pendingCheck);
       clearTimeout(deadline);
       stopWaiting = null;
-      if (result) onTotalFound(route, result);
+      if (result) onFound(result);
     };
     const check = safe((final) => {
       pendingCheck = null;
-      const result = readTotal(document, store);
+      const result = read();
       if (result.total) finish(result);
       else if (final) {
-        logDetectionFailed(result, 'checkout page load');
+        logDetectionFailed(result, when);
         finish(null);
+        onGiveUp();
       }
     });
     const observer = new MutationObserver(
@@ -595,7 +682,7 @@ function start() {
       })
     );
     observer.observe(html, { childList: true, subtree: true, characterData: true });
-    const deadline = setTimeout(() => check(true), DETECT_TIMEOUT_MS);
+    const deadline = setTimeout(() => check(true), timeoutMs);
     stopWaiting = () => finish(null);
     check(false);
   }
@@ -614,6 +701,121 @@ function start() {
     }
   }
 
+  /* ----- last chance: Shopify's checkout page ----- */
+
+  /**
+   * Once per checkout: waits for the order summary, then shows the overlay (holds nothing).
+   * Called again when the checkout rewrites its URL; a wait cut short that way starts over.
+   */
+  function lastChance() {
+    const token = checkoutToken(new URL(location.href));
+    const key = `${location.host}/${token}`;
+    if (lastChanceTried.has(key)) return;
+    if (!warmed.has(key)) {
+      warmed.add(key);
+      requestWarmUp('checkout');
+    }
+    const sameCheckout = () => onPaymentPage() && checkoutToken(new URL(location.href)) === token;
+    waitForTotal(routeOf(location.href), {
+      read: () => readCheckoutSummary(document),
+      onFound: (summary) => {
+        lastChanceTried.add(key);
+        if (sameCheckout()) openLastChance(token, summary);
+      },
+      onGiveUp: () => lastChanceTried.add(key),
+      when: 'checkout page (last chance)',
+      timeoutMs: LAST_CHANCE_WAIT_MS,
+    });
+  }
+
+  async function openLastChance(token, summary) {
+    const host = location.host;
+    const canShow = () => !paused && !stale && !overlayBroken && ownsPage() && store !== null && onPaymentPage();
+    if (!canShow()) return;
+    const verdict = shouldShowLastChance(await readLocal(LAST_CHANCE_KEY), {
+      host,
+      token,
+      total: summary.total,
+      subtotal: summary.subtotal,
+    });
+    if (!verdict.show) {
+      console.info(`${LOG} last-chance overlay skipped: ${verdict.reason}`, { store: store.name, total: summary.total });
+      return;
+    }
+    if (!canShow() || checkoutToken(new URL(location.href)) !== token) return;
+    let opened = false;
+    try {
+      opened = showOverlay(summary.total, summary.item);
+    } catch (err) {
+      if (isContextInvalidated(err)) handleStale();
+      else console.warn(`${LOG} couldn't open the last-chance overlay; checkout continues`, err);
+    }
+    if (!opened) return;
+    console.info(`${LOG} last chance: overlay shown on the checkout page (no payment button is held)`, {
+      total: summary.total,
+      store: store.name,
+      source: 'order summary',
+    });
+    await writeLocal(LAST_CHANCE_KEY, withLastChance(await readLocal(LAST_CHANCE_KEY), { host, token }));
+  }
+
+  /* ----- "cart seen, but no checkout button found" ----- */
+
+  // Checks (throttled, on DOM changes) whether a cart is on screen and has a checkout button
+  // TradeOff recognises. Logs once per page: the button it found, or a warning if none.
+  function watchCarts() {
+    let pending = null;
+    let missingSince = 0;
+    const logged = new Set();
+    const scan = safe(() => {
+      pending = null;
+      if (!realStore() || !active()) return;
+      const view = findCartView(document);
+      const cart = store.kind === 'shopify' ? shopifyCart.read() : null;
+      if (!view || cart?.reason === 'empty-cart') {
+        missingSince = 0;
+        return;
+      }
+      const route = routeOf(location.href);
+      const buttons = visibleCheckoutControls(document, store);
+      if (buttons.length > 0) {
+        missingSince = 0;
+        if (logged.has(`${route}|found`)) return;
+        logged.add(`${route}|found`);
+        const label = buttons[0].getAttribute('aria-label') || buttons[0].value || buttons[0].textContent || '';
+        console.info(`${LOG} cart seen; checkout button ready`, { store: store.name, button: label.replace(/\s+/g, ' ').trim().slice(0, 60) });
+        return;
+      }
+      // Drawers render in steps: only warn if the button is still missing on the next check.
+      if (!missingSince) {
+        missingSince = Date.now();
+        soon();
+        return;
+      }
+      if (Date.now() - missingSince < CART_SCAN_MS || logged.has(`${route}|missing`)) return;
+      logged.add(`${route}|missing`);
+      console.warn(
+        `${LOG} cart seen, but no checkout button found: TradeOff can't step in on this cart, so checkout works as usual.`,
+        { store: store.name, cart: view.selector, url: location.href, buttonsInCart: controlLabels(view.element) }
+      );
+    });
+    const soon = () => {
+      if (!pending) pending = setTimeout(scan, CART_SCAN_MS);
+    };
+    const observer = new MutationObserver(safe(soon));
+    observer.observe(html, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['open', 'hidden', 'class', 'aria-hidden', 'aria-expanded'],
+    });
+    soon();
+    return () => {
+      clearTimeout(pending);
+      observer.disconnect();
+    };
+  }
+
   /** The page (or, in a single-page checkout, the URL) changed. */
   function onRoute() {
     stopWaiting?.();
@@ -630,7 +832,11 @@ function start() {
     pageType = store ? store.pageType(url) : 'unknown';
     if (!store || paused || stale) return;
     if (pageType === 'payment') {
-      console.info(`${LOG} payment page: TradeOff doesn't run here`, { store: store.name });
+      if (store.kind === 'shopify') {
+        lastChance(); // shows the overlay once when the page opens; never holds a payment button
+      } else {
+        console.info(`${LOG} payment page: TradeOff doesn't run here`, { store: store.name });
+      }
       return;
     }
 
@@ -656,6 +862,7 @@ function start() {
 
   watchers.push(watchTabSwitches(active));
   watchers.push(watchUrl(onRoute));
+  watchers.push(watchCarts());
 
   // Notices an extension reload even if nothing happens on the page (e.g. closes an open overlay).
   const aliveTimer = setInterval(

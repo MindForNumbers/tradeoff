@@ -21,6 +21,7 @@ const SHOPIFY_CART_RE = new RegExp(`^${LOCALE}/cart/?$`, 'i');
 const SHOPIFY_PRODUCT_RE = new RegExp(`^${LOCALE}(?:/collections/[^/]+)?/products/[^/]+`, 'i');
 // Shopify's own checkout (payment step): /checkouts/…, /checkout, /<shop id>/checkouts/…
 const SHOPIFY_PAYMENT_RE = /(^|\/)checkouts?(\/|$)/i;
+const SHOPIFY_CHECKOUTS_RE = /(^|\/)checkouts\//i;
 
 /**
  * 'product' | 'checkout' (the cart page) | 'payment' (Shopify's checkout: TradeOff doesn't
@@ -35,9 +36,13 @@ export function shopifyPageType(url) {
   return 'other';
 }
 
-/** Page type for an unknown store, from common URL shapes. 'product' | 'checkout' | 'other'. */
+/**
+ * Page type for an unknown store, from common URL shapes. 'product' | 'checkout' | 'other', or
+ * 'payment' for a Shopify-style /checkouts/… page (TradeOff never intercepts anything there).
+ */
 export function genericPageType(url) {
   const path = url.pathname.toLowerCase();
+  if (SHOPIFY_CHECKOUTS_RE.test(path)) return 'payment';
   if (/(^|\/)(cart|basket|bag|shopping-?cart|shopping-?bag|checkout)(\/|\.|$)/.test(path)) return 'checkout';
   if (/(^|\/)(products?|item|items|p|dp)\/[^/]/.test(path)) return 'product';
   return 'other';
@@ -65,6 +70,10 @@ const SHOPIFY_MARKERS = [
   'script[src*="cdn.shopify.com"]',
   'link[href*="/cdn/shop/"]',
   'script[src*="/cdn/shop/"]',
+  // Shopify's own checkout page (/checkouts/…), which has none of the storefront's markup.
+  'script[src*="/shopifycloud/checkout-web/"]',
+  'link[href*="/shopifycloud/checkout-web/"]',
+  'meta[name="serialized-checkoutSessionIdentifier"]',
 ];
 
 /** True if the document looks like a Shopify storefront. */
@@ -97,31 +106,184 @@ export function parseShopifyCart(json) {
   return { total: Math.round(json.total_price) / 100, currency: currency || 'USD', item, count: names.length };
 }
 
-/* ---------- checkout buttons by their text ---------- */
+/* ---------- checkout buttons: label, link, form, attributes ---------- */
 
 // Labels of buttons that go to checkout or place the order. "Buy now" is left out: it
 // skips the cart, so the cart total wouldn't be the price of what's being bought.
 const CHECKOUT_LABEL_RE =
-  /^(check ?out( now)?|secure check ?out|(proceed|continue|go) to (secure )?check ?out|place (my |your )?order|complete (my |your )?(order|purchase)|submit order|pay now)$/i;
+  /^(check ?out( now| securely)?|secure check ?out( now)?|(proceed|continue|go) to (secure )?check ?out|place (my |your )?order|complete (my |your )?(order|purchase)|submit order|pay now)$/i;
+// A price or currency in the label ("Checkout • $98.00", "Check out - $15 USD") is ignored.
+const LABEL_MONEY_RE = /(?:US\s?)?\$\s?\d[\d,]*(?:\.\d+)?|\b(?:USD|US)\b/gi;
 
 /** True if a button's visible label means "go to checkout" or "place the order". */
 export function isCheckoutLabel(text) {
   const label = String(text ?? '')
+    .replace(LABEL_MONEY_RE, ' ')
     .replace(/[^\p{L}\p{N} ]+/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim();
   return label.length > 0 && label.length <= 40 && CHECKOUT_LABEL_RE.test(label);
 }
 
-const CLICKABLE = 'button, a[href], input[type="submit"], input[type="button"], [role="button"]';
+export const CLICKABLE = 'button, a[href], input[type="submit"], input[type="button"], input[type="image"], [role="button"]';
 
-/** The clickable element around `target` whose label reads like checkout, or null. */
-export function checkoutButtonByText(target) {
+// Express and wallet buttons (Shop Pay, PayPal, Apple Pay, …) open their own payment flow in
+// frames or popups; they're left alone here and covered on Shopify's checkout page instead.
+const EXPRESS_RE = /accelerated|express|dynamic[-_]?checkout|wallet|paypal|shop[-_]?pay|apple[-_]?pay|google[-_]?pay|gpay|amazon[-_]?pay|venmo|klarna|afterpay|affirm|sezzle/i;
+const EXPRESS_CONTAINERS =
+  'shopify-accelerated-checkout, shopify-accelerated-checkout-cart, .shopify-payment-button, [data-shopify="payment-button"], .additional-checkout-buttons, .dynamic-checkout__content';
+// Buttons near the checkout one whose attributes may mention "checkout" but which don't go there.
+const NOT_CHECKOUT_LABEL_RE =
+  /^(close|cancel|dismiss|remove|delete|edit|update|apply|back|continue shopping|keep shopping|view\b.*|x|×|\+|-|−)$/i;
+const HINT_ATTRIBUTES = ['id', 'name', 'class', 'data-testid', 'data-test-id', 'data-action', 'data-role'];
+const CHECKOUT_HINT_RE = /check[-_ ]?out/i;
+// Shopify's checkout, with an optional Markets locale prefix: /checkout, /en-ca/checkouts/…
+const CHECKOUT_PATH_RE = new RegExp(`^${LOCALE}/checkouts?(?:/|$)`, 'i');
+
+/** The control's visible label: an input's value, else its aria-label, else its text. */
+export function controlLabel(el) {
+  if (el.tagName === 'INPUT') return el.value || el.getAttribute('aria-label') || el.getAttribute('alt') || '';
+  return el.getAttribute('aria-label') || el.textContent || '';
+}
+
+/** True if `href` (relative to `base`) is the store's checkout: /checkout, /checkouts/…, or a checkout.* host. */
+export function isCheckoutUrl(href, base) {
+  if (typeof href !== 'string' || !href.trim() || /^\s*(javascript|mailto|tel):/i.test(href)) return false;
+  try {
+    const url = new URL(href, base);
+    const page = new URL(base);
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return false;
+    if (url.origin === page.origin) return CHECKOUT_PATH_RE.test(url.pathname);
+    return url.hostname.startsWith('checkout.') && url.hostname.endsWith(page.hostname.replace(/^www\./, ''));
+  } catch {
+    return false;
+  }
+}
+
+function hasCheckoutHint(el) {
+  for (const name of HINT_ATTRIBUTES) {
+    const value = el.getAttribute(name);
+    if (value && CHECKOUT_HINT_RE.test(value) && !EXPRESS_RE.test(value)) return true;
+  }
+  return false;
+}
+
+/** The URL a submit control sends its form to (formaction wins over the form's action), or null. */
+function submitDestination(el) {
+  const isSubmit =
+    (el.tagName === 'BUTTON' && (el.getAttribute('type') ?? 'submit').toLowerCase() === 'submit') ||
+    (el.tagName === 'INPUT' && ['submit', 'image'].includes((el.getAttribute('type') ?? '').toLowerCase()));
+  if (!isSubmit || !el.form) return null;
+  return el.getAttribute('formaction') ?? el.form.getAttribute('action');
+}
+
+/**
+ * The clickable element around `target` that goes to checkout, or null. Matches, in order:
+ * a checkout label ("Checkout", "Check out", "Proceed to checkout", "Secure checkout", also
+ * with a price in it), a link to /checkout, a submit button of a form posting to /checkout,
+ * or an id/name/class/test id mentioning "checkout". Express and wallet buttons never match,
+ * nor do buttons labelled like "Close", "Remove" or "View cart".
+ */
+export function checkoutControl(target) {
   if (!target || typeof target.closest !== 'function') return null;
   const el = target.closest(CLICKABLE);
-  if (!el) return null;
-  const text = el.value || el.getAttribute('aria-label') || el.textContent;
-  return isCheckoutLabel(text) ? el : null;
+  if (!el || el.closest(EXPRESS_CONTAINERS)) return null;
+  const label = controlLabel(el);
+  if (isCheckoutLabel(label)) return el;
+  const clean = label.replace(/\s+/g, ' ').trim();
+  if (NOT_CHECKOUT_LABEL_RE.test(clean) || EXPRESS_RE.test(clean)) return null;
+  const base = el.ownerDocument?.URL ?? '';
+  if (el.tagName === 'A' && isCheckoutUrl(el.getAttribute('href'), base)) return el;
+  const destination = submitDestination(el);
+  if (destination != null && isCheckoutUrl(destination, base)) return el;
+  return hasCheckoutHint(el) ? el : null;
+}
+
+/** True if a form's action is the store's checkout (submitting it goes there, whichever button). */
+export function formGoesToCheckout(form) {
+  return isCheckoutUrl(form.getAttribute('action') ?? '', form.ownerDocument?.URL ?? '');
+}
+
+/* ---------- carts on screen (for the "no checkout button found" log) ---------- */
+
+// Cart drawers, mini carts and cart pages of common Shopify themes and other stores.
+const CART_VIEW_SELECTORS = [
+  'cart-drawer',
+  'cart-notification',
+  '#CartDrawer',
+  '[id*="cart-drawer" i]',
+  '[class*="cart-drawer" i]',
+  '[id*="mini-cart" i]',
+  '[class*="mini-cart" i]',
+  '[data-section-type*="cart" i]',
+  'form[action$="/cart"]',
+  '#main-cart-items',
+  '[role="dialog"][aria-label*="cart" i]',
+];
+
+/** Whether an element is on screen (overridable in tests, where nothing has a size). */
+export function onScreen(el) {
+  const view = el.ownerDocument?.defaultView;
+  if (!view || (typeof el.checkVisibility === 'function' && !el.checkVisibility({ opacityProperty: true, visibilityProperty: true }))) {
+    return false;
+  }
+  const r = el.getBoundingClientRect();
+  return r.width > 0 && r.height > 0 && r.right > 0 && r.bottom > 0 && r.left < view.innerWidth && r.top < view.innerHeight;
+}
+
+const CART_TOTAL_LABEL_RE = /^(sub ?total|estimated total|cart total|order total|total)\b/i;
+
+/**
+ * A cart on screen: { element, selector } or null. First the cart containers of common themes
+ * (on screen, or with a child on screen, showing a price); then, for drawers rendered elsewhere
+ * in the page (e.g. Allbirds' Vue drawer), a visible "Subtotal" / "Estimated total" label
+ * with a price next to it. `element` is the area around it, for listing its buttons.
+ */
+export function findCartView(doc, isVisible = onScreen) {
+  for (const selector of CART_VIEW_SELECTORS) {
+    let found;
+    try {
+      found = [...doc.querySelectorAll(selector)];
+    } catch {
+      continue;
+    }
+    for (const el of found) {
+      if (el.matches(CLICKABLE)) continue;
+      // A drawer's wrapper can be zero-sized (its panel is position: fixed): look one level down too.
+      const shown = isVisible(el) || [...el.children].some((child) => isVisible(child));
+      if (shown && parsePrice(el.textContent)) return { element: el, selector };
+    }
+  }
+  if (!doc.body) return null;
+  const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT, {
+    acceptNode: (node) =>
+      node.nodeValue.length < 60 && CART_TOTAL_LABEL_RE.test(node.nodeValue.trim()) && !node.parentElement?.closest('script, style, noscript, template')
+        ? NodeFilter.FILTER_ACCEPT
+        : NodeFilter.FILTER_SKIP,
+  });
+  for (let node = walker.nextNode(), seen = 0; node && seen < 30; node = walker.nextNode(), seen += 1) {
+    const label = node.parentElement;
+    if (!label || !isVisible(label)) continue;
+    let row = label;
+    for (let depth = 0; row && depth < 3 && !parsePrice(row.textContent); depth += 1) row = row.parentElement;
+    if (!row || !parsePrice(row.textContent) || row.textContent.length > 200) continue;
+    // The area around the total: a few levels up, so the log can list the buttons near it.
+    let area = row;
+    for (let depth = 0; area.parentElement && area.parentElement !== doc.body && depth < 4; depth += 1) area = area.parentElement;
+    return { element: area, selector: `label “${node.nodeValue.trim().slice(0, 30)}”` };
+  }
+  return null;
+}
+
+/** Up to `max` short labels of clickable controls inside `root` (for the log; store UI text only). */
+export function controlLabels(root, max = 6) {
+  const labels = [];
+  for (const el of root.querySelectorAll(CLICKABLE)) {
+    const label = controlLabel(el).replace(/\s+/g, ' ').trim().slice(0, 40);
+    if (label && !labels.includes(label)) labels.push(label);
+    if (labels.length >= max) break;
+  }
+  return labels;
 }
 
 /* ---------- adapters ---------- */
@@ -151,9 +313,9 @@ const SHOPIFY = {
     '#checkout',
     '.cart__checkout-button',
     '[data-checkout-button]',
-    'a[href="/checkout"]',
-    'a[href^="/checkout?"]',
   ],
+  // Links to /checkout, forms posting to /checkout and buttons labelled like "Checkout" or
+  // "Secure checkout" are matched by checkoutControl().
   placeOrderByText: true,
 };
 
