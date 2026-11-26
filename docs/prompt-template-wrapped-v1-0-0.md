@@ -22,9 +22,8 @@ stats lines. It also gets the top stores and the riskiest day, which stay on the
 
 ## Template text
 
-Checked against the live template through the AI Logic API on 26 November 2026: identical, before
-I4b. I4b adds one line, "Don't describe a count of 1 or 2 as frequent or often.", right after the
-numbers rule; add it in the console too.
+Checked against the live template through the AI Logic API on 26 November 2026: identical,
+including I4b's line "Don't describe a count of 1 or 2 as frequent or often." after the numbers rule.
 
 **What `boughtCount` means (I4b):** orders confirmed by an order confirmation page only. Old "bought"
 records from before R2 still count as Bought on the card, but not here.

@@ -97,7 +97,7 @@ The cloud route uses Firebase AI Logic Server Prompt Templates. The Firebase con
 | `tradeoff-reality-check-v1-1-0` | the overlay's reality check (and the Engine Lab) | current default (`engine_template_id`) | `docs/prompt-template-v1-1-0.md` |
 | `tradeoff-reality-check-v1-0-0` | the same | previous version | same file (v1-1-0 is v1-0-0 plus three rules) |
 | `tradeoff-wrapped-v1-0-0` | the dashboard's Wrapped summary | current default (`wrapped_template_id`) | `docs/prompt-template-wrapped-v1-0-0.md` |
-| `tradeoff-coach-v1-0-0` | the Coach's reason sentence | current default (`coach_template_id`); create it in the console | `docs/prompt-template-coach-v1-0-0.md` |
+| `tradeoff-coach-v1-0-0` | the Coach's reason sentence | current default (`coach_template_id`) | `docs/prompt-template-coach-v1-0-0.md` |
 
 Remote Config has neither parameter yet, so the code defaults in `src/lib/remoteConfig.js` apply. Set `engine_template_id` to `tradeoff-reality-check-v1-0-0` to roll back without a release.
 
@@ -230,8 +230,8 @@ Besides the built-in stores (the demo store and Amazon), TradeOff runs on any ht
 **TradeOff Coach, your rules and the devil's advocate line (I4b)**
 
 - **Coach suggestions:** on the dashboard below Wrapped, up to 3 rule suggestions picked in code (`src/lib/coach.js`) from your last 30 days (at least 5 decisions). Each comes with a one-line reason drawn from the numbers, such as "3 of your 4 late-night checkouts ended in Ignore & Buy."
-  - **Who writes the reason:** Gemini Nano on this device, or, without Nano, the Server Prompt Template `tradeoff-coach-v1-0-0` (Remote Config `coach_template_id`), which gets only counts and labels.
-  - **The check:** the sentence may use only the suggestion's numbers, and on the device a store pause must name the store exactly. Otherwise the sentence built in code is shown.
+  - **Who writes the reason:** code writes the fact sentence. Gemini Nano on this device keeps that fact and adds how the rule could help. Without Nano, the Server Prompt Template `tradeoff-coach-v1-0-0` (Remote Config `coach_template_id`) does the same. It gets the fact sentence, the rule's name and what the rule does, with "a single store" instead of a store's name.
+  - **The check:** the sentence must contain every number from the fact, use no other numbers, and say more than the fact alone. On the device, a store pause must name the store exactly. Otherwise the fact sentence is shown.
   - **Template text:** `docs/prompt-template-coach-v1-0-0.md`.
 - **The rule types** (a fixed list, `src/lib/coachRules.js`; each adds 10 to 60 seconds):
   - **Late-night pause:** extra seconds between chosen hours (23 to 4 by default).
