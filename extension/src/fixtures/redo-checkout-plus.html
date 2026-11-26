@@ -1,0 +1,21 @@
+<!--
+  Redo's Checkout+ package-protection widget in Allbirds' cart drawer, as rendered in Chrome
+  (shoes in the cart), trimmed. On the page it is <redo-shopify-toggle> next to the store's
+  own checkout button (which it hides), and everything below lives in its CLOSED shadow root:
+  the page, and a click event, only ever see the host element. Used by adapters.dom.test.js.
+-->
+<div data-target="toggle-container">
+  <div>
+    <span data-target="toggle-title">Checkout+</span>
+    <button aria-haspopup="dialog" aria-label="More information about coverage" class="_u-b _u-0" data-target="toggle-info-button" type="button"><svg viewBox="0 0 100 100" aria-hidden="true"></svg></button>
+    <span class="_1n-5" data-target="toggle-subtext">Package protection on your order</span>
+    <span data-target="price">$4.18</span>
+  </div>
+  <button class="_v-0 _v-i _v-2 _v-l _1k-1 _1k-2 arb-u-w-full" data-web="Button" type="button" aria-disabled="false" aria-label="Checkout+ | $597.68" data-target="coverage-button">
+    <div class="_v-n"><div data-target="headline-text-container"><p class="_8-0 arb-u-w-full arb-u-weight-bold arb-u-font-family-inherit" data-arbiter="Text" data-target="headline-text">Checkout+ | $597.68</p></div>
+    <div data-target="subtitle-text-container"><p class="_8-0 arb-u-w-full arb-u-font-family-inherit" data-arbiter="Text"></p></div></div>
+  </button>
+  <button aria-disabled="false" aria-label="Checkout without package protection" class="_1k-3 _1k-4" data-target="non-coverage-button" type="button">
+    <p class="_8-0 _1k-3 arb-u-font-family-inherit _1k-3" data-arbiter="Text">Checkout without package protection</p>
+  </button>
+</div>

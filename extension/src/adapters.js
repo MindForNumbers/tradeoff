@@ -110,10 +110,15 @@ export function parseShopifyCart(json) {
 
 // Labels of buttons that go to checkout or place the order. "Buy now" is left out: it
 // skips the cart, so the cart total wouldn't be the price of what's being bought.
+// "Checkout with(out) …" covers package-protection apps (Redo's Checkout+, Route, Corso, …):
+// "Checkout without package protection", "Checkout with Route protection".
 const CHECKOUT_LABEL_RE =
-  /^(check ?out( now| securely)?|secure check ?out( now)?|(proceed|continue|go) to (secure )?check ?out|place (my |your )?order|complete (my |your )?(order|purchase)|submit order|pay now)$/i;
-// A price or currency in the label ("Checkout • $98.00", "Check out - $15 USD") is ignored.
+  /^((?:(?:proceed|continue|go) to (?:secure )?|secure )?check ?out(?: now| securely)?(?: with(?:out)?(?: [\p{L}\p{N}]+){1,6})?|place (my |your )?order|complete (my |your )?(order|purchase)|submit order|pay now)$/iu;
+// A price or currency in the label ("Checkout+ | $597.68", "Check out - $15 USD") is ignored,
+// and so are symbols (the "+" and "|" in "Checkout+ | $597.68").
 const LABEL_MONEY_RE = /(?:US\s?)?\$\s?\d[\d,]*(?:\.\d+)?|\b(?:USD|US)\b/gi;
+// "Checkout with PayPal", "Check out with Shop Pay": wallets, left alone (see EXPRESS_RE).
+const WALLET_LABEL_RE = /paypal|shop ?pay|apple ?pay|google ?pay|\bg ?pay\b|amazon ?pay|venmo|klarna|afterpay|affirm|sezzle|\blink\b/i;
 
 /** True if a button's visible label means "go to checkout" or "place the order". */
 export function isCheckoutLabel(text) {
@@ -122,19 +127,19 @@ export function isCheckoutLabel(text) {
     .replace(/[^\p{L}\p{N} ]+/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim();
-  return label.length > 0 && label.length <= 40 && CHECKOUT_LABEL_RE.test(label);
+  return label.length > 0 && label.length <= 60 && CHECKOUT_LABEL_RE.test(label) && !WALLET_LABEL_RE.test(label);
 }
 
 export const CLICKABLE = 'button, a[href], input[type="submit"], input[type="button"], input[type="image"], [role="button"]';
 
 // Express and wallet buttons (Shop Pay, PayPal, Apple Pay, …) open their own payment flow in
 // frames or popups; they're left alone here and covered on Shopify's checkout page instead.
-const EXPRESS_RE = /accelerated|express|dynamic[-_]?checkout|wallet|paypal|shop[-_]?pay|apple[-_]?pay|google[-_]?pay|gpay|amazon[-_]?pay|venmo|klarna|afterpay|affirm|sezzle/i;
+const EXPRESS_RE = /accelerated|express|dynamic[-_]?checkout|wallet|paypal|shop[-_ ]?pay|apple[-_ ]?pay|google[-_ ]?pay|gpay|amazon[-_ ]?pay|venmo|klarna|afterpay|affirm|sezzle/i;
 const EXPRESS_CONTAINERS =
   'shopify-accelerated-checkout, shopify-accelerated-checkout-cart, .shopify-payment-button, [data-shopify="payment-button"], .additional-checkout-buttons, .dynamic-checkout__content';
 // Buttons near the checkout one whose attributes may mention "checkout" but which don't go there.
 const NOT_CHECKOUT_LABEL_RE =
-  /^(close|cancel|dismiss|remove|delete|edit|update|apply|back|continue shopping|keep shopping|view\b.*|x|×|\+|-|−)$/i;
+  /^(close|cancel|dismiss|remove|delete|edit|update|apply|back|continue shopping|keep shopping|view\b.*|more info.*|learn more.*|what'?s this.*|x|×|\+|-|−)$/i;
 const HINT_ATTRIBUTES = ['id', 'name', 'class', 'data-testid', 'data-test-id', 'data-action', 'data-role'];
 const CHECKOUT_HINT_RE = /check[-_ ]?out/i;
 // Shopify's checkout, with an optional Markets locale prefix: /checkout, /en-ca/checkouts/…
@@ -177,17 +182,59 @@ function submitDestination(el) {
   return el.getAttribute('formaction') ?? el.form.getAttribute('action');
 }
 
+// Non-semantic controls (a div or p with a click handler, as protection apps inject): only
+// with a checkout label, and only if the element looks clickable.
+const LOOKS_CLICKABLE = '[tabindex], [onclick], [role="link"], [data-action], label';
+const MAX_PLAIN_DEPTH = 4;
+
+function looksClickable(el) {
+  if (el.matches(LOOKS_CLICKABLE) || el.tagName.includes('-')) return true;
+  try {
+    return el.ownerDocument?.defaultView?.getComputedStyle(el).cursor === 'pointer';
+  } catch {
+    return false;
+  }
+}
+
+const labelText = (el) => (el.getAttribute('aria-label') || el.textContent || '').replace(/\s+/g, ' ').trim();
+
+/**
+ * The element around `target` (a few levels up) labelled like checkout that looks clickable:
+ * the outermost such wrapper (cursor: pointer is inherited, so the label's own <p> looks
+ * clickable too).
+ */
+function plainCheckoutControl(target) {
+  for (let el = target, depth = 0; el && depth < MAX_PLAIN_DEPTH; el = el.parentElement, depth += 1) {
+    const text = labelText(el);
+    if (text.length > 80) return null;
+    if (!isCheckoutLabel(text)) continue;
+    // The label's element, or a wrapper just above it, must look clickable.
+    let hit = null;
+    for (let up = el, d = 0; up && d < 3 && !up.matches('body, html'); up = up.parentElement, d += 1) {
+      const upText = labelText(up);
+      if (upText.length > 80 || (d > 0 && upText !== text && !isCheckoutLabel(upText))) break;
+      if (looksClickable(up)) hit = up;
+    }
+    return hit;
+  }
+  return null;
+}
+
 /**
  * The clickable element around `target` that goes to checkout, or null. Matches, in order:
- * a checkout label ("Checkout", "Check out", "Proceed to checkout", "Secure checkout", also
- * with a price in it), a link to /checkout, a submit button of a form posting to /checkout,
- * or an id/name/class/test id mentioning "checkout". Express and wallet buttons never match,
- * nor do buttons labelled like "Close", "Remove" or "View cart".
+ * a checkout label ("Checkout", "Check out", "Proceed to checkout", "Secure checkout",
+ * "Checkout without package protection", also with symbols or a price, as in
+ * "Checkout+ | $597.68"), a link to /checkout, a submit button of a form posting to
+ * /checkout, or an id/name/class/test id mentioning "checkout". Divs, paragraphs and custom
+ * elements count too when labelled like checkout and clickable-looking (cursor: pointer,
+ * tabindex, role="link"). Express and wallet buttons never match, nor do buttons labelled
+ * like "Close", "Remove", "View cart" or "More information".
  */
 export function checkoutControl(target) {
   if (!target || typeof target.closest !== 'function') return null;
+  if (target.closest(EXPRESS_CONTAINERS)) return null;
   const el = target.closest(CLICKABLE);
-  if (!el || el.closest(EXPRESS_CONTAINERS)) return null;
+  if (!el) return plainCheckoutControl(target);
   const label = controlLabel(el);
   if (isCheckoutLabel(label)) return el;
   const clean = label.replace(/\s+/g, ' ').trim();
@@ -202,6 +249,57 @@ export function checkoutControl(target) {
 /** True if a form's action is the store's checkout (submitting it goes there, whichever button). */
 export function formGoesToCheckout(form) {
   return isCheckoutUrl(form.getAttribute('action') ?? '', form.ownerDocument?.URL ?? '');
+}
+
+/* ---------- shadow roots (web components, protection apps) ---------- */
+
+/**
+ * The shadow root of `host`: open ones directly, closed ones through `openShadow` (in the
+ * content script, chrome.dom.openOrClosedShadowRoot; protection apps such as Redo's
+ * Checkout+ put their checkout buttons in a closed shadow root).
+ */
+export function shadowRootOf(host, openShadow) {
+  if (!host || host.nodeType !== 1) return null;
+  if (host.shadowRoot) return host.shadowRoot;
+  try {
+    return openShadow?.(host) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** All shadow roots in `root` (nested too, at most `max`), open or opened by `openShadow`. */
+export function shadowRootsIn(root, openShadow, max = 50) {
+  const found = [];
+  const visit = (r) => {
+    for (const el of r.querySelectorAll('*')) {
+      if (found.length >= max) return;
+      // Closed roots are only looked up on custom elements (cheap); open ones on anything.
+      const shadow = el.shadowRoot ?? (el.tagName.includes('-') ? shadowRootOf(el, openShadow) : null);
+      if (shadow && !found.includes(shadow)) {
+        found.push(shadow);
+        visit(shadow);
+      }
+    }
+  };
+  visit(root);
+  return found;
+}
+
+/**
+ * The element inside `host`'s shadow root that an event was aimed at: under the pointer for
+ * mouse events (the event only names the host when the root is closed), else the root's
+ * focused element (keyboard). Null without a shadow root.
+ */
+export function shadowTargetOf(host, event, openShadow) {
+  const root = shadowRootOf(host, openShadow);
+  if (!root) return null;
+  const hasPoint = typeof event?.clientX === 'number' && typeof event?.clientY === 'number' && (event.clientX !== 0 || event.clientY !== 0);
+  if (hasPoint && typeof root.elementFromPoint === 'function') {
+    const hit = root.elementFromPoint(event.clientX, event.clientY);
+    if (hit && hit !== host && root.contains(hit)) return hit;
+  }
+  return root.activeElement ?? null;
 }
 
 /* ---------- carts on screen (for the "no checkout button found" log) ---------- */

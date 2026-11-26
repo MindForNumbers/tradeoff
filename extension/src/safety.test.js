@@ -32,7 +32,7 @@ describe('safety: the content script never acts for the shopper', () => {
 
   it('on the checkout (payment) page, every input listener returns before looking at the event', () => {
     const content = files.find(([n]) => n === 'content.js')[1];
-    for (const name of ['onClick', 'onKeyDown', 'onSubmit', 'onApproach', 'onCartChange']) {
+    for (const name of ['onPointerDown', 'onClick', 'onKeyDown', 'onSubmit', 'onApproach', 'onCartChange']) {
       const start = content.indexOf(`const ${name} = safe((event) => {`);
       assert.ok(start >= 0, `${name} found`);
       const body = content.slice(start, content.indexOf('});', start));
@@ -56,5 +56,19 @@ describe('safety: the content script never acts for the shopper', () => {
     const navigations = [...content.matchAll(/location\.(assign|replace|href\s*=)\(?([^);]*)/g)].map((m) => `${m[1]}(${m[2]})`);
     assert.deepEqual(navigations, ['assign(cartUrl)']);
     assert.match(content, /const cartUrl = new URL\('\/cart', location\.origin\)\.href;/);
+  });
+
+  it('"shown" is recorded only from the overlay’s onShown, never when a cart or checkout is detected', () => {
+    const content = files.find(([n]) => n === 'content.js')[1];
+    const lastChance = content.slice(content.indexOf('async function openLastChance('), content.indexOf('function watchCarts('));
+    const onShownAt = lastChance.indexOf('const onShown = async () => {');
+    const writeAt = lastChance.indexOf('withLastChance(');
+    assert.ok(onShownAt > 0 && writeAt > onShownAt && writeAt < lastChance.indexOf('showOverlay(summary'), 'withLastChance only inside onShown');
+    assert.equal(content.split('withLastChance(').length - 1, 1, 'written in one place');
+    const calls = [...content.matchAll(/rememberCartOverlay\(/g)].map((m) => m.index);
+    const definition = content.indexOf('function rememberCartOverlay(');
+    const uses = calls.filter((i) => i !== definition + 'function '.length);
+    assert.equal(uses.length, 1, 'one call');
+    assert.match(content.slice(uses[0] - 200, uses[0]), /showOverlay\(result\.total, result\.item, \(\) => \{/, 'inside the onShown callback');
   });
 });

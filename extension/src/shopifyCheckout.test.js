@@ -71,10 +71,20 @@ describe('last chance: once per checkout, not right after the cart', () => {
     assert.deepEqual(shouldShowLastChance(undefined, { host, token: 't1', total: 112.35, subtotal: 113, now }), { show: true });
   });
 
-  it('only once per checkout', () => {
-    const state = withLastChance(undefined, { host, token: 't1', now: at(60_000) });
+  it('only once per checkout (for the same amount)', () => {
+    const state = withLastChance(undefined, { host, token: 't1', total: 112.35, now: at(60_000) });
     assert.equal(shouldShowLastChance(state, { host, token: 't1', total: 112.35, now }).show, false);
     assert.equal(shouldShowLastChance(state, { host, token: 't2', total: 112.35, now }).show, true, 'a new checkout');
+    assert.equal(shouldShowLastChance(state, { host, token: 't1', total: 597.68, now }).show, true, 'same checkout id, different cart');
+  });
+
+  it('nothing is recorded until the overlay was shown: detecting a cart or a checkout writes nothing', () => {
+    // The only writers are withCartOverlay / withLastChance, which content.js calls from the
+    // overlay's onShown (overlay.dom.test.js checks when that fires). Reading never writes.
+    const state = parseLastChanceState(undefined, now);
+    shouldShowLastChance(state, { host, token: 't1', total: 597.68, now });
+    assert.deepEqual(state, { cart: [], checkouts: {} });
+    assert.equal(shouldShowLastChance(state, { host, token: 't1', total: 597.68, now }).show, true);
   });
 
   it('skipped if the overlay appeared at the cart for the same total (or the subtotal) within 10 minutes', () => {
@@ -101,8 +111,8 @@ describe('last chance: once per checkout, not right after the cart', () => {
     assert.deepEqual(parseLastChanceState(junk, now), { cart: [], checkouts: {} });
     assert.deepEqual(parseLastChanceState('nope', now), { cart: [], checkouts: {} });
     let state;
-    for (let i = 0; i < 80; i += 1) state = withLastChance(state, { host, token: `t${i}`, now: now - 80 + i });
+    for (let i = 0; i < 80; i += 1) state = withLastChance(state, { host, token: `t${i}`, total: 10, now: now - 80 + i });
     assert.equal(Object.keys(state.checkouts).length, 50);
-    assert.ok(state.checkouts[`${host}/t79`] && !state.checkouts[`${host}/t0`], 'oldest dropped');
+    assert.ok(state.checkouts[`${host}/t79@10.00`] && !state.checkouts[`${host}/t0@10.00`], 'oldest dropped');
   });
 });

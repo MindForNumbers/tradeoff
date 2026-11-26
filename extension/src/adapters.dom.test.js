@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { domFor, fixture } from '../../test/dom.mjs';
+import { readFileSync } from 'node:fs';
 import { adapterFor, checkoutControl, findCartView, genericPageType, isCheckoutLabel, looksLikeShopify } from './adapters.js';
 import { placeOrderFromEvent, placeOrderTarget, readTotal, submitPlacesOrder, visibleCheckoutControls } from './detect.js';
 
@@ -173,5 +174,108 @@ describe('cart on screen, drawer rendered outside its section (Allbirds’ Vue t
   it('a closed drawer (nothing on screen) is not a cart on screen', () => {
     const { doc } = allbirds();
     assert.equal(findCartView(doc, () => false), null);
+  });
+});
+
+describe('package-protection apps (Redo’s Checkout+, Route, Corso, …)', () => {
+  const REDO = readFileSync(new URL('./fixtures/redo-checkout-plus.html', import.meta.url), 'utf8');
+
+  /** Allbirds' drawer with Checkout+ as on the live page: closed shadow root, store button hidden. */
+  function withCheckoutPlus() {
+    const page = allbirds();
+    const { window, doc } = page;
+    const original = doc.getElementById('cart-drawer-checkout-button');
+    original.style.display = 'none';
+    const host = doc.createElement('redo-shopify-toggle');
+    host.setAttribute('found-selector', 'button#cart-drawer-checkout-button');
+    original.after(host);
+    const root = host.attachShadow({ mode: 'closed' });
+    root.innerHTML = REDO;
+    const openShadow = (el) => (el === host ? root : null);
+    /** A click as the page's window sees it: on the host, at the point of `inner`. */
+    const clickOn = (inner) => {
+      root.elementFromPoint = () => inner; // jsdom has no layout; Chrome finds it by the point
+      let hit = null;
+      const listener = (e) => (hit = placeOrderFromEvent(e, page.store, openShadow));
+      window.addEventListener('click', listener, true);
+      host.dispatchEvent(new window.MouseEvent('click', { bubbles: true, composed: true, clientX: 900, clientY: 650 }));
+      window.removeEventListener('click', listener, true);
+      return hit;
+    };
+    return { ...page, host, root, openShadow, clickOn, original };
+  }
+
+  it('labels: "Checkout" followed by symbols or a price, and "Checkout with(out) …"', () => {
+    for (const label of ['Checkout+ | $597.68', 'Checkout+', 'Checkout | $597.68', 'Checkout without package protection', 'Checkout with Route protection', 'Check out without protection']) {
+      assert.equal(isCheckoutLabel(label), true, label);
+    }
+    for (const label of ['Checkout with PayPal', 'Check out with Shop Pay', 'Checkout with Link', 'More information about coverage', 'Checkout+ protects your order against loss, theft and damage while it is shipped to you']) {
+      assert.equal(isCheckoutLabel(label), false, label);
+    }
+  });
+
+  it('a click on "Checkout+ | $597.68" inside the closed shadow root is matched', () => {
+    const { root, clickOn } = withCheckoutPlus();
+    const headline = root.querySelector('[data-target="headline-text"]');
+    assert.equal(clickOn(headline)?.getAttribute('data-target'), 'coverage-button');
+  });
+
+  it('…and so is "Checkout without package protection"', () => {
+    const { root, clickOn } = withCheckoutPlus();
+    const without = root.querySelector('[data-target="non-coverage-button"] p');
+    assert.equal(clickOn(without)?.getAttribute('data-target'), 'non-coverage-button');
+  });
+
+  it('…but not the widget’s info button or its text', () => {
+    const { root, clickOn } = withCheckoutPlus();
+    assert.equal(clickOn(root.querySelector('[data-target="toggle-info-button"]')), null);
+    assert.equal(clickOn(root.querySelector('[data-target="toggle-subtext"]')), null);
+  });
+
+  it('without access to the closed root, the host alone is not a checkout button', () => {
+    const { window, host, store } = withCheckoutPlus();
+    let hit = 'unset';
+    window.addEventListener('click', (e) => (hit = placeOrderFromEvent(e, store)), true);
+    host.dispatchEvent(new window.MouseEvent('click', { bubbles: true, clientX: 900, clientY: 650 }));
+    assert.equal(hit, null);
+  });
+
+  it('"cart seen" finds both buttons in the closed shadow root (so no "no checkout button found")', () => {
+    const { doc, store, openShadow, original } = withCheckoutPlus();
+    const visible = (el) => el !== original; // the store's own button is hidden by the widget
+    const labels = visibleCheckoutControls(doc, store, visible, openShadow).map((el) => el.getAttribute('aria-label'));
+    assert.deepEqual(labels, ['Checkout+ | $597.68', 'Checkout without package protection']);
+    assert.deepEqual(visibleCheckoutControls(doc, store, visible), [], 'nothing found without opening the closed root');
+  });
+
+  it('the pasted markup as plain elements (a div or link with a click handler, no <button>)', () => {
+    const { window, doc, store } = shopifyPage(`
+      <div id="route" style="cursor: pointer"><p class="_8-0 arb-u-w-full arb-u-weight-bold arb-u-font-family-inherit" data-arbiter="Text" data-target="headline-text">Checkout+ | $597.68</p></div>
+      <a id="plain" class="corso-skip" style="cursor: pointer"><p class="_8-0 _1k-3 arb-u-font-family-inherit _1k-3" data-arbiter="Text">Checkout without package protection</p></a>
+      <h1 id="heading">Checkout</h1>
+      <div id="note"><p>Checkout+ | $597.68</p></div>`);
+    const click = (el) => {
+      let hit = null;
+      const listener = (e) => (hit = placeOrderFromEvent(e, store));
+      window.addEventListener('click', listener, true);
+      el.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+      window.removeEventListener('click', listener, true);
+      return hit;
+    };
+    assert.equal(click(doc.querySelector('#route p'))?.id, 'route');
+    assert.equal(click(doc.querySelector('#plain p'))?.id, 'plain');
+    assert.equal(click(doc.getElementById('heading')), null, 'a heading is not a button');
+    assert.equal(click(doc.querySelector('#note p')), null, 'text that does not look clickable');
+    assert.equal(checkoutControl(doc.querySelector('#route p'))?.id, 'route');
+  });
+
+  it('a protection widget in an open shadow root (some apps use open roots)', () => {
+    const { window, doc, store } = shopifyPage('<route-protection-widget></route-protection-widget>');
+    const root = doc.querySelector('route-protection-widget').attachShadow({ mode: 'open' });
+    root.innerHTML = '<div role="link" tabindex="0" id="r"><span>Checkout with Route protection</span></div>';
+    let hit = null;
+    window.addEventListener('click', (e) => (hit = placeOrderFromEvent(e, store)), true);
+    root.querySelector('span').dispatchEvent(new window.MouseEvent('click', { bubbles: true, composed: true }));
+    assert.equal(hit?.id, 'r');
   });
 });

@@ -16,7 +16,12 @@ import { classifyPriceText } from './detect.js';
  * keeps the state in chrome.storage.local under LAST_CHANCE_KEY.
  */
 
-/** chrome.storage.local: { cart: [{ host, total, at }], checkouts: { "<host>/<token>": at } } */
+/**
+ * chrome.storage.local: { cart: [{ host, total, at }], checkouts: { "<host>/<token>@<total>": at } }
+ * A checkout counts as shown only once the overlay was on screen (content.js writes it from
+ * the overlay's onShown). The total is part of the key: the same checkout with a different
+ * cart (Shopify keeps the checkout id for a cart) is asked about again.
+ */
 export const LAST_CHANCE_KEY = 'lastChance';
 /** An overlay at the cart for the same total within this time means no second one at checkout. */
 export const CART_OVERLAY_WINDOW_MS = 10 * 60 * 1000;
@@ -147,9 +152,11 @@ const sameAmount = (a, b) => isAmount(a) && isAmount(b) && Math.abs(a - b) < 0.0
  * Not shown twice for one checkout, and not if the overlay appeared at this store's cart within
  * the last 10 minutes for the same amount (the checkout's total or its subtotal).
  */
+const checkoutKey = (host, token, total) => `${host}/${token}@${Number(total).toFixed(2)}`;
+
 export function shouldShowLastChance(state, { host, token, total, subtotal, now = Date.now() }) {
   const clean = parseLastChanceState(state, now);
-  if (clean.checkouts[`${host}/${token}`]) return { show: false, reason: 'already shown for this checkout' };
+  if (clean.checkouts[checkoutKey(host, token, total)]) return { show: false, reason: 'already shown for this checkout' };
   const recent = clean.cart.find((e) => e.host === host && (sameAmount(e.total, total) || sameAmount(e.total, subtotal)));
   if (recent) {
     const minutes = Math.max(1, Math.round((now - recent.at) / 60_000));
@@ -158,14 +165,14 @@ export function shouldShowLastChance(state, { host, token, total, subtotal, now 
   return { show: true };
 }
 
-/** The state after the overlay opened at a cart (for the 10-minute rule). */
+/** The state after the overlay was shown (on screen) at a cart (for the 10-minute rule). */
 export function withCartOverlay(state, { host, total, now = Date.now() }) {
   const clean = parseLastChanceState(state, now);
   return { ...clean, cart: [...clean.cart, { host, total, at: now }].slice(-MAX_CART_ENTRIES) };
 }
 
-/** The state after the last-chance overlay opened for a checkout. */
-export function withLastChance(state, { host, token, now = Date.now() }) {
+/** The state after the last-chance overlay was shown (on screen) for a checkout. */
+export function withLastChance(state, { host, token, total, now = Date.now() }) {
   const clean = parseLastChanceState(state, now);
-  return parseLastChanceState({ ...clean, checkouts: { ...clean.checkouts, [`${host}/${token}`]: now } }, now);
+  return parseLastChanceState({ ...clean, checkouts: { ...clean.checkouts, [checkoutKey(host, token, total)]: now } }, now);
 }

@@ -38,9 +38,21 @@ function extensionOrigin() {
   }
 }
 
+/** True if the frame is in the page and not hidden (by the store's CSS or by removal). */
+function frameDisplayed(frame) {
+  if (!frame?.isConnected) return false;
+  if (typeof frame.checkVisibility === 'function' && !frame.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false;
+  const rect = typeof frame.getBoundingClientRect === 'function' ? frame.getBoundingClientRect() : null;
+  // jsdom (tests) has no layout: a zero rect there doesn't mean hidden.
+  return !rect || rect.width > 0 || rect.height > 0 || typeof frame.checkVisibility !== 'function';
+}
+
 /**
  * Shows overlay.html in a full-viewport iframe and relays its messages.
  * Returns { open, close, isOpen }.
+ * open({ ..., onShown }) calls onShown() once, when the overlay page has loaded (its "ready"
+ * message, from our own frame and origin) and the frame is still in the page and visible.
+ * That, not open() returning true, is when the overlay counts as shown.
  * onDecision(decision, { goalName }) is called with 'save' or 'buy' after verifying the
  * sender. goalName (save only, may be null) is for the page's "Saved $X toward …" toast.
  * onFailed() is called if the overlay never loads; the frame is already gone by then.
@@ -51,6 +63,7 @@ export function createOverlay({ onDecision, onFailed }) {
   let restoreFocusTo = null;
   let restoreOverflow = null;
   let readyTimer = null;
+  let shownCallback = null;
   const origin = extensionOrigin(); // worked out now: a stale script can't call chrome.* later
 
   function onMessage(event) {
@@ -63,6 +76,9 @@ export function createOverlay({ onDecision, onFailed }) {
     if (data.type === MSG_READY) {
       clearTimeout(readyTimer);
       readyTimer = null;
+      const onShown = shownCallback;
+      shownCallback = null;
+      if (onShown && frameDisplayed(frame)) onShown();
     } else if (data.type === MSG_DECISION && DECISIONS.includes(data.decision)) {
       onDecision(data.decision, { goalName: data.decision === 'save' ? parseToastGoalName(data.goalName) : null });
     } else if (data.type === MSG_CLOSE) {
@@ -70,8 +86,8 @@ export function createOverlay({ onDecision, onFailed }) {
     }
   }
 
-  function open({ total, store, item, arrivedVia }) {
-    if (frame) return false;
+  function open({ total, store, item, arrivedVia, onShown }) {
+    if (isOpen()) return false;
     // Never two overlays: another copy of this script (e.g. after an extension update) may own one.
     if (document.getElementById(FRAME_ID)) return false;
 
@@ -101,6 +117,7 @@ export function createOverlay({ onDecision, onFailed }) {
     restoreOverflow = document.documentElement.style.overflow;
     document.documentElement.style.overflow = 'hidden'; // stop the store page scrolling underneath
 
+    shownCallback = typeof onShown === 'function' ? onShown : null;
     window.addEventListener('message', onMessage);
     document.documentElement.append(frame);
     readyTimer = setTimeout(() => {
@@ -116,6 +133,7 @@ export function createOverlay({ onDecision, onFailed }) {
     if (!frame) return;
     clearTimeout(readyTimer);
     readyTimer = null;
+    shownCallback = null;
     window.removeEventListener('message', onMessage);
     frame.remove();
     frame = null;
@@ -124,5 +142,11 @@ export function createOverlay({ onDecision, onFailed }) {
     restoreFocusTo = null;
   }
 
-  return { open, close, isOpen: () => frame !== null };
+  /** True while our frame is in the page. If the store removed it, clean up: it's not open. */
+  function isOpen() {
+    if (frame && frame.isConnected === false) close();
+    return frame !== null;
+  }
+
+  return { open, close, isOpen };
 }

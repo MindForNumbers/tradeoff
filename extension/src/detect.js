@@ -1,4 +1,4 @@
-import { CLICKABLE, checkoutControl, formGoesToCheckout, onScreen } from './adapters.js';
+import { CLICKABLE, checkoutControl, formGoesToCheckout, onScreen, shadowRootsIn, shadowTargetOf } from './adapters.js';
 import { parsePrice } from './price.js';
 
 /*
@@ -128,12 +128,21 @@ export function placeOrderTarget(target, store) {
 }
 
 /**
- * placeOrderTarget() for an event, including controls inside open shadow roots (web
- * components): the event's real target first, then each shadow host around it.
+ * placeOrderTarget() for an event, including controls inside shadow roots (web components,
+ * protection apps): if the event's target is a shadow host (a closed root shows only the host
+ * to the page), the element inside it under the pointer or with focus; then the target
+ * itself; then each shadow host around it. `openShadow` opens closed roots (content script:
+ * chrome.dom.openOrClosedShadowRoot).
  */
-export function placeOrderFromEvent(event, store) {
+export function placeOrderFromEvent(event, store, openShadow) {
   const path = typeof event.composedPath === 'function' ? event.composedPath() : [];
   let node = path[0] ?? event.target;
+  // Into shadow roots the event didn't reveal (closed), nested at most a few levels.
+  for (let depth = 0; node && depth < 4; depth += 1) {
+    const inner = shadowTargetOf(node, event, openShadow);
+    if (!inner || inner === node) break;
+    node = inner;
+  }
   for (let hops = 0; node && hops < 6; hops += 1) {
     const el = node.nodeType === 1 ? node : node.parentElement;
     const hit = el ? placeOrderTarget(el, store) : null;
@@ -144,13 +153,27 @@ export function placeOrderFromEvent(event, store) {
   return null;
 }
 
-/** The checkout controls on screen (deduplicated), for the "cart seen" log. */
-export function visibleCheckoutControls(doc, store, isVisible = onScreen) {
+const CHECKOUT_TEXT_RE = /check ?out|place (my |your )?order|complete (my |your )?(order|purchase)|submit order|pay now/i;
+
+/**
+ * The checkout controls on screen (deduplicated), for the "cart seen" log: in the page and in
+ * shadow roots (open, or closed ones opened by `openShadow`), including divs and paragraphs
+ * labelled like checkout.
+ */
+export function visibleCheckoutControls(doc, store, isVisible = onScreen, openShadow) {
   const found = [];
-  const candidates = [...store.placeOrderSelectors.flatMap((s) => queryAll(doc, s)), ...queryAll(doc, CLICKABLE)];
-  for (const el of candidates) {
-    const hit = placeOrderTarget(el, store);
-    if (hit && !found.includes(hit) && isVisible(hit)) found.push(hit);
+  for (const root of [doc, ...shadowRootsIn(doc, openShadow)]) {
+    const candidates = [...store.placeOrderSelectors.flatMap((s) => queryAll(root, s)), ...queryAll(root, CLICKABLE)];
+    if (store.placeOrderByText) {
+      for (const el of queryAll(root, 'div, p, span, li')) {
+        const own = [...el.childNodes].some((n) => n.nodeType === 3 && CHECKOUT_TEXT_RE.test(n.nodeValue));
+        if (own) candidates.push(el);
+      }
+    }
+    for (const el of candidates) {
+      const hit = placeOrderTarget(el, store);
+      if (hit && !found.includes(hit) && isVisible(hit)) found.push(hit);
+    }
   }
   return found;
 }

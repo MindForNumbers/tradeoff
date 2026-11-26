@@ -1,4 +1,12 @@
-import { adapterFor, collectTotalCandidates, controlLabels, findCartView, parseShopifyCart, verifyPickedTotal } from './adapters.js';
+import {
+  adapterFor,
+  collectTotalCandidates,
+  controlLabel,
+  controlLabels,
+  findCartView,
+  parseShopifyCart,
+  verifyPickedTotal,
+} from './adapters.js';
 import { detectArrival, detectArrivalSignals } from './arrival.js';
 import {
   DETECTION_REASONS,
@@ -17,6 +25,7 @@ import {
   parsePickTotalReply,
 } from './messages.js';
 import { createOverlay } from './overlay.js';
+import { parsePrice } from './price.js';
 import {
   LAST_CHANCE_KEY,
   checkoutToken,
@@ -128,6 +137,18 @@ async function readPaused() {
   } catch (err) {
     if (isContextInvalidated(err)) handleStale();
     return false;
+  }
+}
+
+/**
+ * Opens a closed shadow root (content scripts only: chrome.dom.openOrClosedShadowRoot).
+ * Protection apps such as Redo's Checkout+ put their checkout buttons in one.
+ */
+function openShadow(el) {
+  try {
+    return chrome.dom?.openOrClosedShadowRoot?.(el) ?? null;
+  } catch {
+    return null;
   }
 }
 
@@ -486,8 +507,12 @@ function start() {
     return fromPage;
   }
 
-  /** Opens the overlay for `found`. Returns true only if it really opened. */
-  function showOverlay(found, knownItem) {
+  /**
+   * Opens the overlay for `found`. Returns true if the frame was added (so the click can be
+   * held). onShown() runs later, only once the overlay has loaded and is on screen: anything
+   * recorded as "shown" is recorded there, never here.
+   */
+  function showOverlay(found, knownItem, onShown) {
     if (overlay.isOpen()) return true;
     if (found !== decisionTotal) decision = null; // a different cart: ask again
     total = found;
@@ -501,9 +526,8 @@ function start() {
       store: store.name,
       item,
       arrivedVia: detectArrival(location.href, document.referrer),
+      onShown: safe(() => onShown?.()),
     });
-    // Remembered for 10 minutes, so the checkout page doesn't ask again for the same amount.
-    if (opened && realStore() && !onPaymentPage()) rememberCartOverlay(found);
     return opened;
   }
 
@@ -538,8 +562,18 @@ function start() {
     stopAll(); // the notice was shown: from now on this copy does nothing
   }
 
+  /**
+   * The amount on the clicked control, if its label has one ("Checkout+ | $597.68": the cart
+   * plus a protection add-on, which /cart.js doesn't include yet). Null otherwise.
+   */
+  function amountOnControl(control) {
+    if (!control || !realStore()) return null;
+    const label = controlLabel(control).replace(/\s+/g, ' ').trim();
+    return label.length <= 80 ? parsePrice(label) : null;
+  }
+
   /** Place-order by click, key or submit. Blocks the event only once the overlay is open. */
-  function intercept(event, how) {
+  function intercept(event, how, control = null) {
     if (!stale && !contextAlive()) handleStale();
     if (stale) {
       staleIntercept(event);
@@ -550,7 +584,8 @@ function start() {
       return;
     }
     if (!active() || (pageType !== 'checkout' && !store.interceptAnywhere)) return;
-    const result = currentTotal(); // the total may have changed since load
+    const onControl = amountOnControl(control);
+    const result = onControl ? { total: onControl, source: 'checkout button label' } : currentTotal(); // read now: it may have changed
     if (!result.total) {
       logDetectionFailed(result, `place order (${how})`);
       nanoTotals.maybeRun(); // maybe ready next time
@@ -559,7 +594,12 @@ function start() {
     if (decision === 'buy' && result.total === decisionTotal) return; // after "Ignore & Buy", let it through
     let opened = false;
     try {
-      opened = showOverlay(result.total, result.item);
+      // Remembered (for 10 minutes) only once the overlay is really on screen, so the checkout
+      // page doesn't ask again for the same amount.
+      const cartTotal = result.total;
+      opened = showOverlay(result.total, result.item, () => {
+        if (realStore() && !onPaymentPage()) rememberCartOverlay(cartTotal);
+      });
     } catch (err) {
       if (isContextInvalidated(err)) {
         handleStale();
@@ -577,24 +617,38 @@ function start() {
   // so nothing typed or pressed there is ever read.
   const onClick = safe((event) => {
     if (!store || onPaymentPage()) return;
-    if (placeOrderFromEvent(event, store)) intercept(event, 'click');
+    const control = placeOrderFromEvent(event, store, openShadow);
+    if (control) intercept(event, 'click', control);
+  });
+  // Some checkout buttons act on the press itself, before any click: protection apps built on
+  // react-aria (Redo's Checkout+) navigate on pointerup and no click follows. So a primary
+  // press on a checkout control is intercepted at pointerdown too: the overlay opens and
+  // covers the button before the press completes. Its click is then held as usual.
+  const onPointerDown = safe((event) => {
+    if (!store || onPaymentPage()) return;
+    if (event.button !== 0 || event.isPrimary === false) return;
+    const control = placeOrderFromEvent(event, store, openShadow);
+    if (control) intercept(event, 'press', control);
   });
   const onKeyDown = safe((event) => {
     if (!store || onPaymentPage()) return;
     if (event.key !== 'Enter' && event.key !== ' ') return;
     if (event.isComposing || event.repeat) return;
-    if (placeOrderFromEvent(event, store)) intercept(event, event.key === 'Enter' ? 'Enter key' : 'Space key');
+    const control = placeOrderFromEvent(event, store, openShadow);
+    if (control) intercept(event, event.key === 'Enter' ? 'Enter key' : 'Space key', control);
   });
   const onSubmit = safe((event) => {
     if (!store || onPaymentPage() || !(event.target instanceof HTMLFormElement)) return;
-    if (submitPlacesOrder(event.target, event.submitter ?? null, store)) intercept(event, 'form submit');
+    if (submitPlacesOrder(event.target, event.submitter ?? null, store)) intercept(event, 'form submit', event.submitter ?? null);
   });
 
   // Capture phase on window runs before the store's own handlers.
+  window.addEventListener('pointerdown', onPointerDown, true);
   window.addEventListener('click', onClick, true);
   window.addEventListener('keydown', onKeyDown, true);
   window.addEventListener('submit', onSubmit, true);
   listeners.push(() => {
+    window.removeEventListener('pointerdown', onPointerDown, true);
     window.removeEventListener('click', onClick, true);
     window.removeEventListener('keydown', onKeyDown, true);
     window.removeEventListener('submit', onSubmit, true);
@@ -604,13 +658,13 @@ function start() {
   // button refreshes Shopify's cart and lets Gemini Nano look for the total; anything that
   // can change the cart (clicks, edits, submits) refreshes the cart shortly after.
   const onApproach = safe((event) => {
-    if (onPaymentPage() || !realStore() || !active() || !placeOrderFromEvent(event, store)) return;
+    if (onPaymentPage() || !realStore() || !active() || !placeOrderFromEvent(event, store, openShadow)) return;
     if (store.kind === 'shopify') shopifyCart.refresh();
     if (!readTotal(document, store).total) nanoTotals.maybeRun();
   });
   const onCartChange = safe((event) => {
     if (onPaymentPage() || store?.kind !== 'shopify' || !active()) return;
-    if (event.type === 'click' && placeOrderFromEvent(event, store)) return;
+    if (event.type === 'click' && placeOrderFromEvent(event, store, openShadow)) return;
     shopifyCart.changed();
   });
   for (const type of ['pointerover', 'focusin']) window.addEventListener(type, onApproach, true);
@@ -743,20 +797,21 @@ function start() {
       return;
     }
     if (!canShow() || checkoutToken(new URL(location.href)) !== token) return;
-    let opened = false;
+    // Recorded as shown for this checkout only once the overlay has loaded and is on screen.
+    const onShown = async () => {
+      console.info(`${LOG} last chance: overlay shown on the checkout page (no payment button is held)`, {
+        total: summary.total,
+        store: store.name,
+        source: 'order summary',
+      });
+      await writeLocal(LAST_CHANCE_KEY, withLastChance(await readLocal(LAST_CHANCE_KEY), { host, token, total: summary.total }));
+    };
     try {
-      opened = showOverlay(summary.total, summary.item);
+      if (!showOverlay(summary.total, summary.item, onShown)) console.info(`${LOG} last-chance overlay couldn't open; checkout continues`);
     } catch (err) {
       if (isContextInvalidated(err)) handleStale();
       else console.warn(`${LOG} couldn't open the last-chance overlay; checkout continues`, err);
     }
-    if (!opened) return;
-    console.info(`${LOG} last chance: overlay shown on the checkout page (no payment button is held)`, {
-      total: summary.total,
-      store: store.name,
-      source: 'order summary',
-    });
-    await writeLocal(LAST_CHANCE_KEY, withLastChance(await readLocal(LAST_CHANCE_KEY), { host, token }));
   }
 
   /* ----- "cart seen, but no checkout button found" ----- */
@@ -777,13 +832,13 @@ function start() {
         return;
       }
       const route = routeOf(location.href);
-      const buttons = visibleCheckoutControls(document, store);
+      const buttons = visibleCheckoutControls(document, store, undefined, openShadow);
       if (buttons.length > 0) {
         missingSince = 0;
         if (logged.has(`${route}|found`)) return;
         logged.add(`${route}|found`);
-        const label = buttons[0].getAttribute('aria-label') || buttons[0].value || buttons[0].textContent || '';
-        console.info(`${LOG} cart seen; checkout button ready`, { store: store.name, button: label.replace(/\s+/g, ' ').trim().slice(0, 60) });
+        const labels = buttons.slice(0, 3).map((b) => controlLabel(b).replace(/\s+/g, ' ').trim().slice(0, 60));
+        console.info(`${LOG} cart seen; checkout button ready`, { store: store.name, button: labels.join(' / ') });
         return;
       }
       // Drawers render in steps: only warn if the button is still missing on the next check.
