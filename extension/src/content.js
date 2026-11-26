@@ -36,10 +36,12 @@ import { createOverlay } from './overlay.js';
 import { parsePrice } from './price.js';
 import {
   buyControlFromEvent,
+  cardBuyFromEvent,
   findPriceAnchor,
   metaPrice,
   pageCurrency,
   parseShopifyProduct,
+  readCardPrice,
   readProductPrice,
   selectedVariantId,
   shopifyProductJsonUrl,
@@ -82,7 +84,8 @@ import { createUrgencyPill } from './urgencyPill.js';
  *     are fetched ahead of time: Shopify's /cart.js, and for unknown stores Gemini Nano's
  *     pick of the total, on this device, checked against the page text.
  *   - Product and cart pages (I2): hovering or focusing Add to cart / Buy now (or the cart's
- *     checkout button) shows the goal-damage bar beside it (goalBar.js): the overlay's numbers,
+ *     checkout button), or a product grid card's Quick add / Add / Add+ on any page, shows the
+ *     goal-damage bar beside it (goalBar.js); nothing is held there. The overlay's numbers,
  *     worked out here; the goal comes from a field-less request, so no page data leaves.
  *   - Urgency messaging (I2): product, cart and checkout pages are checked for timers, low-stock
  *     and other-shoppers notes, sale-ending banners and pre-checked add-ons (urgency.js), shown
@@ -355,33 +358,53 @@ function createShopifyCart() {
   };
 }
 
-/* ---------- Shopify's product JSON (the hover goal bar's price), fetched ahead ---------- */
+/* ---------- Shopify's product JSON (the hover goal bar's price) ---------- */
 
-function createShopifyProduct() {
-  let data = null;
-  let url = null;
+const PRODUCT_JSON_CACHE = 60;
+
+/**
+ * GET /products/<handle>.js (same origin, read-only), cached per product: the product page's
+ * own JSON, fetched ahead, and a grid card's when the card shows no readable price.
+ */
+function createProductJson() {
+  const cache = new Map(); // jsonUrl -> Promise<json | null>
+  let current = null;
+  let currentData = null;
   let failures = 0;
 
+  function load(jsonUrl) {
+    if (!jsonUrl) return Promise.resolve(null);
+    if (cache.has(jsonUrl)) return cache.get(jsonUrl);
+    if (failures >= 5) return Promise.resolve(null);
+    const pending = fetch(jsonUrl, { credentials: 'same-origin', headers: { Accept: 'application/json' } })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((json) => (json && typeof json === 'object' ? json : null))
+      .catch(() => null)
+      .then((json) => {
+        if (!json) {
+          failures += 1;
+          cache.delete(jsonUrl); // may try again later
+        }
+        return json;
+      });
+    cache.set(jsonUrl, pending);
+    if (cache.size > PRODUCT_JSON_CACHE) cache.delete(cache.keys().next().value);
+    return pending;
+  }
+
   return {
-    /** Fetches /products/<handle>.js (GET, same origin) for this product page, once. */
+    load,
+    /** This product page's JSON, fetched ahead of the hover. */
     refresh(pageUrl) {
       const jsonUrl = shopifyProductJsonUrl(pageUrl);
-      if (!jsonUrl || jsonUrl === url || failures >= 3) return;
-      url = jsonUrl;
-      data = null;
-      fetch(jsonUrl, { credentials: 'same-origin', headers: { Accept: 'application/json' } })
-        .then((r) => (r.ok ? r.json() : null))
-        .then((json) => {
-          if (url !== jsonUrl) return;
-          if (json && typeof json === 'object') data = json;
-          else failures += 1;
-        })
-        .catch(() => {
-          failures += 1;
-          if (url === jsonUrl) url = null; // may try again on the next product page
-        });
+      if (jsonUrl === current) return;
+      current = jsonUrl;
+      currentData = null;
+      load(jsonUrl).then((json) => {
+        if (current === jsonUrl) currentData = json;
+      });
     },
-    read: () => data,
+    read: () => currentData,
   };
 }
 
@@ -480,7 +503,7 @@ function start() {
   const confirmationTried = new Set(); // confirmation routes handled on this page
   const lastChanceTried = new Set(); // "<host>/<checkout token>" handled on this page
   const shopifyCart = createShopifyCart();
-  const shopifyProduct = createShopifyProduct();
+  const shopifyProduct = createProductJson();
   const goalBar = createGoalBar();
   const urgencyPill = createUrgencyPill();
   watchers.push(() => goalBar.destroy(), () => urgencyPill.destroy());
@@ -875,16 +898,37 @@ function start() {
     return readProductPrice(document, store).price;
   }
 
-  /** What the hovered control would cost: the product's price, or on a cart page the cart total. */
-  function hoverPrice(control) {
-    if (pageType === 'product') return productPrice();
-    if (pageType === 'checkout') return amountOnControl(control) ?? currentTotal().total ?? null;
-    return null;
+  /**
+   * A product grid card's price (collection, search, recommendations): the card's own current
+   * price; else, on Shopify, the product JSON from the card's product link (same origin only).
+   */
+  function cardPrice({ card, productUrl }) {
+    const fromCard = readCardPrice(card).price;
+    if (fromCard) return Promise.resolve(fromCard);
+    const currency = store.kind === 'shopify' ? shopifyCart.read()?.currency : null;
+    if (store.kind !== 'shopify' || productUrl.origin !== location.origin || (currency && currency !== 'USD')) return Promise.resolve(null);
+    return shopifyProduct
+      .load(shopifyProductJsonUrl(productUrl))
+      .then((json) => parseShopifyProduct(json, productUrl.searchParams.get('variant'))?.price ?? null);
   }
 
-  function barControlFor(event) {
-    if (pageType === 'product') return buyControlFromEvent(event, store);
-    if (pageType === 'checkout') return placeOrderFromEvent(event, store, openShadow);
+  /**
+   * The control the bar is for and what it would cost (a number, or a promise of one):
+   *   a grid card's Quick add / Add / Add+ (any page)   that card's price
+   *   Add to cart / Buy now on a product page           the product's price
+   *   the checkout button on a cart page                the cart total
+   */
+  function barTargetFor(event) {
+    const card = cardBuyFromEvent(event, store, new URL(location.href));
+    if (card) return { control: card.control, price: () => cardPrice(card) };
+    if (pageType === 'product') {
+      const control = buyControlFromEvent(event, store);
+      return control && { control, price: productPrice };
+    }
+    if (pageType === 'checkout') {
+      const control = placeOrderFromEvent(event, store, openShadow);
+      return control && { control, price: () => amountOnControl(control) ?? currentTotal().total ?? null };
+    }
     return null;
   }
 
@@ -893,15 +937,17 @@ function start() {
     goalBar.hide();
   }
 
-  function showBar(control, how) {
-    const price = hoverPrice(control);
-    if (!price) return;
+  function showBar({ control, price }, how) {
     barControl = control;
-    loadGoalPreview().then(
-      safe((preview) => {
-        if (barControl !== control || !active() || overlay.isOpen()) return;
+    Promise.all([Promise.resolve(price()), loadGoalPreview()]).then(
+      safe(([amount, preview]) => {
+        if (barControl !== control) return;
+        if (!amount || !active() || overlay.isOpen()) {
+          barControl = null;
+          return;
+        }
         const view = goalBarView({
-          price,
+          price: amount,
           goal: preview.signedIn ? preview.goal : null,
           monthlySavings: preview.signedIn ? preview.monthlySavings : undefined,
           signedIn: preview.signedIn,
@@ -916,8 +962,8 @@ function start() {
     if (!store || onPaymentPage()) return;
     if (!active() || overlay.isOpen()) return;
     if (event.type === 'focusin' && Date.now() - lastPressAt < FOCUS_AFTER_PRESS_MS) return;
-    const control = barControlFor(event);
-    if (control && control !== barControl) showBar(control, event.type === 'focusin' ? 'focus' : 'hover');
+    const target = barTargetFor(event);
+    if (target && target.control !== barControl) showBar(target, event.type === 'focusin' ? 'focus' : 'hover');
   });
   const onBarLeave = safe((event) => {
     if (!barControl || onPaymentPage()) return;

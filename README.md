@@ -153,7 +153,7 @@ The overlay shows an impulse score from 0 to 100, its level (low, medium or high
 - **Tuning:** Remote Config parameters `boss_medium_threshold` (40), `boss_high_threshold` (70), `boss_medium_cooldown_seconds` (10) and `boss_high_cooldown_seconds` (30). The defaults in brackets apply until you add them in the Firebase console, and invalid values fall back to them.
 - **Signal breakdown (development only):** with the unpacked extension, the store page's console shows a collapsed group, `[TradeOff overlay] impulse score … signal breakdown`, with every line of the formula. The service worker's console logs the same. Store installs don't include it.
 
-**Tests:** `npm test` runs the unit tests (Node's built-in test runner): the score formula, the visit signals, arrival detection, decision routes, the popup's messages, engine status copy, total detection, Amazon page types, enabled sites, the Shopify and generic adapters, checkout-button matching on real markup (Allbirds' cart drawer, in `extension/src/fixtures/`, loaded with jsdom), reading a sample Shopify checkout page and the last-chance rules, the check on Gemini Nano's picked total, the safety rules, and the product-page layer (I2): the goal bar's numbers and placement, Add to cart and Buy now detection, Shopify's product JSON, the urgency patterns on the real demo pages, how Gemini Nano's answer is read, and the message checks.
+**Tests:** `npm test` runs the unit tests (Node's built-in test runner): the score formula, the visit signals, arrival detection, decision routes, the popup's messages, engine status copy, total detection, Amazon page types, enabled sites, the Shopify and generic adapters, checkout-button matching on real markup (Allbirds' cart drawer, in `extension/src/fixtures/`, loaded with jsdom), reading a sample Shopify checkout page and the last-chance rules, the check on Gemini Nano's picked total, the safety rules, and the product-page layer (I2): the goal bar's numbers and placement, Add to cart and Buy now detection, product grid cards (an Allbirds-like grid with sale and full prices), Shopify's product JSON, the urgency patterns on the real demo pages, how Gemini Nano's answer is read, and the message checks.
 
 **Checking Amazon**
 
@@ -199,6 +199,10 @@ Everything here is computed on this device. Nothing is written to Firestore, and
   - **Numbers:** the same `computeFacts` as the overlay; no AI.
   - **Goal:** the one you picked in the overlay, else your newest. The content script asks for it with a message that has no fields, so the price never leaves the page.
   - **Firestore reads:** the offscreen document reuses goals it loaded in the last 5 minutes, so hovering doesn't read Firestore again and again.
+  - **Product grids:** on collection, search and recommendation grids (any page), a card's **Quick add**, **Add**, **Add+** or size button ("Add size 9 to cart") shows the bar too, with that card's price only.
+    - It uses the current (sale) price, never the struck-through original ("$52.50 $75" with $75 crossed out → $52.50), and skips amounts such as "Save $22.50".
+    - With no readable price on the card, Shopify stores use the product JSON from the card's product link (same store only, cached per product).
+    - Nothing is held at add to cart; TradeOff only steps in at checkout.
   - **Signed out:** a demo goal (Emergency fund, $1,200 of $3,000), with "Demo goal · sign in to see yours".
   - **Behaviour:**
     - It never covers or moves the button, and clicks pass through it.
@@ -220,7 +224,7 @@ Everything here is computed on this device. Nothing is written to Firestore, and
 - **Display:** the bar and the pill live in closed shadow roots on the store page, with text set by `textContent`, like the "Saved" toast.
 
 **Safety rules (also covered by tests)**
-- TradeOff never clicks, submits or posts anything for the shopper. The only requests it makes to a store are `GET /cart.js` and, on Shopify product pages, `GET /products/<handle>.js`. Its only navigation is back to the cart after **Save** on Shopify's checkout page.
+- TradeOff never clicks, submits or posts anything for the shopper. The only requests it makes to a store are `GET /cart.js` and, on Shopify product pages and grid cards without a readable price, `GET /products/<handle>.js`. Its only navigation is back to the cart after **Save** on Shopify's checkout page.
 - A checkout click is held only after the overlay has really opened. With no total, on any error, on a payment page or when the site is paused, the click goes through untouched.
 - On Shopify's checkout page, no click, key or form event is intercepted or read: every listener returns there before looking at the event. Only the order summary's text is read, never the payment form.
 - The longest a checkout is held is the Boss Mechanics cooldown (at most 30 s by default). Save for 24 hours is always available at once. If the overlay doesn't load within 8 seconds, it's removed and checkout continues.

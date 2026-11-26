@@ -25,6 +25,8 @@ describe('safety: the content script never acts for the shopper', () => {
       "jsonUrl, { credentials: 'same-origin', headers: { Accept: 'application/json' } }",
     ]);
     assert.match(content, /const jsonUrl = shopifyProductJsonUrl\(pageUrl\);/, 'a same-origin /products/<handle>.js path');
+    assert.match(content, /productUrl\.origin !== location\.origin/, 'a grid card’s product JSON only from this store');
+    assert.match(content, /\.load\(shopifyProductJsonUrl\(productUrl\)\)/, 'as a /products/<handle>.js path');
     for (const [name, code] of files.filter(([n]) => n !== 'content.js')) assert.ok(!/\bfetch\(/.test(code), `${name}: fetch`);
   });
 

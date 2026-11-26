@@ -1,0 +1,60 @@
+<!doctype html>
+<!-- Allbirds-like product grid (collection page), trimmed from the live markup: Quick add
+     buttons with the product name in aria-label, size pills, a sale price next to the
+     struck-through original (class "line-through"), swatch inputs carrying prices in data-*
+     attributes (never read), and cards in other shapes seen on Shopify themes. -->
+<html lang="en">
+<head><title>Men's Shoes | Allbirds</title></head>
+<body>
+  <h1>Men's Shoes</h1>
+  <p class="banner">Free shipping on orders over $75</p>
+  <div class="grid">
+    <div data-testid="product-card-7205197709392" data-product-card="" data-product-name="Men's Dasher NZ">
+      <div><span data-badge="manual">FINAL SALE</span></div>
+      <div class="relative z-10 aspect-square"><a class="absolute inset-0" href="https://www.allbirds.com/products/mens-dasher-nz-blizzard"><img alt=""></a></div>
+      <div data-product-card-tracked="true">
+        <button type="button" class="ab-qa-link" id="qa-sale" aria-label="Quick add Men's Dasher NZ"><svg></svg><span>Quick add</span></button>
+        <div class="ab-qa-flip" role="group" aria-label="Quick add sizes">
+          <button type="button" class="ab-qa-pill" id="pill-9" aria-label="Add size 9 to cart">9</button>
+          <button type="button" class="ab-qa-pill" aria-label="Add size 9.5 to cart">9.5</button>
+        </div>
+        <a href="https://www.allbirds.com/products/mens-dasher-nz-blizzard" class="flex h-full flex-col gap-1" data-product-link="">
+          <p>Men's Dasher NZ</p>
+          <p data-product-colorway="">Blizzard</p>
+          <p class="flex items-center gap-1"><span class="text-red">$98</span><span class="line-through opacity-65">$140</span></p>
+        </a>
+        <div><input type="radio" name="swatch" checked data-product-url="/products/mens-dasher-nz-blizzard" data-product-price="$98" data-product-compare-at-price="$140"></div>
+      </div>
+    </div>
+
+    <div data-product-card="" data-product-name="Men's Tree Runner">
+      <a href="/products/mens-tree-runner-jet-black"><img alt=""></a>
+      <div>
+        <button type="button" class="ab-qa-link" id="qa-full" aria-label="Quick add Men's Tree Runner"><span>Quick add</span></button>
+        <a href="/products/mens-tree-runner-jet-black"><p>Men's Tree Runner</p><p class="price"><span>$100</span></p></a>
+      </div>
+    </div>
+
+    <div class="card" data-product-name="Anytime No Show Sock">
+      <a href="/products/anytime-no-show-sock"><p>Anytime No Show Sock</p></a>
+      <span class="badge">Save $22.50</span>
+      <div class="price"><span class="price-item--sale">$52.50</span> <s class="price-item--regular">$75</s></div>
+      <button type="button" id="add-plus">Add+</button>
+    </div>
+
+    <div class="card" data-product-name="Wool Cap">
+      <a href="/products/wool-cap?variant=4242"><p>Wool Cap</p></a>
+      <p class="price">Sold out in some colors</p>
+      <button type="button" id="add-noprice">Add</button>
+    </div>
+
+    <div class="card" data-product-name="Gift card">
+      <a href="/products/gift-card"><p>Gift card</p></a>
+      <p class="price">From $25</p>
+      <form action="/cart/add" method="post"><button type="submit" id="add-gift">+ Add</button></form>
+    </div>
+  </div>
+  <a href="/cart" id="cart-link">Cart</a>
+  <button type="button" id="add-note">Add a note</button>
+</body>
+</html>
