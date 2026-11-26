@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 import { computeStats } from './wrappedStats.js';
 import { buildWrappedPrompt, cleanSummary, cloudVariables, fallbackSummary, validateSummary } from './wrappedSummary.js';
@@ -45,6 +46,43 @@ describe('what the cloud template gets: totals, counts and labels only', () => {
     assert.match(prompt, /Riskiest day of the week: Monday/);
     assert.match(prompt, /FOMO 2/);
     assert.ok(!/Tree Runner|Earbuds/.test(prompt));
+  });
+});
+
+describe('the on-device prompt matches the cloud template’s wording (docs/prompt-template-wrapped-v1-0-0.md)', () => {
+  const prompt = buildWrappedPrompt(stats);
+  const doc = readFileSync(new URL('../../docs/prompt-template-wrapped-v1-0-0.md', import.meta.url), 'utf8');
+
+  it('the same stats lines, numbers rule and sentence 3 guidance', () => {
+    for (const line of [
+      'Purchases snoozed instead of bought: 2 ($289.99)',
+      "Share of TradeOff's checks done privately on their device: 75%",
+      'and never mention any time period or duration.',
+      'Sentence 3: one small, encouraging suggestion the person can act on.',
+    ]) {
+      assert.ok(prompt.includes(line), line);
+    }
+    for (const line of ['Purchases snoozed instead of bought:', "Share of TradeOff's checks done privately on their device:", 'and never mention any time period or duration.', 'one small, encouraging suggestion the person can act on.']) {
+      assert.ok(doc.includes(line), `doc: ${line}`);
+    }
+    assert.doesNotMatch(prompt, /Saved for 24 hours|Reality checks written|no hours, days or dates/);
+  });
+
+  it('display labels, never internal ids, in both the prompt and the cloud values', () => {
+    const late = computeStats(
+      [
+        { decision: 'continued', amount: 20, store: 's', intent: 'boredom', impulseLevel: 'high', route: 'cloud', createdAt: at(24, 2) },
+        { decision: 'saved', amount: 9, store: 's', intent: 'boredom', route: 'on-device', createdAt: at(24, 3) },
+      ],
+      { period: 'week', now: NOW }
+    );
+    const vars = cloudVariables(late);
+    assert.equal(vars.topIntent, 'Boredom');
+    assert.equal(vars.riskiestHourBand, 'late night');
+    const p = buildWrappedPrompt(late);
+    assert.match(p, /Riskiest time of day: late night\n/);
+    assert.match(p, /Boredom 2/);
+    assert.doesNotMatch(`${JSON.stringify(vars)} ${p}`, /late-night|\bboredom\b|\bfomo\b/);
   });
 });
 
