@@ -63,6 +63,8 @@ Use the hosted demo store (see **Live** above), or start the dev server with `np
 - http://localhost:5173/demo-store/checkout.html?total=1249.50: the checkout page with a different total
 - http://localhost:5173/demo-store/sponsored.html: a made-up sponsored post. **Shop now** opens the product page with `utm_source=instagram&utm_medium=paid`, the tags a paid social ad adds. Click **Add to cart** within a minute and the overlay shows a high impulse score.
 
+The product page has **Add to cart** and **Buy now** buttons, plus made-up urgency messaging, labelled as such on the page: a "Deal ends in" countdown, "Only 3 left in stock", "14 people have this in their cart" and a ticked "Subscribe & save" box. The checkout page has a reservation timer and a ticked box. See **Product pages** below.
+
 On the checkout page, the overlay opens and the page's DevTools console logs `[TradeOff] checkout detected { total, store, url }`. After "Ignore & Buy", "Place your order" goes through; until then, clicking it reopens the overlay. The extension also runs on Amazon carts and checkouts; see **Checking Amazon** below.
 
 **Checkout detection**
@@ -151,7 +153,7 @@ The overlay shows an impulse score from 0 to 100, its level (low, medium or high
 - **Tuning:** Remote Config parameters `boss_medium_threshold` (40), `boss_high_threshold` (70), `boss_medium_cooldown_seconds` (10) and `boss_high_cooldown_seconds` (30). The defaults in brackets apply until you add them in the Firebase console, and invalid values fall back to them.
 - **Signal breakdown (development only):** with the unpacked extension, the store page's console shows a collapsed group, `[TradeOff overlay] impulse score … signal breakdown`, with every line of the formula. The service worker's console logs the same. Store installs don't include it.
 
-**Tests:** `npm test` runs the unit tests (Node's built-in test runner): the score formula, the visit signals, arrival detection, decision routes, the popup's messages, engine status copy, total detection, Amazon page types, enabled sites, the Shopify and generic adapters, checkout-button matching on real markup (Allbirds' cart drawer, in `extension/src/fixtures/`, loaded with jsdom), reading a sample Shopify checkout page and the last-chance rules, the check on Gemini Nano's picked total, and the safety rules.
+**Tests:** `npm test` runs the unit tests (Node's built-in test runner): the score formula, the visit signals, arrival detection, decision routes, the popup's messages, engine status copy, total detection, Amazon page types, enabled sites, the Shopify and generic adapters, checkout-button matching on real markup (Allbirds' cart drawer, in `extension/src/fixtures/`, loaded with jsdom), reading a sample Shopify checkout page and the last-chance rules, the check on Gemini Nano's picked total, the safety rules, and the product-page layer (I2): the goal bar's numbers and placement, Add to cart and Buy now detection, Shopify's product JSON, the urgency patterns on the real demo pages, how Gemini Nano's answer is read, and the message checks.
 
 **Checking Amazon**
 
@@ -189,8 +191,36 @@ Besides the built-in stores (the demo store and Amazon), TradeOff runs on any ht
 - **Other stores:** common total selectors, then labels such as "Order total", "Estimated total" or "Subtotal". Checkout buttons are found the same way as on Shopify ("Check out", "Proceed to checkout", "Place order", "Pay now"). "Buy now" is left out, because it skips the cart.
 - **Last resort, on this device only:** TradeOff collects up to 8 short snippets near "Total" or "Subtotal" and asks Gemini Nano in the extension's offscreen document which one is the order total. The snippets never go to the cloud. The answer is used only if that exact amount appears in a snippet and in the page text. Otherwise the console logs `detection failed`, with Gemini Nano's reason, and the click goes through.
 
+**Product pages (I2): the goal-damage bar and urgency messaging**
+
+Everything here is computed on this device. Nothing is written to Firestore, and nothing about the page or its price is sent to the cloud.
+
+- **Goal-damage bar:** hovering or focusing **Add to cart** or **Buy now** on a product page (or the checkout button on a cart page) shows a small bar beside the button. It shows your selected goal's progress, the slice this price would take, and a label such as `Stocks · −16% · +7 days`.
+  - **Numbers:** the same `computeFacts` as the overlay; no AI.
+  - **Goal:** the one you picked in the overlay, else your newest. The content script asks for it with a message that has no fields, so the price never leaves the page.
+  - **Firestore reads:** the offscreen document reuses goals it loaded in the last 5 minutes, so hovering doesn't read Firestore again and again.
+  - **Signed out:** a demo goal (Emergency fund, $1,200 of $3,000), with "Demo goal · sign in to see yours".
+  - **Behaviour:**
+    - It never covers or moves the button, and clicks pass through it.
+    - It has nothing focusable and never takes focus.
+    - It disappears on mouse-out, blur, Escape, a press or a scroll.
+    - Keyboard focus reads it out through a polite live region; hover doesn't.
+    - With reduced motion on, it appears without a fade.
+  - **Prices:**
+    - The demo store and Amazon: their price elements (the Amazon selectors are not yet confirmed on a live page).
+    - Enabled Shopify stores: the product JSON (`GET /products/<handle>.js`, read-only) for the selected variant, then the `og:price` tag, then the theme's price element. US dollars only.
+- **Urgency messaging:** product, cart and checkout pages are checked for countdown timers, "deal ends in" and sale-ending banners, low-stock claims ("Only 2 left"), other shoppers' activity ("14 people have this in their cart") and add-ons or subscriptions that were ticked before you touched them.
+  - **Checks:** the deterministic pattern checks run first (`extension/src/urgency.js`). Only the matching snippets (at most 8, 160 characters each) then go to Gemini Nano in the offscreen document, on this device and never in the cloud, to confirm each one and describe it in a short neutral phrase.
+  - **When Nano isn't ready:** the pattern results are shown as they are.
+  - **Nano can't change the guidance:** it can drop a text finding it says isn't urgency messaging, but never a ticked box. Its phrase replaces only the short title; the guidance under each item ("This timer is a sales nudge, not necessarily a real deadline.") always comes from code, and phrases that accuse the store are thrown away.
+- **Where it shows:**
+  - **The pill:** "Urgency messaging detected · 2", beside the price (or in the bottom-left corner when there is no price element). It opens a short list: what each message is, the text found and neutral guidance.
+  - **The overlay:** shows the count with one line of context.
+- **On Shopify's checkout page,** only text outside the payment form is checked, no checkbox is looked at there, and nothing with an `@` is used.
+- **Display:** the bar and the pill live in closed shadow roots on the store page, with text set by `textContent`, like the "Saved" toast.
+
 **Safety rules (also covered by tests)**
-- TradeOff never clicks, submits or posts anything for the shopper. The only request it makes to a store is `GET /cart.js`. Its only navigation is back to the cart after **Save** on Shopify's checkout page.
+- TradeOff never clicks, submits or posts anything for the shopper. The only requests it makes to a store are `GET /cart.js` and, on Shopify product pages, `GET /products/<handle>.js`. Its only navigation is back to the cart after **Save** on Shopify's checkout page.
 - A checkout click is held only after the overlay has really opened. With no total, on any error, on a payment page or when the site is paused, the click goes through untouched.
 - On Shopify's checkout page, no click, key or form event is intercepted or read: every listener returns there before looking at the event. Only the order summary's text is read, never the payment form.
 - The longest a checkout is held is the Boss Mechanics cooldown (at most 30 s by default). Save for 24 hours is always available at once. If the overlay doesn't load within 8 seconds, it's removed and checkout continues.

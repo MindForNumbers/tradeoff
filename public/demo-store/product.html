@@ -51,7 +51,8 @@
       margin: 32px auto;
       padding: 0 20px;
       display: grid;
-      grid-template-columns: 1.1fr 1fr;
+      grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+      align-items: start;
       gap: 40px;
     }
     .gallery {
@@ -101,6 +102,18 @@
       color: #fff;
     }
     .btn:hover { background: var(--brand-dark); }
+    .btn-alt { margin-top: 10px; background: #fff; color: var(--brand); border: 1px solid var(--brand); }
+    .btn-alt:hover { background: #eef4f9; }
+    .deal {
+      display: inline-flex; gap: 6px; align-items: center; margin: 0 0 6px;
+      padding: 4px 10px; border-radius: 999px; background: #fdecec; color: #a12a2a; font-size: 13px; font-weight: 600;
+    }
+    .deal [data-countdown] { font-variant-numeric: tabular-nums; }
+    .stock.low { color: #b4561b; }
+    .carts { font-size: 13px; color: var(--muted); margin: -6px 0 12px; }
+    .sns { display: flex; gap: 8px; align-items: flex-start; margin: 0 0 16px; font-size: 14px; color: var(--ink); }
+    .sns input { margin-top: 3px; }
+    .example-note { font-size: 12px; color: var(--muted); margin: 14px 0 0; padding-top: 10px; border-top: 1px dashed var(--line); }
     .secure { font-size: 12px; color: var(--muted); text-align: center; margin: 12px 0 0; }
     @media (max-width: 760px) { main { grid-template-columns: 1fr; } }
   </style>
@@ -131,6 +144,7 @@
       <p class="crumbs">Electronics › Audio › Earbuds</p>
       <h1>Aurora Wireless Earbuds</h1>
       <div class="rating"><b>★★★★☆</b> 4.4 · 1,812 ratings</div>
+      <p class="deal">Deal ends in <span data-countdown="899">14:59</span></p>
       <div class="price" data-product-price>$249.99</div>
       <p class="ship">Free delivery in 2 days</p>
       <ul class="features">
@@ -140,15 +154,34 @@
       </ul>
 
       <div class="buy">
-        <p class="stock">In stock</p>
+        <p class="stock low">Only 3 left in stock</p>
+        <p class="carts">14 people have this in their cart</p>
         <label for="qty">Quantity</label><br />
         <select id="qty" disabled title="Quantity is fixed at 1 in this demo">
           <option>1</option>
         </select>
-        <a class="btn" href="checkout.html" id="add-to-cart">Add to cart</a>
+        <label class="sns"><input type="checkbox" checked /> <span>Subscribe &amp; save 5%: new ear tips delivered every 3 months</span></label>
+        <a class="btn" href="checkout.html" id="add-to-cart" data-add-to-cart>Add to cart</a>
+        <a class="btn btn-alt" href="checkout.html" data-buy-now>Buy now</a>
         <p class="secure">Secure transaction</p>
+        <p class="example-note">For testing TradeOff: the timer, the stock and shopper counts and the ticked box above are made-up examples of urgency messaging. The timer starts over when it reaches zero.</p>
       </div>
     </section>
   </main>
+  <script>
+    // Demo only: a countdown that starts over at zero (an example of urgency messaging).
+    (function () {
+      document.querySelectorAll('[data-countdown]').forEach(function (el) {
+        var start = Number(el.getAttribute('data-countdown')) || 899;
+        var left = start;
+        setInterval(function () {
+          left = left > 0 ? left - 1 : start;
+          var m = Math.floor(left / 60);
+          var s = left % 60;
+          el.textContent = m + ':' + (s < 10 ? '0' : '') + s;
+        }, 1000);
+      });
+    })();
+  </script>
 </body>
 </html>

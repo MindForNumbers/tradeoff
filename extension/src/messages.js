@@ -26,6 +26,12 @@
  *      { type: 'tradeoff:pick-total', candidates }     content script, enabled unknown stores: short "Total"
  *                                                      snippets; Gemini Nano picks the order total ON THIS
  *                                                      DEVICE (never the cloud); answered { answer, reason }
+ *      { type: 'tradeoff:goal-preview' }                content script (hover goal bar): no fields, so no page
+ *                                                      data or price leaves the page; answered with the
+ *                                                      selected goal only (see parseGoalPreview)
+ *      { type: 'tradeoff:describe-urgency', candidates } content script: urgency snippets [{ kind, text }];
+ *                                                      Gemini Nano describes them ON THIS DEVICE (never the
+ *                                                      cloud); answered { items, reason }
  *    Enabling a site happens in the popup with chrome.permissions.request (needs the click);
  *    the background registers the content script when the permission is added.
  *
@@ -46,6 +52,8 @@
  *      { type: 'tradeoff:auth-changed' }               the overlay reloads its context
  */
 
+import { MAX_URGENCY_CANDIDATES, MAX_URGENCY_PHRASE, MAX_URGENCY_TEXT, URGENCY_KINDS } from '../../src/lib/urgencyReview.js';
+
 /* ---------- overlay <-> content script (postMessage) ---------- */
 
 export const MSG_DECISION = 'tradeoff:decision';
@@ -65,6 +73,7 @@ export const PARAM = {
   item: 'item',
   arrivedVia: 'arrivedVia', // one of ARRIVAL_VALUES (arrival.js); private, on-device only
   parentOrigin: 'parentOrigin', // where the overlay posts its messages
+  urgency: 'urgency', // urgency messages found on the page: comma-separated URGENCY_KINDS (on-device)
 };
 
 /* ---------- engine (chrome.runtime messaging) ---------- */
@@ -87,6 +96,8 @@ export const MSG_SITE_DISABLED = 'tradeoff:site-disabled';
 export const MSG_PICK_TOTAL = 'tradeoff:pick-total';
 export const MSG_ORDER_CONFIRMED = 'tradeoff:order-confirmed'; // content script -> background
 export const MSG_CONFIRM_DECISION = 'tradeoff:confirm-decision'; // background -> offscreen
+export const MSG_GOAL_PREVIEW = 'tradeoff:goal-preview'; // content script -> background -> offscreen
+export const MSG_DESCRIBE_URGENCY = 'tradeoff:describe-urgency'; // content script -> background -> offscreen
 export const OFFSCREEN_TARGET = 'offscreen';
 export const OFFSCREEN_PATH = 'offscreen.html';
 export const OVERLAY_PATH = 'overlay.html';
@@ -94,6 +105,8 @@ export const POPUP_PATH = 'popup.html';
 
 /** chrome.storage.local: { [host]: true } for sites where the user paused TradeOff (popup toggle). */
 export const PAUSED_SITES_KEY = 'pausedSites';
+/** chrome.storage.local: the goal picked in the overlay (also used by the hover goal bar). */
+export const SELECTED_GOAL_KEY = 'selectedGoalId';
 
 /** Where "Open dashboard" goes: VITE_DASHBOARD_URL, else the hosted dashboard. */
 export const DASHBOARD_URL =
@@ -651,3 +664,71 @@ export function checkConfirmDecision(message) {
   return failed ?? pass({ store: message.store, total: message.total });
 }
 
+
+/* ---------- hover goal bar (I2) ---------- */
+
+/** The background's tradeoff:goal-preview request to the offscreen document: { selectedGoalId }. */
+export function checkGoalPreviewForward(message) {
+  if (!isObject(message)) return fail('message', needObject(message));
+  const failed = firstFailure([['selectedGoalId', orNull(needText(message.selectedGoalId, 200, 1), message.selectedGoalId)]]);
+  return failed ?? pass({ selectedGoalId: message.selectedGoalId });
+}
+
+/**
+ * Validates the goal-preview reply. Returns a clean copy or null:
+ *   { signedIn: false }
+ *   { signedIn: true, goal: { goalName, goalTarget, goalCurrent } | null, monthlySavings }
+ */
+export function parseGoalPreview(reply) {
+  if (!isObject(reply) || typeof reply.signedIn !== 'boolean') return null;
+  if (!reply.signedIn) return { signedIn: false };
+  if (!isNumber(reply.monthlySavings, 0.01, 1e9)) return null;
+  const g = reply.goal;
+  if (g === null) return { signedIn: true, goal: null, monthlySavings: reply.monthlySavings };
+  if (!isObject(g) || !isText(g.goalName, 200) || !isNumber(g.goalTarget, 0, 1e9) || !isNumber(g.goalCurrent, 0, 1e9)) return null;
+  return {
+    signedIn: true,
+    goal: { goalName: g.goalName, goalTarget: g.goalTarget, goalCurrent: g.goalCurrent },
+    monthlySavings: reply.monthlySavings,
+  };
+}
+
+/* ---------- urgency messaging (I2, Gemini Nano on this device only) ---------- */
+
+/** Validates a tradeoff:describe-urgency message: { candidates: [{ kind, text }] }, nothing else. */
+export function checkDescribeUrgency(message) {
+  if (!isObject(message)) return fail('message', needObject(message));
+  const extra = Object.keys(message).find((k) => k !== 'type' && k !== 'candidates' && k !== 'target');
+  if (extra) return fail(extra, 'not a field this message has');
+  const { candidates } = message;
+  if (!Array.isArray(candidates) || candidates.length < 1 || candidates.length > MAX_URGENCY_CANDIDATES) {
+    return fail('candidates', `expected 1 to ${MAX_URGENCY_CANDIDATES} snippets, got ${describeValue(candidates)}`);
+  }
+  const clean = [];
+  for (const [i, c] of candidates.entries()) {
+    if (!isObject(c)) return fail(`candidates[${i}]`, needObject(c));
+    const keys = Object.keys(c).find((k) => k !== 'kind' && k !== 'text');
+    if (keys) return fail(`candidates[${i}].${keys}`, 'not a field a snippet has');
+    const failed = firstFailure([
+      [`candidates[${i}].kind`, needOneOf(c.kind, URGENCY_KINDS)],
+      [`candidates[${i}].text`, needText(c.text, MAX_URGENCY_TEXT, 1)],
+    ]);
+    if (failed) return failed;
+    clean.push({ kind: c.kind, text: c.text });
+  }
+  return pass({ candidates: clean });
+}
+
+/** Validates the describe-urgency answer: { items: [{ index, urgency, phrase }] | null, reason }. */
+export function parseUrgencyReply(reply) {
+  if (!isObject(reply) || !isText(reply.reason, 40)) return null;
+  if (reply.items === null) return { items: null, reason: reply.reason };
+  if (!Array.isArray(reply.items) || reply.items.length > MAX_URGENCY_CANDIDATES) return null;
+  const items = [];
+  for (const it of reply.items) {
+    if (!isObject(it) || !Number.isInteger(it.index) || it.index < 1 || it.index > MAX_URGENCY_CANDIDATES) return null;
+    if (typeof it.urgency !== 'boolean' || !isText(it.phrase, MAX_URGENCY_PHRASE)) return null;
+    items.push({ index: it.index, urgency: it.urgency, phrase: it.phrase });
+  }
+  return { items, reason: reply.reason };
+}

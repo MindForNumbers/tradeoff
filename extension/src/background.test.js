@@ -262,3 +262,49 @@ describe('order confirmations (R2)', () => {
   });
 });
 
+
+describe('product-page layer (I2): goal preview and urgency, on this device', () => {
+  const product = 'https://opportunity-cost-fe9d6.web.app/demo-store/product.html';
+  const fromPage = (url) => ({ id: ID, url, tab: { id: 31, url }, frameId: 0 });
+  const candidates = [
+    { kind: 'countdown', text: 'Deal ends in 14:59' },
+    { kind: 'pre-checked', text: 'Subscribe & save 5%' },
+  ];
+
+  it('goal preview: no fields in; the background adds only the goal picked in the overlay', async () => {
+    await chrome.storage.local.set({ selectedGoalId: 'goal-2' });
+    const { reply } = await send({ type: 'tradeoff:goal-preview' }, fromPage(product));
+    assert.equal(reply.ok, true, JSON.stringify(reply));
+    assert.deepEqual(forwarded.at(-1), { type: 'tradeoff:goal-preview', selectedGoalId: 'goal-2', target: 'offscreen' });
+  });
+
+  it('goal preview: refused with any field (no price or page data), from the overlay, or off-site', async () => {
+    const withPrice = await send({ type: 'tradeoff:goal-preview', price: 249.99 }, fromPage(product));
+    assert.match(withPrice.reply.error.message, /price: unexpected field/);
+    const overlay = await send({ type: 'tradeoff:goal-preview' }, overlaySender);
+    assert.match(overlay.reply.error.message, /expected a content script/);
+    const other = await send({ type: 'tradeoff:goal-preview' }, fromPage('https://evil.example/products/x'));
+    assert.equal(other.reply.ok, false);
+  });
+
+  it('urgency: forwards only the checked snippets to the offscreen document (Gemini Nano on this device)', async () => {
+    const { reply } = await send({ type: 'tradeoff:describe-urgency', candidates }, fromPage(product));
+    assert.equal(reply.ok, true, JSON.stringify(reply));
+    assert.deepEqual(forwarded.at(-1), { type: 'tradeoff:describe-urgency', candidates, target: 'offscreen' });
+  });
+
+  it('urgency: refuses extra fields, unknown kinds, long snippets, too many, and other senders', async () => {
+    const page = await send({ type: 'tradeoff:describe-urgency', candidates, pageText: 'x' }, fromPage(product));
+    assert.match(page.reply.error.message, /pageText: not a field this message has/);
+    const kind = await send({ type: 'tradeoff:describe-urgency', candidates: [{ kind: 'lie', text: 'x' }] }, fromPage(product));
+    assert.match(kind.reply.error.message, /candidates\[0\]\.kind: expected one of/);
+    const long = await send({ type: 'tradeoff:describe-urgency', candidates: [{ kind: 'countdown', text: 'x'.repeat(161) }] }, fromPage(product));
+    assert.match(long.reply.error.message, /candidates\[0\]\.text: expected text of 1 to 160 characters/);
+    const nested = await send({ type: 'tradeoff:describe-urgency', candidates: [{ kind: 'countdown', text: 'x', html: '<p>' }] }, fromPage(product));
+    assert.match(nested.reply.error.message, /candidates\[0\]\.html: not a field a snippet has/);
+    const many = await send({ type: 'tradeoff:describe-urgency', candidates: Array(9).fill(candidates[0]) }, fromPage(product));
+    assert.match(many.reply.error.message, /expected 1 to 8 snippets/);
+    const overlay = await send({ type: 'tradeoff:describe-urgency', candidates }, overlaySender);
+    assert.match(overlay.reply.error.message, /expected a content script/);
+  });
+});

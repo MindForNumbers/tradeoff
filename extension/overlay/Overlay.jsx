@@ -11,9 +11,14 @@ import { useSelectedGoal, useUserContext } from './useUserContext.js';
 
 /* ---------- inputs (read once from the iframe URL) ---------- */
 
-const { total: TOTAL, store: STORE, item: ITEM, arrivedVia: ARRIVED_VIA, parentOrigin: PARENT_ORIGIN } = readOverlayInputs(
-  location.search
-);
+const {
+  total: TOTAL,
+  store: STORE,
+  item: ITEM,
+  arrivedVia: ARRIVED_VIA,
+  urgency: URGENCY,
+  parentOrigin: PARENT_ORIGIN,
+} = readOverlayInputs(location.search);
 
 function post(message) {
   if (window.parent === window) return; // opened directly, not inside a store page
@@ -188,6 +193,7 @@ function Decide({ primaryRef, user, goal, onSelectGoal, facts, engine, impulse, 
       </div>
 
       <ImpulseCard impulse={impulse} />
+      <UrgencyNote kinds={URGENCY} />
 
       {user.status === 'loading' && <ContextLoading />}
       {user.status === 'signed-out' && (
@@ -241,6 +247,41 @@ function Decide({ primaryRef, user, goal, onSelectGoal, facts, engine, impulse, 
         </p>
       )}
     </>
+  );
+}
+
+/* ---------- urgency messaging found on the page (I2, on this device) ---------- */
+
+const URGENCY_NAMES = {
+  countdown: 'a countdown timer',
+  'low-stock': 'a low-stock note',
+  'social-proof': 'a note about other shoppers',
+  'deal-ending': 'a sale-ending message',
+  'pre-checked': 'a box checked for you',
+};
+
+/** "a, b and c", each kind once. */
+function listOf(kinds) {
+  const names = [...new Set(kinds)].map((k) => URGENCY_NAMES[k]);
+  return names.length <= 1 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+}
+
+function UrgencyNote({ kinds }) {
+  if (!kinds.length) return null;
+  const onlyBoxes = kinds.every((k) => k === 'pre-checked');
+  return (
+    <section aria-labelledby="tradeoff-urgency" className="mt-3 rounded-2xl border border-white/10 bg-zinc-950/40 px-4 py-3">
+      <h2 id="tradeoff-urgency" className="flex items-center gap-2 text-xs font-medium text-zinc-300">
+        <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-amber-300" />
+        Urgency messaging detected · <span className="tabular-nums text-amber-300">{kinds.length}</span>
+      </h2>
+      <p className="mt-1 text-xs text-zinc-400">
+        This page shows {listOf(kinds)}.{' '}
+        {onlyBoxes
+          ? 'Check what’s ticked before you pay.'
+          : 'These are sales nudges, not necessarily real deadlines. Take the time you need.'}
+      </p>
+    </section>
   );
 }
 

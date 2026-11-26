@@ -15,11 +15,17 @@
  *   tradeoff:pick-total  -> Gemini Nano picks an unknown store's total from page snippets (on this device only)
  *   tradeoff:confirm-decision -> an order confirmation page was seen: mark the matching
  *                           "Ignore & Buy" decision confirmed (confirmed: true, confirmedAt)
+ *   tradeoff:goal-preview -> the hover goal bar's selected goal and monthly savings (read only;
+ *                           reuses the last loaded context for a few minutes, so hovering
+ *                           doesn't read Firestore again and again)
+ *   tradeoff:describe-urgency -> Gemini Nano confirms and describes urgency snippets (on this
+ *                           device only; never the cloud, nothing written anywhere)
  * After a sign-in or sign-out it broadcasts tradeoff:auth-changed so an open overlay reloads.
  *
  * View the logs at chrome://extensions → TradeOff → Inspect views: offscreen.html
  */
 import {
+  describeUrgencyOnDevice,
   getOnDeviceState,
   getOnDeviceStatus,
   pickTotalOnDevice,
@@ -35,6 +41,8 @@ import {
   MSG_CONTEXT,
   MSG_CREDENTIAL,
   MSG_DECISION,
+  MSG_DESCRIBE_URGENCY,
+  MSG_GOAL_PREVIEW,
   MSG_PICK_TOTAL,
   MSG_RUN,
   MSG_SET_TONE,
@@ -45,6 +53,8 @@ import {
   checkConfirmDecision,
   checkCredential,
   checkDecisionRecord,
+  checkDescribeUrgency,
+  checkGoalPreviewForward,
   checkPickTotal,
   checkRunPayload,
   checkToneRequest,
@@ -140,9 +150,37 @@ async function status() {
   };
 }
 
+/* ---------- tradeoff:context and tradeoff:goal-preview ---------- */
+
+const CONTEXT_CACHE_MS = 5 * 60 * 1000;
+let cachedContext = null; // { at, value }
+
+/** Loads the context (Firestore) and keeps it for the goal preview. */
+async function freshContext() {
+  const value = await loadContext();
+  cachedContext = { at: Date.now(), value };
+  return value;
+}
+
+/**
+ * The hover goal bar's data: the selected goal (the overlay's choice, else the newest) and
+ * monthly savings. No page data comes in; nothing is written.
+ */
+async function goalPreview({ selectedGoalId }) {
+  const ctx = cachedContext && Date.now() - cachedContext.at < CONTEXT_CACHE_MS ? cachedContext.value : await freshContext();
+  if (!ctx.signedIn) return { signedIn: false };
+  const goal = ctx.goals.find((g) => g.id === selectedGoalId) ?? ctx.goals[0] ?? null;
+  return {
+    signedIn: true,
+    goal: goal ? { goalName: goal.goalName, goalTarget: goal.goalTarget, goalCurrent: goal.goalCurrent } : null,
+    monthlySavings: ctx.monthlySavings,
+  };
+}
+
 /* ---------- sign-in ---------- */
 
 onAuthChange((user) => {
+  cachedContext = null; // another user's goals (or none)
   console.info(`${LOG} ${user ? 'signed in' : 'signed out'}`);
   // Tell an open overlay to reload its goals. Nobody listening is fine.
   chrome.runtime.sendMessage({ type: MSG_AUTH_CHANGED }).catch(() => {});
@@ -182,7 +220,18 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (!payload) return false;
     work = run(payload);
   } else if (message.type === MSG_CONTEXT) {
-    work = loadContext();
+    work = freshContext();
+  } else if (message.type === MSG_GOAL_PREVIEW) {
+    const request = checked(checkGoalPreviewForward(message), message.type, sendResponse);
+    if (!request) return false;
+    work = goalPreview(request);
+  } else if (message.type === MSG_DESCRIBE_URGENCY) {
+    const request = checked(checkDescribeUrgency(message), message.type, sendResponse);
+    if (!request) return false;
+    work = describeUrgencyOnDevice(request.candidates).then((result) => {
+      console.info(`${LOG} urgency messages described on this device: ${result.reason}`); // the snippets stay unlogged
+      return result;
+    });
   } else if (message.type === MSG_BOSS_CONFIG) {
     work = getBossConfig();
   } else if (message.type === MSG_DECISION) {

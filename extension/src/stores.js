@@ -4,6 +4,8 @@
  *   totalSelectors       the cart / order total
  *   itemSelectors        item titles (the first is shown, plus "+ N more")
  *   placeOrderSelectors  buttons whose clicks TradeOff intercepts
+ *   productPriceSelectors, buyButtonSelectors   product pages: the price, and Add to cart /
+ *                        Buy now (the hover goal bar; never intercepted)
  * The Amazon selectors are not yet confirmed on a live cart; for the total, the
  * "Order total" text search in detect.js is the fallback.
  */
@@ -31,6 +33,9 @@ export const STORES = [
     confirmationTotalSelectors: ['[data-order-total]'],
     itemSelectors: ['[data-item-name]'],
     placeOrderSelectors: ['[data-place-order]'],
+    // Product page (hover goal bar, I2)
+    productPriceSelectors: ['[data-product-price]'],
+    buyButtonSelectors: ['[data-add-to-cart]', '[data-buy-now]', '#add-to-cart'],
   },
   {
     id: 'amazon',
@@ -85,6 +90,26 @@ export const STORES = [
       '#sc-buy-box-ptc-button',
       '[data-feature-id="proceed-to-checkout-action"]',
       '#sw-ptc-form input[type="submit"]',
+    ],
+    // Product page (hover goal bar, I2): the buy box price; not yet confirmed on a live page.
+    productPriceSelectors: [
+      '#corePrice_feature_div .a-price .a-offscreen',
+      '#corePriceDisplay_desktop_feature_div .priceToPay .a-offscreen',
+      '#corePriceDisplay_desktop_feature_div .a-price .a-offscreen',
+      '#corePrice_desktop .a-price .a-offscreen',
+      '#apex_desktop .a-price .a-offscreen',
+      '#tp_price_block_total_price_ww .a-offscreen',
+      '#price_inside_buybox',
+      '#newBuyBoxPrice',
+      '#priceblock_ourprice',
+      '#priceblock_dealprice',
+    ],
+    buyButtonSelectors: [
+      '#add-to-cart-button',
+      '#buy-now-button',
+      'input[name="submit.add-to-cart"]',
+      'input[name="submit.buy-now"]',
+      '#add-to-cart-button-ubb',
     ],
   },
 ];

@@ -49,6 +49,8 @@ import {
   MSG_CREDENTIAL,
   MSG_CONFIRM_DECISION,
   MSG_DECISION,
+  MSG_DESCRIBE_URGENCY,
+  MSG_GOAL_PREVIEW,
   MSG_ORDER_CONFIRMED,
   MSG_DISABLE_SITE,
   MSG_IMPULSE,
@@ -67,11 +69,13 @@ import {
   OVERLAY_PATH,
   PAUSED_SITES_KEY,
   POPUP_PATH,
+  SELECTED_GOAL_KEY,
   SIGN_IN_ORIGIN,
   SIGN_IN_URL,
   checkBareRequest,
   checkCredential,
   checkDecisionRecord,
+  checkDescribeUrgency,
   checkOrderConfirmed,
   checkDisableSite,
   checkPauseRequest,
@@ -593,6 +597,14 @@ export function describeSender(sender) {
   return 'an unknown context';
 }
 
+/** The hover goal bar: the offscreen document's preview for the goal picked in the overlay. */
+async function handleGoalPreview() {
+  const stored = await getOne('local', SELECTED_GOAL_KEY, null);
+  const reply = await sendToOffscreen({ type: MSG_GOAL_PREVIEW, selectedGoalId: typeof stored === 'string' && stored.length <= 200 && stored ? stored : null });
+  if (!reply?.ok) throw Object.assign(new Error(reply?.error?.message ?? 'no goal preview'), { name: reply?.error?.name ?? 'Error' });
+  return reply.result;
+}
+
 /** Marks an action as allowed only for tabs on a built-in or enabled site (checked in the listener). */
 const onSite = (action) => ({ ...action, site: true });
 
@@ -634,6 +646,16 @@ const ROUTES = {
   [MSG_PICK_TOTAL]: (message, sender) =>
     fromContentScript(sender)
       ? orReject(checkPickTotal(message), (request) => onSite({ forward: { type: MSG_PICK_TOTAL, ...request } }))
+      : wrongSender('a content script', sender),
+  // Hover goal bar: no fields come in (no page data, no price); the reply is the selected goal.
+  [MSG_GOAL_PREVIEW]: (message, sender) =>
+    fromContentScript(sender)
+      ? orReject(checkBareRequest(message, MSG_GOAL_PREVIEW), () => onSite({ handle: handleGoalPreview }))
+      : wrongSender('a content script', sender),
+  // Urgency snippets: described by Gemini Nano on this device only (never the cloud).
+  [MSG_DESCRIBE_URGENCY]: (message, sender) =>
+    fromContentScript(sender)
+      ? orReject(checkDescribeUrgency(message), ({ candidates }) => onSite({ forward: { type: MSG_DESCRIBE_URGENCY, candidates } }))
       : wrongSender('a content script', sender),
   [MSG_STATUS]: (message, sender) =>
     fromPopup(sender)

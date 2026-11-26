@@ -7,6 +7,7 @@ import {
   parseShopifyCart,
   verifyPickedTotal,
 } from './adapters.js';
+import { reviewFindings } from '../../src/lib/urgencyReview.js';
 import { detectArrival, detectArrivalSignals } from './arrival.js';
 import {
   DETECTION_REASONS,
@@ -16,18 +17,33 @@ import {
   submitPlacesOrder,
   visibleCheckoutControls,
 } from './detect.js';
+import { createGoalBar, goalBarView } from './goalBar.js';
 import {
+  MSG_DESCRIBE_URGENCY,
+  MSG_GOAL_PREVIEW,
   MSG_ORDER_CONFIRMED,
   MSG_PICK_TOTAL,
   MSG_SIGNAL,
   MSG_SITE_DISABLED,
   MSG_WARM,
   PAUSED_SITES_KEY,
+  parseGoalPreview,
   parsePickTotalReply,
+  parseUrgencyReply,
 } from './messages.js';
 import { readConfirmationTotal } from './orderPage.js';
 import { createOverlay } from './overlay.js';
 import { parsePrice } from './price.js';
+import {
+  buyControlFromEvent,
+  findPriceAnchor,
+  metaPrice,
+  pageCurrency,
+  parseShopifyProduct,
+  readProductPrice,
+  selectedVariantId,
+  shopifyProductJsonUrl,
+} from './productPage.js';
 import {
   LAST_CHANCE_KEY,
   checkoutToken,
@@ -39,6 +55,8 @@ import {
 import { UPDATED_NOTICE, createStaleGate, guard, isContextInvalidated } from './stale.js';
 import { BUILT_IN_HOSTS, findStore } from './stores.js';
 import { hideSavedToast, showNotice, showSavedToast } from './toast.js';
+import { findUrgency } from './urgency.js';
+import { createUrgencyPill } from './urgencyPill.js';
 
 /*
  * Content script for supported stores. One controller per page:
@@ -63,6 +81,13 @@ import { hideSavedToast, showNotice, showSavedToast } from './toast.js';
  *   - The click is decided synchronously (it can't wait for a network answer), so slow totals
  *     are fetched ahead of time: Shopify's /cart.js, and for unknown stores Gemini Nano's
  *     pick of the total, on this device, checked against the page text.
+ *   - Product and cart pages (I2): hovering or focusing Add to cart / Buy now (or the cart's
+ *     checkout button) shows the goal-damage bar beside it (goalBar.js): the overlay's numbers,
+ *     worked out here; the goal comes from a field-less request, so no page data leaves.
+ *   - Urgency messaging (I2): product, cart and checkout pages are checked for timers, low-stock
+ *     and other-shoppers notes, sale-ending banners and pre-checked add-ons (urgency.js), shown
+ *     in a pill by the price and counted in the overlay. Gemini Nano describes the snippets on
+ *     this device when it's ready. Nothing is written to Firestore or sent to the cloud.
  *   - TradeOff never clicks or submits anything itself; the shopper always does.
  *   - After the extension is reloaded or updated, this copy is stale: chrome.* calls throw
  *     "Extension context invalidated". Every listener, observer, timer and promise callback
@@ -83,6 +108,14 @@ const CART_SCAN_MS = 1500; // "cart seen, no checkout button" check: at most thi
 const CONFIRMATION_WAIT_MS = 10_000; // how long an order confirmation page may take to show its total
 const CONFIRMATIONS_KEY = 'orderConfirmations'; // chrome.storage.local: { "<host>|<total>": reportedAt }
 const CONFIRMATION_MEMORY_MS = 24 * 60 * 60 * 1000;
+const GOAL_PREVIEW_MAX_AGE_MS = 60_000; // the hover bar's goal: asked again after a minute
+const FOCUS_AFTER_PRESS_MS = 400; // focus that follows a click is not keyboard focus
+const URGENCY_FIRST_SCAN_MS = 600;
+const URGENCY_SCAN_MS = 2000; // at most this often, on page changes
+const URGENCY_MAX_SCANS = 30; // per page (a ticking timer changes the page every second)
+const URGENCY_NANO_MAX_RUNS = 3; // per page
+const URGENCY_NANO_GAP_MS = 4000;
+const URGENCY_PAGES = ['product', 'checkout', 'payment'];
 
 const html = document.documentElement;
 const instanceId = Math.random().toString(36).slice(2);
@@ -322,6 +355,36 @@ function createShopifyCart() {
   };
 }
 
+/* ---------- Shopify's product JSON (the hover goal bar's price), fetched ahead ---------- */
+
+function createShopifyProduct() {
+  let data = null;
+  let url = null;
+  let failures = 0;
+
+  return {
+    /** Fetches /products/<handle>.js (GET, same origin) for this product page, once. */
+    refresh(pageUrl) {
+      const jsonUrl = shopifyProductJsonUrl(pageUrl);
+      if (!jsonUrl || jsonUrl === url || failures >= 3) return;
+      url = jsonUrl;
+      data = null;
+      fetch(jsonUrl, { credentials: 'same-origin', headers: { Accept: 'application/json' } })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((json) => {
+          if (url !== jsonUrl) return;
+          if (json && typeof json === 'object') data = json;
+          else failures += 1;
+        })
+        .catch(() => {
+          failures += 1;
+          if (url === jsonUrl) url = null; // may try again on the next product page
+        });
+    },
+    read: () => data,
+  };
+}
+
 /* ---------- unknown stores: Gemini Nano picks the total, on this device ---------- */
 
 const NANO_MIN_GAP_MS = 8000;
@@ -417,6 +480,10 @@ function start() {
   const confirmationTried = new Set(); // confirmation routes handled on this page
   const lastChanceTried = new Set(); // "<host>/<checkout token>" handled on this page
   const shopifyCart = createShopifyCart();
+  const shopifyProduct = createShopifyProduct();
+  const goalBar = createGoalBar();
+  const urgencyPill = createUrgencyPill();
+  watchers.push(() => goalBar.destroy(), () => urgencyPill.destroy());
   const nanoTotals = createNanoTotals(() => active() && realStore());
   watchers.push(() => shopifyCart.stop());
 
@@ -528,6 +595,7 @@ function start() {
     if (found !== decisionTotal) decision = null; // a different cart: ask again
     total = found;
     hideSavedToast();
+    hideBar();
     const item = knownItem || readItem(document, store);
     // Before the overlay loads, so the background knows which checkout it is scoring.
     sendSignal({ signal: 'checkout', total, item: item.slice(0, 300) });
@@ -537,6 +605,7 @@ function start() {
       store: store.name,
       item,
       arrivedVia: detectArrival(location.href, document.referrer),
+      urgency: urgencyForOverlay(),
       onShown: safe(() => onShown?.()),
     });
     return opened;
@@ -770,6 +839,247 @@ function start() {
     }
   }
 
+  /* ----- the hover goal-damage bar (product and cart pages) ----- */
+
+  let barControl = null; // the control the bar is shown for
+  let lastPressAt = 0;
+  let goalPreview = null; // { at, value: parseGoalPreview() result }
+  let goalPreviewLoading = null;
+
+  /** The selected goal (signed in) or { signedIn: false }; cached for a minute. */
+  function loadGoalPreview() {
+    if (goalPreview && Date.now() - goalPreview.at < GOAL_PREVIEW_MAX_AGE_MS) return Promise.resolve(goalPreview.value);
+    // No fields: the price and the page stay here.
+    goalPreviewLoading ??= send({ type: MSG_GOAL_PREVIEW })
+      .then((reply) => {
+        const value = (reply?.ok ? parseGoalPreview(reply.result) : null) ?? { signedIn: false };
+        goalPreview = { at: Date.now(), value };
+        return value;
+      })
+      .finally(() => {
+        goalPreviewLoading = null;
+      });
+    return goalPreviewLoading;
+  }
+
+  /** The product's price on a product page (Shopify: the product JSON for the selected variant first). */
+  function productPrice() {
+    if (store.kind === 'shopify') {
+      const currency = pageCurrency(document);
+      if (currency && currency !== 'USD') return null;
+      const product = parseShopifyProduct(shopifyProduct.read(), selectedVariantId(document, new URL(location.href)));
+      if (product) return product.price;
+      const meta = metaPrice(document);
+      if (meta) return meta;
+    }
+    return readProductPrice(document, store).price;
+  }
+
+  /** What the hovered control would cost: the product's price, or on a cart page the cart total. */
+  function hoverPrice(control) {
+    if (pageType === 'product') return productPrice();
+    if (pageType === 'checkout') return amountOnControl(control) ?? currentTotal().total ?? null;
+    return null;
+  }
+
+  function barControlFor(event) {
+    if (pageType === 'product') return buyControlFromEvent(event, store);
+    if (pageType === 'checkout') return placeOrderFromEvent(event, store, openShadow);
+    return null;
+  }
+
+  function hideBar() {
+    barControl = null;
+    goalBar.hide();
+  }
+
+  function showBar(control, how) {
+    const price = hoverPrice(control);
+    if (!price) return;
+    barControl = control;
+    loadGoalPreview().then(
+      safe((preview) => {
+        if (barControl !== control || !active() || overlay.isOpen()) return;
+        const view = goalBarView({
+          price,
+          goal: preview.signedIn ? preview.goal : null,
+          monthlySavings: preview.signedIn ? preview.monthlySavings : undefined,
+          signedIn: preview.signedIn,
+        });
+        goalBar.show(control, view, { announce: how === 'focus' });
+      })
+    );
+  }
+
+  // Shown on hover or keyboard focus; gone on mouse-out, blur, Escape, a press or a scroll.
+  const onBarEnter = safe((event) => {
+    if (!store || onPaymentPage()) return;
+    if (!active() || overlay.isOpen()) return;
+    if (event.type === 'focusin' && Date.now() - lastPressAt < FOCUS_AFTER_PRESS_MS) return;
+    const control = barControlFor(event);
+    if (control && control !== barControl) showBar(control, event.type === 'focusin' ? 'focus' : 'hover');
+  });
+  const onBarLeave = safe((event) => {
+    if (!barControl || onPaymentPage()) return;
+    if (event.relatedTarget instanceof Node && barControl.contains(event.relatedTarget)) return;
+    const path = typeof event.composedPath === 'function' ? event.composedPath() : [event.target];
+    if (path.includes(barControl)) hideBar();
+  });
+  const onBarDismiss = safe((event) => {
+    if (!store || onPaymentPage()) return;
+    if (event.type === 'pointerdown') lastPressAt = Date.now();
+    else if (event.key !== 'Escape') return;
+    if (barControl) hideBar();
+  });
+  const onBarScroll = safe(() => {
+    if (barControl) hideBar();
+  });
+  for (const type of ['pointerover', 'focusin']) window.addEventListener(type, onBarEnter, true);
+  for (const type of ['pointerout', 'focusout']) window.addEventListener(type, onBarLeave, true);
+  for (const type of ['pointerdown', 'keydown']) window.addEventListener(type, onBarDismiss, true);
+  window.addEventListener('scroll', onBarScroll, { capture: true, passive: true });
+  window.addEventListener('resize', onBarScroll);
+  watchers.push(() => {
+    for (const type of ['pointerover', 'focusin']) window.removeEventListener(type, onBarEnter, true);
+    for (const type of ['pointerout', 'focusout']) window.removeEventListener(type, onBarLeave, true);
+    for (const type of ['pointerdown', 'keydown']) window.removeEventListener(type, onBarDismiss, true);
+    window.removeEventListener('scroll', onBarScroll, { capture: true });
+    window.removeEventListener('resize', onBarScroll);
+  });
+
+  /* ----- urgency messaging (product, cart and checkout pages) ----- */
+
+  const urgency = {
+    route: null,
+    scans: 0,
+    candidates: [],
+    findings: [],
+    reviews: new Map(), // candidate key -> { urgency, phrase } from Gemini Nano, or null (no answer)
+    touched: new WeakSet(), // checkboxes the shopper changed
+    firstSeen: new WeakMap(), // checkbox -> checked when first seen
+    nanoRuns: 0,
+    nanoLast: 0,
+    nanoBusy: false,
+    nanoOff: false, // Gemini Nano isn't available here: patterns only
+    logged: '',
+  };
+  let urgencyTimer = null;
+
+  const urgencyAllowed = () => !paused && !stale && ownsPage() && store !== null && URGENCY_PAGES.includes(pageType);
+
+  /** Checks the page now and updates the pill. Returns the findings. */
+  function scanUrgency() {
+    if (!urgencyAllowed()) {
+      urgency.findings = [];
+      urgencyPill.destroy();
+      return [];
+    }
+    const route = routeOf(location.href);
+    if (route !== urgency.route) {
+      urgency.route = route;
+      urgency.scans = 0;
+      urgency.nanoRuns = 0;
+    }
+    urgency.scans += 1;
+    const candidates = findUrgency(document, { pageType, touched: urgency.touched, firstSeen: urgency.firstSeen });
+    urgency.candidates = candidates;
+    const review = candidates.flatMap((c, i) => (urgency.reviews.get(c.key) ? [{ index: i + 1, ...urgency.reviews.get(c.key) }] : []));
+    urgency.findings = reviewFindings(candidates, review);
+    urgencyPill.update(urgency.findings, findPriceAnchor(document, store, pageType));
+    const summary = urgency.findings.map((f) => `${f.kind}:${f.source}`).join(',');
+    if (summary !== urgency.logged) {
+      urgency.logged = summary;
+      if (urgency.findings.length) {
+        console.info(`${LOG} urgency messaging detected · ${urgency.findings.length} (on this device)`, {
+          store: store.name,
+          kinds: urgency.findings.map((f) => f.kind),
+          described: urgency.findings.some((f) => f.source === 'gemini-nano') ? 'Gemini Nano on this device' : 'pattern checks only',
+        });
+      }
+    }
+    describeUrgency();
+    return urgency.findings;
+  }
+
+  /** Asks Gemini Nano (on this device) to confirm and describe snippets it hasn't seen yet. */
+  function describeUrgency() {
+    const pending = urgency.candidates.filter((c) => !urgency.reviews.has(c.key));
+    if (!pending.length || urgency.nanoBusy || urgency.nanoOff || urgency.nanoRuns >= URGENCY_NANO_MAX_RUNS) return;
+    const wait = urgency.nanoLast + URGENCY_NANO_GAP_MS - Date.now();
+    if (wait > 0) {
+      scanUrgencySoon(wait + 50);
+      return;
+    }
+    urgency.nanoBusy = true;
+    urgency.nanoRuns += 1;
+    urgency.nanoLast = Date.now();
+    const batch = pending.slice(0, 8);
+    // Only the matched snippets, never the page; the background sends them to Gemini Nano on this device.
+    send({ type: MSG_DESCRIBE_URGENCY, candidates: batch.map((c) => ({ kind: c.kind, text: c.text })) })
+      .then(
+        safe((reply) => {
+          const result = reply?.ok ? parseUrgencyReply(reply.result) : null;
+          if (!result?.items) {
+            const reason = result?.reason ?? reply?.error?.message ?? 'no answer';
+            if (['not-available', 'disabled', 'unreadable', 'error'].includes(reason) || !result) urgency.nanoOff = true;
+            console.info(`${LOG} urgency: Gemini Nano isn't ready (${reason}), so the pattern checks are shown as they are`);
+            return;
+          }
+          for (const item of result.items) {
+            const c = batch[item.index - 1];
+            if (c) urgency.reviews.set(c.key, { urgency: item.urgency, phrase: item.phrase });
+          }
+          for (const c of batch) if (!urgency.reviews.has(c.key)) urgency.reviews.set(c.key, null);
+          scanUrgency();
+        })
+      )
+      .finally(() => {
+        urgency.nanoBusy = false;
+      });
+  }
+
+  function scanUrgencySoon(delay = URGENCY_SCAN_MS) {
+    if (urgencyTimer) return;
+    urgencyTimer = setTimeout(
+      safe(() => {
+        urgencyTimer = null;
+        if (urgency.route === routeOf(location.href) && urgency.scans >= URGENCY_MAX_SCANS) return;
+        scanUrgency();
+      }),
+      delay
+    );
+  }
+
+  /** The kinds to count in the overlay: this page's findings (checked now if not yet). */
+  function urgencyForOverlay() {
+    if (!urgencyAllowed()) return [];
+    const findings = urgency.route === routeOf(location.href) && urgency.scans > 0 ? urgency.findings : scanUrgency();
+    return findings.map((f) => f.kind);
+  }
+
+  // A checkbox the shopper changed is theirs, not pre-checked.
+  const onBoxChange = safe((event) => {
+    if (!store || onPaymentPage()) return;
+    const box = event.target;
+    if (!(box instanceof HTMLInputElement) || box.type !== 'checkbox') return;
+    urgency.touched.add(box);
+    clearTimeout(urgencyTimer);
+    urgencyTimer = null;
+    scanUrgency();
+  });
+  window.addEventListener('change', onBoxChange, true);
+  const urgencyObserver = new MutationObserver(
+    safe(() => {
+      if (urgencyAllowed()) scanUrgencySoon();
+    })
+  );
+  urgencyObserver.observe(html, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['checked', 'aria-checked', 'hidden'] });
+  watchers.push(() => {
+    window.removeEventListener('change', onBoxChange, true);
+    urgencyObserver.disconnect();
+    clearTimeout(urgencyTimer);
+  });
+
   /* ----- last chance: Shopify's checkout page ----- */
 
   /**
@@ -938,6 +1248,7 @@ function start() {
   /** The page (or, in a single-page checkout, the URL) changed. */
   function onRoute() {
     stopWaiting?.();
+    hideBar();
     if (!ownsPage()) {
       stopAll();
       return;
@@ -949,7 +1260,14 @@ function start() {
     const url = new URL(location.href);
     store = resolveStore(url);
     pageType = store ? store.pageType(url) : 'unknown';
-    if (!store || paused || stale) return;
+    clearTimeout(urgencyTimer);
+    urgencyTimer = null;
+    if (!store || paused || stale) {
+      urgencyPill.destroy();
+      return;
+    }
+    if (URGENCY_PAGES.includes(pageType)) scanUrgencySoon(URGENCY_FIRST_SCAN_MS);
+    else urgencyPill.destroy();
     if (pageType === 'confirmation') {
       orderConfirmation(); // reads only the order total; nothing is intercepted here
       return;
@@ -977,6 +1295,7 @@ function start() {
     if (realStore()) {
       console.info(`${LOG} ${store.kind === 'shopify' ? 'Shopify store' : 'store'} detected`, { store: store.name, pageType });
       if (store.kind === 'shopify') shopifyCart.refresh();
+      if (store.kind === 'shopify' && pageType === 'product') shopifyProduct.refresh(url);
       if (pageType === 'checkout' && !readTotal(document, store).total && store.kind !== 'shopify') nanoTotals.maybeRun();
     } else if (pageType === 'checkout' && store.autoOpen) {
       waitForTotal(route);
@@ -1007,6 +1326,8 @@ function start() {
     if (paused) {
       stopWaiting?.();
       overlay.close();
+      hideBar();
+      urgencyPill.destroy();
     } else {
       onRoute();
     }

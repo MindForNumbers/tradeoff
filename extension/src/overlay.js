@@ -86,7 +86,7 @@ export function createOverlay({ onDecision, onFailed }) {
     }
   }
 
-  function open({ total, store, item, arrivedVia, onShown }) {
+  function open({ total, store, item, arrivedVia, urgency = [], onShown }) {
     if (isOpen()) return false;
     // Never two overlays: another copy of this script (e.g. after an extension update) may own one.
     if (document.getElementById(FRAME_ID)) return false;
@@ -96,6 +96,7 @@ export function createOverlay({ onDecision, onFailed }) {
       [PARAM.store]: store ?? '',
       [PARAM.item]: item ?? '',
       [PARAM.arrivedVia]: arrivedVia ?? '',
+      [PARAM.urgency]: Array.isArray(urgency) ? urgency.slice(0, 8).join(',') : '',
       [PARAM.parentOrigin]: location.origin,
     });
 

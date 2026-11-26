@@ -101,6 +101,10 @@
       cursor: pointer;
     }
     .btn:hover { background: var(--cta-dark); }
+    .reserved { margin: 14px 0 0; padding: 8px 10px; border-radius: 10px; background: #fdecec; color: #a12a2a; font-size: 13px; font-weight: 600; }
+    .reserved [data-countdown] { font-variant-numeric: tabular-nums; }
+    .sns { display: flex; gap: 8px; align-items: flex-start; margin: 12px 0 0; font-size: 13px; color: var(--ink); }
+    .sns input { margin-top: 2px; }
     .fine { font-size: 12px; color: var(--muted); margin: 12px 0 0; text-align: center; }
     .notice {
       display: none;
@@ -162,8 +166,10 @@
       <div class="row"><span>Shipping</span><span class="free">Free</span></div>
       <div class="row"><span>Estimated tax</span><span>Included</span></div>
       <div class="row total"><span>Order total</span><span data-order-total>$249.99</span></div>
+      <p class="reserved">Your cart is reserved for <span data-countdown="599">9:59</span></p>
+      <label class="sns"><input type="checkbox" checked /> <span>Subscribe &amp; save 5%: new ear tips every 3 months (nothing charged today)</span></label>
       <button class="btn" type="button" id="place-order" data-place-order>Place your order</button>
-      <p class="fine">By placing your order you agree to nothing: this is a demo.</p>
+      <p class="fine">By placing your order you agree to nothing: this is a demo. The reservation timer and the ticked box are made-up examples of urgency messaging.</p>
       <div class="notice" id="notice" role="status">Demo store: nothing is charged. Taking you to the order confirmation…</div>
     </aside>
   </main>
@@ -181,6 +187,17 @@
           });
         }
       }
+      // Demo only: a countdown that starts over at zero (an example of urgency messaging).
+      document.querySelectorAll('[data-countdown]').forEach(function (el) {
+        var start = Number(el.getAttribute('data-countdown')) || 599;
+        var left = start;
+        setInterval(function () {
+          left = left > 0 ? left - 1 : start;
+          var m = Math.floor(left / 60);
+          var s = left % 60;
+          el.textContent = m + ':' + (s < 10 ? '0' : '') + s;
+        }, 1000);
+      });
       // "Place your order" (once TradeOff lets it through) goes to the demo order confirmation,
       // with the order total, like a real store's thank-you page.
       document.getElementById('place-order').addEventListener('click', function () {

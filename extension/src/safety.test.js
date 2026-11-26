@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
 
 // TradeOff must never place an order or submit a form for the shopper.
-const files = ['content.js', 'detect.js', 'adapters.js', 'shopifyCheckout.js', 'orderPage.js', 'overlay.js', 'toast.js', 'stale.js'].map((f) => [
+const files = ['content.js', 'detect.js', 'adapters.js', 'shopifyCheckout.js', 'orderPage.js', 'overlay.js', 'toast.js', 'stale.js', 'goalBar.js', 'productPage.js', 'urgency.js', 'urgencyPill.js'].map((f) => [
   f,
   readFileSync(new URL(`./${f}`, import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, ''),
 ]);
@@ -17,10 +17,15 @@ describe('safety: the content script never acts for the shopper', () => {
     }
   });
 
-  it('only reads the store (GET /cart.js), never posts to it', () => {
+  it('only reads the store (GET /cart.js and the product JSON), never posts to it', () => {
     const content = files.find(([n]) => n === 'content.js')[1];
     const fetches = [...content.matchAll(/fetch\(([^)]*)\)/g)].map((m) => m[1]);
-    assert.deepEqual(fetches, ["'/cart.js', { credentials: 'same-origin', headers: { Accept: 'application/json' } }"]);
+    assert.deepEqual(fetches, [
+      "'/cart.js', { credentials: 'same-origin', headers: { Accept: 'application/json' } }",
+      "jsonUrl, { credentials: 'same-origin', headers: { Accept: 'application/json' } }",
+    ]);
+    assert.match(content, /const jsonUrl = shopifyProductJsonUrl\(pageUrl\);/, 'a same-origin /products/<handle>.js path');
+    for (const [name, code] of files.filter(([n]) => n !== 'content.js')) assert.ok(!/\bfetch\(/.test(code), `${name}: fetch`);
   });
 
   it('blocks a click only after the overlay really opened', () => {
@@ -32,7 +37,7 @@ describe('safety: the content script never acts for the shopper', () => {
 
   it('on the checkout (payment) page, every input listener returns before looking at the event', () => {
     const content = files.find(([n]) => n === 'content.js')[1];
-    for (const name of ['onPointerDown', 'onClick', 'onKeyDown', 'onSubmit', 'onApproach', 'onCartChange']) {
+    for (const name of ['onPointerDown', 'onClick', 'onKeyDown', 'onSubmit', 'onApproach', 'onCartChange', 'onBarEnter', 'onBarLeave', 'onBarDismiss', 'onBoxChange']) {
       const start = content.indexOf(`const ${name} = safe((event) => {`);
       assert.ok(start >= 0, `${name} found`);
       const body = content.slice(start, content.indexOf('});', start));
@@ -86,5 +91,55 @@ describe('safety: the content script never acts for the shopper', () => {
     const content = files.find(([n]) => n === 'content.js')[1];
     assert.match(content, /source: 'checkout button label', item: store\.kind === 'shopify' \? shopifyCart\.read\(\)\?\.item/);
   });
+
+  it('the product-page layer sends no page data: the goal request has no fields; urgency sends only kind and snippet', () => {
+    const content = files.find(([n]) => n === 'content.js')[1];
+    assert.deepEqual([...content.matchAll(/send\(\{ type: MSG_GOAL_PREVIEW([^}]*)\}\)/g)].map((m) => m[1].trim()), ['']);
+    const urgencySends = [...content.matchAll(/send\(\{ type: MSG_DESCRIBE_URGENCY, ([^\n]*)\)\n/g)].map((m) => m[1]);
+    assert.deepEqual(urgencySends, ['candidates: batch.map((c) => ({ kind: c.kind, text: c.text })) }']);
+  });
+
+  it('the goal bar, the urgency pill and the pattern checks only read text, never take focus by themselves, and use textContent', () => {
+    for (const name of ['goalBar.js', 'urgency.js', 'urgencyPill.js']) {
+      const code = files.find(([n]) => n === name)[1];
+      assert.ok(!/\.value\b/.test(code), `${name}: no .value`);
+      assert.ok(!/innerHTML|insertAdjacentHTML|outerHTML/.test(code), `${name}: no HTML strings`);
+      assert.ok(!/chrome\.|sendMessage/.test(code), `${name}: no messaging`);
+    }
+    assert.ok(!/\.focus\(/.test(files.find(([n]) => n === 'goalBar.js')[1]), 'the bar never focuses anything');
+    // The pill only moves focus back to itself when its own list is closed with Escape.
+    const pill = files.find(([n]) => n === 'urgencyPill.js')[1];
+    assert.deepEqual([...pill.matchAll(/(\S+)\.focus\(/g)].map((m) => m[1]), ['parts?.pill']);
+    assert.match(files.find(([n]) => n === 'goalBar.js')[1], /pointer-events: none/);
+  });
 });
 
+describe('safety: urgency and the goal preview never reach the cloud or Firestore', () => {
+  const engine = readFileSync(new URL('../../src/lib/opportunityCostEngine.js', import.meta.url), 'utf8');
+  const offscreen = readFileSync(new URL('../offscreen/main.js', import.meta.url), 'utf8');
+  const body = (code, start) => {
+    const from = code.indexOf(start);
+    assert.ok(from >= 0, start);
+    let depth = 0;
+    for (let i = code.indexOf('{', from); i < code.length; i += 1) {
+      if (code[i] === '{') depth += 1;
+      else if (code[i] === '}' && --depth === 0) return code.slice(from, i + 1);
+    }
+    return code.slice(from);
+  };
+
+  it('Gemini Nano on this device only: no cloud route, template or fetch', () => {
+    const fn = body(engine, 'export async function describeUrgencyOnDevice(');
+    assert.match(fn, /generateOnDevice\(buildUrgencyPrompt\(candidates\)\)/);
+    assert.ok(!/runInCloud|getTemplateGenerativeModel|runEngine|runOpportunityCostEngine|fetch\(|PREFER_IN_CLOUD|ONLY_IN_CLOUD/.test(fn));
+  });
+
+  it('the offscreen handlers only read: no Firestore write, nothing logged but the reason', () => {
+    const preview = body(offscreen, 'async function goalPreview(');
+    assert.ok(!/setDoc|addDoc|updateDoc|deleteDoc|writeBatch|recordDecision/.test(preview));
+    const route = offscreen.slice(offscreen.indexOf('message.type === MSG_DESCRIBE_URGENCY'), offscreen.indexOf('message.type === MSG_BOSS_CONFIG'));
+    assert.match(route, /work = describeUrgencyOnDevice\(request\.candidates\)/);
+    assert.ok(!/setDoc|addDoc|updateDoc|recordDecision|candidates\)\s*;?\s*console/.test(route));
+    assert.match(route, /urgency messages described on this device: \$\{result\.reason\}/);
+  });
+});

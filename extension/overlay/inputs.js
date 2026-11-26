@@ -1,4 +1,5 @@
 import { sanitizeLabel } from '../../src/lib/opportunityMath.js';
+import { MAX_URGENCY_CANDIDATES, URGENCY_KINDS } from '../../src/lib/urgencyReview.js';
 import { ARRIVAL, ARRIVAL_VALUES } from '../src/arrival.js';
 import { PARAM } from '../src/messages.js';
 
@@ -23,9 +24,18 @@ function readParentOrigin(raw) {
   return '*';
 }
 
+/** Urgency messages found on the page: known kinds only, at most MAX_URGENCY_CANDIDATES. */
+function readUrgency(raw) {
+  if (typeof raw !== 'string' || raw === '') return [];
+  return raw
+    .split(',')
+    .slice(0, MAX_URGENCY_CANDIDATES)
+    .filter((k) => URGENCY_KINDS.includes(k));
+}
+
 const label = (raw, max) => (raw && raw.trim() ? sanitizeLabel(raw, max) : '');
 
-/** { total, store, item, arrivedVia, parentOrigin } from location.search. */
+/** { total, store, item, arrivedVia, urgency, parentOrigin } from location.search. */
 export function readOverlayInputs(search) {
   const params = new URLSearchParams(search);
   const arrivedVia = params.get(PARAM.arrivedVia);
@@ -34,6 +44,7 @@ export function readOverlayInputs(search) {
     store: label(params.get(PARAM.store), 60),
     item: label(params.get(PARAM.item), 120),
     arrivedVia: ARRIVAL_VALUES.includes(arrivedVia) ? arrivedVia : ARRIVAL.direct,
+    urgency: readUrgency(params.get(PARAM.urgency)),
     parentOrigin: readParentOrigin(params.get(PARAM.parentOrigin)),
   };
 }

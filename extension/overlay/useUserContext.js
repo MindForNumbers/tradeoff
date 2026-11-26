@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { MSG_AUTH_CHANGED, MSG_CONTEXT, MSG_SIGN_IN, MSG_SIGN_OUT, OFFSCREEN_PATH, parseContext } from '../src/messages.js';
+import { MSG_AUTH_CHANGED, MSG_CONTEXT, MSG_SIGN_IN, MSG_SIGN_OUT, OFFSCREEN_PATH, SELECTED_GOAL_KEY, parseContext } from '../src/messages.js';
 
 /*
  * Sign-in state, unfinished goals and monthly savings, from the offscreen document
@@ -8,7 +8,6 @@ import { MSG_AUTH_CHANGED, MSG_CONTEXT, MSG_SIGN_IN, MSG_SIGN_OUT, OFFSCREEN_PAT
  */
 
 const LOG = '[TradeOff overlay]';
-const SELECTED_GOAL_KEY = 'selectedGoalId'; // chrome.storage.local
 const offscreenUrl = chrome.runtime.getURL(OFFSCREEN_PATH);
 
 async function request(type) {

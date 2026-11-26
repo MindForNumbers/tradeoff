@@ -9,6 +9,7 @@ import {
   import { startTrace } from './perf';
   import { ENGINE_TONES, getEngineConfig } from './remoteConfig';
   import { computeFacts, fallbackMessage, money, sanitizeLabel, sanitizeText } from './opportunityMath';
+  import { buildUrgencyPrompt, parseUrgencyAnswer } from './urgencyReview';
 
   // Re-exported so existing imports from this module keep working.
   export { computeFacts };
@@ -243,8 +244,37 @@ import {
     }
   }
 
+  /* ---------- urgency messaging (extension, iteration I2) ---------- */
+
+  const DESCRIBE_URGENCY_TIMEOUT_MS = 8_000;
+
+  /**
+   * Asks Gemini Nano, ON THIS DEVICE ONLY, to confirm and describe urgency snippets found by
+   * the extension's pattern checks. Never uses the cloud: only the short snippets go to the
+   * on-device model, never the page. Never throws. Resolves with
+   *   { items: [{ index, urgency, phrase }], reason: 'ok' } or
+   *   { items: null, reason: 'not-available' | 'disabled' | 'busy' | 'timeout' | 'unreadable' | 'error' }
+   */
+  export async function describeUrgencyOnDevice(candidates) {
+    try {
+      const config = await getEngineConfig();
+      if (!config.onDeviceEnabled) return { items: null, reason: 'disabled' };
+      if ((await getOnDeviceStatus()) !== 'available') return { items: null, reason: 'not-available' };
+      if (preloadInProgress || onDeviceGenerationsInFlight > 0) return { items: null, reason: 'busy' };
+      await withTimeout(warmUpOnDevice(), ON_DEVICE_SETUP_TIMEOUT_MS, 'Gemini Nano setup');
+      const result = await withTimeout(generateOnDevice(buildUrgencyPrompt(candidates)), DESCRIBE_URGENCY_TIMEOUT_MS, 'Gemini Nano');
+      onDeviceWarm = true;
+      const items = parseUrgencyAnswer(String(result.response.text() ?? '').slice(0, 2000), candidates.length);
+      return items.length ? { items, reason: 'ok' } : { items: null, reason: 'unreadable' };
+    } catch (err) {
+      if (isTimeout(err)) return { items: null, reason: 'timeout' };
+      console.info('[engine] Gemini Nano could not describe urgency messages:', err?.message ?? err);
+      return { items: null, reason: 'error' };
+    }
+  }
+
   /* ---------- helpers ---------- */
-  
+
   function withTimeout(promise, ms, label) {
     let timer;
     const timeout = new Promise((_, reject) => {
