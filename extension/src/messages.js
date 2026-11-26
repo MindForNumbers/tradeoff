@@ -21,6 +21,16 @@
  *      { type: 'tradeoff:set-tone', tone }             popup, signed in: saved to users/{uid}.tone
  *      { type: 'tradeoff:pause-site', paused }         popup: pause or resume TradeOff on the active tab's site;
  *                                                      the site comes from the tab, never from the message
+ *      { type: 'tradeoff:disable-site', host }         popup: turn TradeOff off on a site the user enabled
+ *                                                      (only hosts that are enabled are accepted)
+ *      { type: 'tradeoff:pick-total', candidates }     content script, enabled unknown stores: short "Total"
+ *                                                      snippets; Gemini Nano picks the order total ON THIS
+ *                                                      DEVICE (never the cloud); answered { answer, reason }
+ *    Enabling a site happens in the popup with chrome.permissions.request (needs the click);
+ *    the background registers the content script when the permission is added.
+ *
+ * 5) Background -> content scripts (chrome.tabs.sendMessage)
+ *      { type: 'tradeoff:site-disabled' }              the user turned TradeOff off on this site
  *    (tradeoff:decision is also the postMessage type above; the two channels are separate.)
  *    Sign-in and sign-out also come from the popup.
  *    The background forwards them to the offscreen document with target: 'offscreen'
@@ -72,6 +82,9 @@ export const MSG_BOSS_CONFIG = 'tradeoff:boss-config';
 export const MSG_STATUS = 'tradeoff:status';
 export const MSG_SET_TONE = 'tradeoff:set-tone';
 export const MSG_PAUSE_SITE = 'tradeoff:pause-site';
+export const MSG_DISABLE_SITE = 'tradeoff:disable-site';
+export const MSG_SITE_DISABLED = 'tradeoff:site-disabled';
+export const MSG_PICK_TOTAL = 'tradeoff:pick-total';
 export const OFFSCREEN_TARGET = 'offscreen';
 export const OFFSCREEN_PATH = 'offscreen.html';
 export const OVERLAY_PATH = 'overlay.html';
@@ -521,10 +534,18 @@ export function parseEngineAccountStatus(raw) {
   };
 }
 
+const HOST_RE = /^(?=.{1,253}$)[a-z0-9-]+(\.[a-z0-9-]+)*(:\d{1,5})?$/i;
+const isHost = (v) => typeof v === 'string' && HOST_RE.test(v);
+const isSiteOrigin = (v) => typeof v === 'string' && v.length <= 300 && /^https?:\/\/[^/?#\s]+$/.test(v);
+
 /**
  * Validates the whole tradeoff:status reply. Returns a clean copy or null.
  *   {
- *     site: { host: string | null, supported: boolean, paused: boolean },
+ *     site: { host, origin, supported, builtIn, enabled, canEnable, paused }
+ *           host and origin are null on pages that aren't websites (chrome://, the new tab page)
+ *           builtIn: the demo store or Amazon; enabled: a site the user enabled in the popup;
+ *           supported: either; canEnable: an https site that is neither yet
+ *     sites: [{ host, paused }]                            sites the user enabled
  *     engine: { nano, nanoDetail, cloud } | null,          null: the offscreen document didn't answer
  *     account: { signedIn: false, defaultTone }
  *            | { signedIn: true, displayName, goalsCount, defaultTone, tone: string | null,
@@ -532,19 +553,58 @@ export function parseEngineAccountStatus(raw) {
  *   }
  */
 export function parseStatus(reply) {
-  if (!isObject(reply) || !isObject(reply.site)) return null;
+  if (!isObject(reply) || !isObject(reply.site) || !Array.isArray(reply.sites) || reply.sites.length > 500) return null;
   const { site } = reply;
+  const flags = ['supported', 'builtIn', 'enabled', 'canEnable', 'paused'];
   if (
-    !(site.host === null || (isText(site.host, 253) && site.host.length > 0)) ||
-    typeof site.supported !== 'boolean' ||
-    typeof site.paused !== 'boolean'
+    !(site.host === null || isHost(site.host)) ||
+    !(site.origin === null || isSiteOrigin(site.origin)) ||
+    flags.some((f) => typeof site[f] !== 'boolean')
   ) {
     return null;
   }
-  const cleanSite = { host: site.host, supported: site.supported, paused: site.paused };
-  if (reply.engine === null && reply.account === null) return { site: cleanSite, engine: null, account: null };
+  const sites = [];
+  for (const s of reply.sites) {
+    if (!isObject(s) || !isHost(s.host) || typeof s.paused !== 'boolean') return null;
+    sites.push({ host: s.host, paused: s.paused });
+  }
+  const cleanSite = Object.fromEntries([['host', site.host], ['origin', site.origin], ...flags.map((f) => [f, site[f]])]);
+  if (reply.engine === null && reply.account === null) return { site: cleanSite, sites, engine: null, account: null };
   const rest = parseEngineAccountStatus(reply);
-  return rest ? { site: cleanSite, ...rest } : null;
+  return rest ? { site: cleanSite, sites, ...rest } : null;
+}
+
+/* ---------- enabled sites ---------- */
+
+/** Validates a tradeoff:disable-site message from the popup: { host }. */
+export function checkDisableSite(message) {
+  if (!isObject(message)) return fail('message', needObject(message));
+  return isHost(message.host) ? pass({ host: message.host.toLowerCase() }) : fail('host', `expected a host name, got ${describeValue(message.host)}`);
+}
+
+/* ---------- unknown store totals (Gemini Nano, on this device only) ---------- */
+
+export const MAX_TOTAL_CANDIDATES = 8;
+export const MAX_TOTAL_CANDIDATE_LENGTH = 160;
+
+/** Validates a tradeoff:pick-total message: { candidates: [short snippets] }. */
+export function checkPickTotal(message) {
+  if (!isObject(message)) return fail('message', needObject(message));
+  const { candidates } = message;
+  if (!Array.isArray(candidates) || candidates.length < 1 || candidates.length > MAX_TOTAL_CANDIDATES) {
+    return fail('candidates', `expected 1 to ${MAX_TOTAL_CANDIDATES} snippets, got ${describeValue(candidates)}`);
+  }
+  const bad = candidates.findIndex((c) => needText(c, MAX_TOTAL_CANDIDATE_LENGTH, 1));
+  if (bad >= 0) return fail(`candidates[${bad}]`, needText(candidates[bad], MAX_TOTAL_CANDIDATE_LENGTH, 1));
+  return pass({ candidates: [...candidates] });
+}
+
+/** Validates the pick-total answer: { answer: short text | null, reason }. */
+export function parsePickTotalReply(reply) {
+  if (!isObject(reply)) return null;
+  if (!(reply.answer === null || isText(reply.answer, 60))) return null;
+  if (!isText(reply.reason, 40)) return null;
+  return { answer: reply.answer, reason: reply.reason };
 }
 
 /** Errors can't cross chrome.runtime messaging as Error objects: send a plain shape. */

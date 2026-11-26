@@ -10,6 +10,9 @@
 /** The hosted dashboard and demo store (Firebase Hosting, the project's default site). */
 export const HOSTED_DEMO_HOST = 'opportunity-cost-fe9d6.web.app';
 
+/** Hosts of the built-in stores: TradeOff never treats their other pages as an enabled site. */
+export const BUILT_IN_HOSTS = ['localhost:5173', HOSTED_DEMO_HOST, 'www.amazon.com'];
+
 export const STORES = [
   {
     id: 'demo',

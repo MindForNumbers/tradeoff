@@ -1,3 +1,4 @@
+import { checkoutButtonByText } from './adapters.js';
 import { parsePrice } from './price.js';
 
 /*
@@ -8,10 +9,11 @@ import { parsePrice } from './price.js';
 
 /** Why a total couldn't be read. Logged as "detection failed" (never shown on the page). */
 export const DETECTION_REASONS = {
-  'no-total-element': 'no element matched the store’s total selectors, and no “Order total” label was found',
+  'no-total-element': 'no element matched the store’s total selectors, and no total label (such as “Order total”) was found',
   'unreadable-price': 'the total element was found, but its text has no dollar amount',
   'non-usd': 'the total is not in US dollars (TradeOff only reads USD for now)',
   'zero-total': 'the total is $0.00',
+  'empty-cart': 'the cart is empty',
 };
 
 // Other currencies that a store might show instead of USD.
@@ -47,24 +49,30 @@ function classifyElement(el) {
   return fromAttr?.total ? fromAttr : classifyPriceText(el.textContent);
 }
 
+const DEFAULT_TOTAL_LABELS = [/order\s+total/i];
+
 /**
- * Fallback: text containing "Order total" and the nearest price after it, looking at
- * the label's element and up to three ancestors (the summary row).
+ * Fallback: text matching one of the store's total labels (in priority order, e.g. "Order
+ * total" before "Subtotal") and the nearest price after it, looking at the label's element
+ * and up to three ancestors (the summary row).
  */
-function totalFromOrderTotalLabel(doc) {
+function totalFromLabels(doc, labels = DEFAULT_TOTAL_LABELS) {
   if (!doc.body) return null;
-  const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT, {
-    acceptNode: (node) =>
-      /order\s+total/i.test(node.nodeValue) && !node.parentElement?.closest('script, style, noscript')
-        ? NodeFilter.FILTER_ACCEPT
-        : NodeFilter.FILTER_SKIP,
-  });
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    let el = node.parentElement;
-    for (let depth = 0; el && depth < 4; depth += 1, el = el.parentElement) {
-      const text = el.textContent;
-      const result = classifyPriceText(text.slice(text.search(/order\s+total/i)));
-      if (result.total) return result;
+  for (const label of labels) {
+    const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT, {
+      acceptNode: (node) =>
+        label.test(node.nodeValue) && !node.parentElement?.closest('script, style, noscript, template')
+          ? NodeFilter.FILTER_ACCEPT
+          : NodeFilter.FILTER_SKIP,
+    });
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      let el = node.parentElement;
+      for (let depth = 0; el && depth < 4; depth += 1, el = el.parentElement) {
+        const text = el.textContent;
+        const at = text.search(label);
+        const result = classifyPriceText(text.slice(Math.max(0, at)));
+        if (result.total) return { ...result, label: label.source };
+      }
     }
   }
   return null;
@@ -84,8 +92,8 @@ export function readTotal(doc, store) {
       firstProblem ??= { reason: result.reason, selector };
     }
   }
-  const fromLabel = totalFromOrderTotalLabel(doc);
-  if (fromLabel) return { total: fromLabel.total, source: 'Order total label' };
+  const fromLabel = totalFromLabels(doc, store.totalLabels);
+  if (fromLabel) return { total: fromLabel.total, source: `label ${fromLabel.label}` };
   return { total: null, ...(firstProblem ?? { reason: 'no-total-element' }) };
 }
 
@@ -101,7 +109,10 @@ export function readItem(doc, store) {
   return '';
 }
 
-/** The place-order control (or its wrapper) that `target` is inside, if any. */
+/**
+ * The place-order control (or its wrapper) that `target` is inside, if any: by the store's
+ * selectors, then (Shopify and unknown stores) by a checkout label such as "Check out".
+ */
 export function placeOrderTarget(target, store) {
   if (!target || typeof target.closest !== 'function') return null;
   for (const selector of store.placeOrderSelectors) {
@@ -112,7 +123,7 @@ export function placeOrderTarget(target, store) {
       // invalid selector: skip it
     }
   }
-  return null;
+  return store.placeOrderByText ? checkoutButtonByText(target) : null;
 }
 
 const SUBMIT_CONTROLS = 'button:not([type]), button[type="submit"], input[type="submit"], input[type="image"]';

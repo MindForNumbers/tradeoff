@@ -12,6 +12,7 @@
  *   tradeoff:boss-config -> Boss Mechanics thresholds and cooldowns (Remote Config, code defaults)
  *   tradeoff:status      -> the popup's engine and account status (the background adds the site part)
  *   tradeoff:set-tone    -> save the user's tone to users/{uid}.tone (overrides the Remote Config default)
+ *   tradeoff:pick-total  -> Gemini Nano picks an unknown store's total from page snippets (on this device only)
  * After a sign-in or sign-out it broadcasts tradeoff:auth-changed so an open overlay reloads.
  *
  * View the logs at chrome://extensions → TradeOff → Inspect views: offscreen.html
@@ -19,6 +20,7 @@
 import {
   getOnDeviceState,
   getOnDeviceStatus,
+  pickTotalOnDevice,
   preloadOnDevice,
   runOpportunityCostEngine,
 } from '../../src/lib/opportunityCostEngine.js';
@@ -30,6 +32,7 @@ import {
   MSG_CONTEXT,
   MSG_CREDENTIAL,
   MSG_DECISION,
+  MSG_PICK_TOTAL,
   MSG_RUN,
   MSG_SET_TONE,
   MSG_SIGN_OUT,
@@ -38,6 +41,7 @@ import {
   OFFSCREEN_TARGET,
   checkCredential,
   checkDecisionRecord,
+  checkPickTotal,
   checkRunPayload,
   checkToneRequest,
   formatRejection,
@@ -186,6 +190,13 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     const request = checked(checkToneRequest(message), message.type, sendResponse);
     if (!request) return false;
     work = saveUserTone(request.tone);
+  } else if (message.type === MSG_PICK_TOTAL) {
+    const request = checked(checkPickTotal(message), message.type, sendResponse);
+    if (!request) return false;
+    work = pickTotalOnDevice(request.candidates).then((result) => {
+      console.info(`${LOG} total picked on this device: ${result.reason}`); // the snippets and answer stay unlogged
+      return result;
+    });
   } else if (message.type === MSG_SIGN_OUT) {
     work = signOutUser();
   } else if (message.type === MSG_CREDENTIAL) {

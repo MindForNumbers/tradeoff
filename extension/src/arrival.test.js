@@ -55,3 +55,19 @@ describe('detectArrival (unchanged)', () => {
     assert.equal(detectArrival(page(), ''), ARRIVAL.direct);
   });
 });
+
+describe('real store arrivals (iteration R)', () => {
+  const shop = (q = '') => `https://shop.example.com/products/aurora${q}`;
+  it('reads ads and social from utm tags and click ids', () => {
+    assert.deepEqual(signals(shop('?utm_source=facebook&utm_medium=paid_social')), { ad: true, social: true });
+    assert.deepEqual(signals(shop('?utm_source=newsletter&utm_medium=cpc')), { ad: true, social: false });
+    assert.deepEqual(signals(shop('?gclid=Cj0KCQ')), { ad: true, social: false });
+    assert.deepEqual(signals(shop('?fbclid=IwAR0')), { ad: false, social: true });
+    assert.deepEqual(signals(shop('?ttclid=E.C.P')), { ad: true, social: true });
+  });
+  it('reads social referrers: instagram (and l.instagram.com), facebook, tiktok', () => {
+    for (const ref of ['https://www.instagram.com/', 'https://l.instagram.com/?u=x', 'https://www.facebook.com/', 'https://l.facebook.com/l.php?u=x', 'https://www.tiktok.com/@shop']) {
+      assert.equal(signals(shop(), ref).social, true, ref);
+    }
+  });
+});

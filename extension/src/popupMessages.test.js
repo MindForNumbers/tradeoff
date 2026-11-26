@@ -10,7 +10,8 @@ import {
   parseToneRequest,
 } from './messages.js';
 
-const site = { host: 'www.amazon.com', supported: true, paused: false };
+const site = { host: 'www.amazon.com', origin: 'https://www.amazon.com', supported: true, builtIn: true, enabled: false, canEnable: false, paused: false };
+const sites = [{ host: 'shop.example.com', paused: false }];
 const engine = { nano: 'ready', nanoDetail: 'ready', cloud: 'available' };
 const signedIn = {
   signedIn: true,
@@ -33,39 +34,43 @@ describe('tradeoff:status request', () => {
 
 describe('parseStatus', () => {
   it('accepts a signed-in status and drops unknown fields', () => {
-    const reply = { site: { ...site, extra: 1 }, engine: { ...engine, raw: 'x' }, account: { ...signedIn, uid: 'secret' } };
-    assert.deepEqual(parseStatus(reply), { site, engine, account: signedIn });
+    const reply = { site: { ...site, extra: 1 }, sites, engine: { ...engine, raw: 'x' }, account: { ...signedIn, uid: 'secret' } };
+    assert.deepEqual(parseStatus(reply), { site, sites, engine, account: signedIn });
   });
 
   it('accepts signed out, missing saves, the default tone and pages that are not sites', () => {
-    assert.deepEqual(parseStatus({ site, engine, account: { signedIn: false, defaultTone: 'gentle' } }).account, {
+    assert.deepEqual(parseStatus({ site, sites, engine, account: { signedIn: false, defaultTone: 'gentle' } }).account, {
       signedIn: false,
       defaultTone: 'gentle',
     });
-    assert.equal(parseStatus({ site, engine, account: { ...signedIn, saves: null, tone: null } }).account.saves, null);
-    const chromePage = { host: null, supported: false, paused: false };
-    assert.deepEqual(parseStatus({ site: chromePage, engine, account: signedIn }).site, chromePage);
+    assert.equal(parseStatus({ site, sites, engine, account: { ...signedIn, saves: null, tone: null } }).account.saves, null);
+    const chromePage = { host: null, origin: null, supported: false, builtIn: false, enabled: false, canEnable: false, paused: false };
+    assert.deepEqual(parseStatus({ site: chromePage, sites: [], engine, account: signedIn }).site, chromePage);
   });
 
   it('accepts the background-only reply when the offscreen document did not answer', () => {
-    assert.deepEqual(parseStatus({ site, engine: null, account: null }), { site, engine: null, account: null });
+    assert.deepEqual(parseStatus({ site, sites, engine: null, account: null }), { site, sites, engine: null, account: null });
   });
 
   it('rejects bad shapes and values', () => {
     const bad = [
       null,
       {},
-      { site: { ...site, paused: 'no' }, engine, account: signedIn },
-      { site: { ...site, host: '' }, engine, account: signedIn },
-      { site, engine: { ...engine, nano: 'loading' }, account: signedIn },
-      { site, engine: { ...engine, nanoDetail: 'weird' }, account: signedIn },
-      { site, engine: { ...engine, cloud: 'up' }, account: signedIn },
-      { site, engine, account: { ...signedIn, tone: 'rude' } },
-      { site, engine, account: { ...signedIn, defaultTone: 'rude' } },
-      { site, engine, account: { ...signedIn, goalsCount: -1 } },
-      { site, engine, account: { ...signedIn, saves: { today: { count: 1, amount: -5 }, total: signedIn.saves.total } } },
-      { site, engine, account: { ...signedIn, displayName: 'x'.repeat(201) } },
-      { site, engine: null, account: signedIn },
+      { site, engine, account: signedIn }, // no sites list
+      { site, sites: [{ host: 'bad host/' , paused: false }], engine, account: signedIn },
+      { site: { ...site, paused: 'no' }, sites, engine, account: signedIn },
+      { site: { ...site, canEnable: 1 }, sites, engine, account: signedIn },
+      { site: { ...site, origin: 'javascript:alert(1)' }, sites, engine, account: signedIn },
+      { site: { ...site, host: '' }, sites, engine, account: signedIn },
+      { site, sites, engine: { ...engine, nano: 'loading' }, account: signedIn },
+      { site, sites, engine: { ...engine, nanoDetail: 'weird' }, account: signedIn },
+      { site, sites, engine: { ...engine, cloud: 'up' }, account: signedIn },
+      { site, sites, engine, account: { ...signedIn, tone: 'rude' } },
+      { site, sites, engine, account: { ...signedIn, defaultTone: 'rude' } },
+      { site, sites, engine, account: { ...signedIn, goalsCount: -1 } },
+      { site, sites, engine, account: { ...signedIn, saves: { today: { count: 1, amount: -5 }, total: signedIn.saves.total } } },
+      { site, sites, engine, account: { ...signedIn, displayName: 'x'.repeat(201) } },
+      { site, sites, engine: null, account: signedIn },
     ];
     for (const reply of bad) assert.equal(parseStatus(reply), null, JSON.stringify(reply));
   });

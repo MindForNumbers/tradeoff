@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   MSG_AUTH_CHANGED,
+  MSG_DISABLE_SITE,
   MSG_PAUSE_SITE,
   MSG_SET_TONE,
   MSG_SIGN_IN,
@@ -52,6 +53,7 @@ export function usePopupStatus() {
   const [toneState, setToneState] = useState({ pending: false, failed: false });
   const [pauseState, setPauseState] = useState({ pending: false, failed: false });
   const [signInState, setSignInState] = useState({ pending: false, failed: false });
+  const [siteState, setSiteState] = useState({ pending: false, failed: false, denied: false });
 
   const reload = useCallback(() => setVersion((v) => v + 1), []);
 
@@ -139,5 +141,63 @@ export function usePopupStatus() {
     reload();
   }, [reload]);
 
-  return { ...state, reload, setTone, setPaused, signIn, signOut, toneState, pauseState, signInState };
+  /**
+   * "Enable TradeOff on this site": asks Chrome for this one origin. Must run straight from the
+   * click (Chrome only shows the prompt for a user gesture), so nothing is awaited before it.
+   * The background registers the content script when the permission is added.
+   */
+  const enableSite = useCallback(
+    (origin) => {
+      setSiteState({ pending: true, failed: false, denied: false });
+      let request;
+      try {
+        request = chrome.permissions.request({ origins: [`${origin}/*`] });
+      } catch (err) {
+        console.warn(`${LOG} couldn't ask for this site (${err?.message})`);
+        setSiteState({ pending: false, failed: true, denied: false });
+        return;
+      }
+      request
+        .then((granted) => {
+          setSiteState({ pending: false, failed: false, denied: !granted });
+          if (granted) setTimeout(reload, 400); // after the background registered the script
+        })
+        .catch((err) => {
+          console.warn(`${LOG} couldn't ask for this site (${err?.message})`);
+          setSiteState({ pending: false, failed: true, denied: false });
+        });
+    },
+    [reload]
+  );
+
+  /** Turns TradeOff off on a site the user enabled (removes its permission too). */
+  const disableSite = useCallback(
+    async (host) => {
+      setSiteState({ pending: true, failed: false, denied: false });
+      try {
+        await request({ type: MSG_DISABLE_SITE, host });
+        setSiteState({ pending: false, failed: false, denied: false });
+      } catch (err) {
+        console.warn(`${LOG} couldn't turn TradeOff off on ${host} (${err?.message})`);
+        setSiteState({ pending: false, failed: true, denied: false });
+      }
+      reload();
+    },
+    [reload]
+  );
+
+  return {
+    ...state,
+    reload,
+    setTone,
+    setPaused,
+    signIn,
+    signOut,
+    enableSite,
+    disableSite,
+    toneState,
+    pauseState,
+    signInState,
+    siteState,
+  };
 }

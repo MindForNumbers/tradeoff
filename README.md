@@ -78,6 +78,7 @@ Click the TradeOff icon in Chrome's toolbar:
 - **Account:** sign in or out, today's saves and the total saved.
 - **Engine:** Gemini Nano is ready, warming up or unavailable (with what to do), and whether the cloud fallback is available.
 - **Tone:** Gentle, Direct or Tough. Your choice is saved to `users/{uid}.tone` and overrides the Remote Config `engine_tone` default in both the on-device and cloud prompts.
+- **Enable TradeOff on this site:** on any https store that isn't built in. Chrome asks for that one site. **Sites you enabled** lists them, with Remove (see **Testing on real stores**).
 - **Pause TradeOff on this site:** turns TradeOff off for the current store until you turn it back on. Kept on this device (`chrome.storage.local`); it takes effect at once, without a reload.
 - **Open dashboard:** opens `VITE_DASHBOARD_URL` (set it in `.env.local`), or the hosted dashboard, https://opportunity-cost-fe9d6.web.app/, if that isn't set. Set it to http://localhost:5173/ to open your dev server instead.
 
@@ -141,7 +142,7 @@ The overlay shows an impulse score from 0 to 100, its level (low, medium or high
 - **Tuning:** Remote Config parameters `boss_medium_threshold` (40), `boss_high_threshold` (70), `boss_medium_cooldown_seconds` (10) and `boss_high_cooldown_seconds` (30). The defaults in brackets apply until you add them in the Firebase console, and invalid values fall back to them.
 - **Signal breakdown (development only):** with the unpacked extension, the store page's console shows a collapsed group, `[TradeOff overlay] impulse score … signal breakdown`, with every line of the formula. The service worker's console logs the same. Store installs don't include it.
 
-**Tests:** `npm test` runs the unit tests (Node's built-in test runner): the score formula, the visit signals, arrival detection, decision routes, the popup's messages, engine status copy, total detection and Amazon page types.
+**Tests:** `npm test` runs the unit tests (Node's built-in test runner): the score formula, the visit signals, arrival detection, decision routes, the popup's messages, engine status copy, total detection, Amazon page types, enabled sites, the Shopify and generic adapters, the check on Gemini Nano's picked total, and the safety rules.
 
 **Checking Amazon**
 
@@ -155,6 +156,36 @@ The Amazon selectors in `extension/src/stores.js` were reviewed against Amazon's
 6. **Buy Now** on a product page opens Amazon's quick-checkout panel in an iframe. TradeOff doesn't run in iframes yet, so expect no overlay there and report what you see.
 7. **Non-USD or $0:** a gift-card-covered order ($0.00) or a non-USD total should log `detection failed` with that reason and let you place the order.
 8. **Pause:** turn on "Pause TradeOff on this site" in the popup on amazon.com. Proceed to checkout must go straight through.
+
+**Testing on real stores**
+
+> **Warning: never complete a real payment while testing.** Stop at the cart or at Shopify's checkout page. If a test order goes through, cancel it with the store.
+
+Besides the built-in stores (the demo store and Amazon), TradeOff runs on any https store you turn it on for. It never gets access to sites up front: the manifest only has `optional_host_permissions` for `https://*/*`, and Chrome asks you once per site.
+
+1. Build and load the extension (`npm run build:extension`, then reload TradeOff on `chrome://extensions`).
+2. Open a store, for example a Shopify store's product page. To test the impulse score, arrive the way a shopper would: from an Instagram, Facebook or TikTok link, or with ad tags (`utm_*`, `fbclid`, `gclid`, `ttclid`) in the address.
+3. Click the TradeOff icon, then **Enable TradeOff on this site**. Chrome asks to let TradeOff "read and change your data" on that one site; click **Allow**. TradeOff starts on that tab right away (no reload) and on every later visit.
+4. Add something to the cart, then press **Check out**, either in the cart drawer or on `/cart`. The overlay opens with the cart total and items. Its console (the store page's DevTools) logs `[TradeOff] Shopify store detected` and `place order (click) intercepted {total, source}`. `source` says where the total came from: `/cart.js`, a page selector, or Gemini Nano.
+5. Choose **Save for 24 hours** or **Ignore & Buy**. After Ignore & Buy, press Check out again to go on. On Shopify's payment page (`/checkouts/…`), TradeOff doesn't run at all.
+6. To turn it off: in the popup, pause the site, or under **Sites you enabled** click **Remove**. Remove also gives back Chrome's access to the site.
+
+**How totals are found**
+- **Shopify:** the store is recognized from its markup (Shopify's meta tags and scripts). The total and items come from the cart JSON (`GET /cart.js`, read-only), fetched when the page loads, when you point at the checkout button and after cart changes. If the cart just changed and the JSON isn't updated yet, the total shown in the cart page or drawer is used. Only USD totals are read; others log `detection failed` with the reason.
+- **Other stores:** common total selectors, then labels such as "Order total", "Estimated total" or "Subtotal". Checkout buttons are found by name (`name="checkout"`) or by their label ("Check out", "Proceed to checkout", "Place order", "Pay now"). "Buy now" is left out, because it skips the cart.
+- **Last resort, on this device only:** TradeOff collects up to 8 short snippets near "Total" or "Subtotal" and asks Gemini Nano in the extension's offscreen document which one is the order total. The snippets never go to the cloud. The answer is used only if that exact amount appears in a snippet and in the page text. Otherwise the console logs `detection failed`, with Gemini Nano's reason, and the click goes through.
+
+**Safety rules (also covered by tests)**
+- TradeOff never clicks, submits or posts anything for the shopper. The only request it makes to a store is `GET /cart.js`.
+- A checkout click is held only after the overlay has really opened. With no total, on any error, on a payment page or when the site is paused, the click goes through untouched.
+- The longest a checkout is held is the Boss Mechanics cooldown (at most 30 s by default). Save for 24 hours is always available at once. If the overlay doesn't load within 8 seconds, it's removed and checkout continues.
+- The overlay page can be framed on any https site, which it needs in order to open on enabled stores. So the background serves goals, runs and decisions only to an overlay whose tab is on a built-in store or a site you enabled.
+
+**What to check on a real Shopify store**
+1. The total in the overlay matches the cart, also right after you change a quantity in the drawer.
+2. Check out in the drawer and on `/cart` both open the overlay. Update, remove and quantity buttons don't.
+3. Express buttons (Shop Pay, PayPal, Google Pay) aren't caught. They run in their own frames, so expect them to go straight through.
+4. The console shows no errors from TradeOff.
 
 **Firestore rules** live in `firestore.rules`. Deploy them with `npx firebase-tools deploy --only firestore:rules`.
 

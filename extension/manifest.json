@@ -13,7 +13,11 @@
   "permissions": [
     "storage",
     "offscreen",
-    "activeTab"
+    "activeTab",
+    "scripting"
+  ],
+  "optional_host_permissions": [
+    "https://*/*"
   ],
   "action": {
     "default_title": "TradeOff",
@@ -56,7 +60,8 @@
       "matches": [
         "http://localhost:5173/*",
         "https://opportunity-cost-fe9d6.web.app/*",
-        "https://www.amazon.com/*"
+        "https://www.amazon.com/*",
+        "https://*/*"
       ]
     }
   ]

@@ -1,9 +1,17 @@
+import { adapterFor, collectTotalCandidates, parseShopifyCart, verifyPickedTotal } from './adapters.js';
 import { detectArrival, detectArrivalSignals } from './arrival.js';
 import { DETECTION_REASONS, placeOrderTarget, readItem, readTotal, submitPlacesOrder } from './detect.js';
-import { MSG_SIGNAL, MSG_WARM, PAUSED_SITES_KEY } from './messages.js';
+import {
+  MSG_PICK_TOTAL,
+  MSG_SIGNAL,
+  MSG_SITE_DISABLED,
+  MSG_WARM,
+  PAUSED_SITES_KEY,
+  parsePickTotalReply,
+} from './messages.js';
 import { createOverlay } from './overlay.js';
 import { UPDATED_NOTICE, createStaleGate, guard, isContextInvalidated } from './stale.js';
-import { findStore } from './stores.js';
+import { BUILT_IN_HOSTS, findStore } from './stores.js';
 import { hideSavedToast, showNotice, showSavedToast } from './toast.js';
 
 /*
@@ -14,6 +22,13 @@ import { hideSavedToast, showNotice, showSavedToast } from './toast.js';
  *     watched, so a checkout reached without a page load is still detected. One overlay at most.
  *   - Never blocks the page: if the total can't be read, the overlay can't open or TradeOff is
  *     paused on this site, the event goes through untouched.
+ *   - Stores: the built-in ones (stores.js), or on a site the user enabled, the Shopify or
+ *     generic adapter (adapters.js). Those never auto-open the overlay and never run on a
+ *     payment page; they step in only when a checkout button is pressed.
+ *   - The click is decided synchronously (it can't wait for a network answer), so slow totals
+ *     are fetched ahead of time: Shopify's /cart.js, and for unknown stores Gemini Nano's
+ *     pick of the total, on this device, checked against the page text.
+ *   - TradeOff never clicks or submits anything itself; the shopper always does.
  *   - After the extension is reloaded or updated, this copy is stale: chrome.* calls throw
  *     "Extension context invalidated". Every listener, observer, timer and promise callback
  *     is guarded, so nothing throws uncaught; the copy stops its watchers, closes its overlay,
@@ -161,6 +176,143 @@ function watchTabSwitches(isActive) {
   };
 }
 
+/* ---------- stores ---------- */
+
+/**
+ * The store for this page: a built-in store by URL, or (on a site the user enabled) the
+ * Shopify or generic adapter. Null on a built-in store's host outside its store pages
+ * (e.g. the dashboard on localhost).
+ */
+function resolveStore(url) {
+  const builtIn = findStore(url);
+  if (builtIn) return { ...builtIn, kind: 'builtin', autoOpen: true, interceptAnywhere: false };
+  if (BUILT_IN_HOSTS.includes(url.host)) return null;
+  return adapterFor(document, url);
+}
+
+/* ---------- Shopify's cart JSON, fetched ahead of the click ---------- */
+
+const CART_REFRESH_DELAYS_MS = [900, 2500]; // after a cart change: Shopify updates by AJAX
+const CART_MAX_AGE_MS = 120_000;
+
+function createShopifyCart() {
+  let data = null;
+  let fetchedAt = 0;
+  let startedAt = 0;
+  let lastChangeAt = 0;
+  let inflight = null;
+  let failures = 0;
+  const timers = new Set();
+
+  function refresh() {
+    if (inflight || failures >= 5) return;
+    const started = Date.now();
+    inflight = fetch('/cart.js', { credentials: 'same-origin', headers: { Accept: 'application/json' } })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((json) => {
+        const parsed = parseShopifyCart(json);
+        if (!parsed) throw new Error('not a Shopify cart');
+        data = parsed;
+        fetchedAt = Date.now();
+        startedAt = started;
+        failures = 0;
+      })
+      .catch(() => {
+        failures += 1;
+      })
+      .finally(() => {
+        inflight = null;
+      });
+  }
+
+  return {
+    refresh,
+    /** Something that can change the cart happened (a click, an input, a form submit). */
+    changed() {
+      lastChangeAt = Date.now();
+      for (const delay of CART_REFRESH_DELAYS_MS) {
+        const t = setTimeout(() => {
+          timers.delete(t);
+          refresh();
+        }, delay);
+        timers.add(t);
+      }
+    },
+    /** The last cart: { total, reason, item, fresh, age } or null. fresh: fetched after the last change. */
+    read() {
+      if (!data) return null;
+      return { ...data, fresh: startedAt > lastChangeAt, age: Date.now() - fetchedAt };
+    },
+    stop() {
+      for (const t of timers) clearTimeout(t);
+      timers.clear();
+    },
+  };
+}
+
+/* ---------- unknown stores: Gemini Nano picks the total, on this device ---------- */
+
+const NANO_MIN_GAP_MS = 8000;
+const NANO_MAX_RUNS = 4; // per page
+
+function createNanoTotals(isActive) {
+  let picked = null; // { total, text }
+  let lastRun = 0;
+  let runs = 0;
+  let inflight = false;
+  let lastReason = 'not run';
+
+  function maybeRun() {
+    if (!isActive() || inflight || runs >= NANO_MAX_RUNS || Date.now() - lastRun < NANO_MIN_GAP_MS) return;
+    const candidates = collectTotalCandidates(document);
+    if (candidates.length === 0) {
+      lastReason = 'no "Total" or "Subtotal" snippets on the page';
+      return;
+    }
+    inflight = true;
+    runs += 1;
+    lastRun = Date.now();
+    // The snippets go to the extension's offscreen document only; never to the cloud.
+    send({ type: MSG_PICK_TOTAL, candidates })
+      .then(
+        safe((reply) => {
+          const result = reply?.ok ? parsePickTotalReply(reply.result) : null;
+          if (!result) {
+            lastReason = 'no answer from the extension';
+            return;
+          }
+          if (!result.answer) {
+            lastReason = `Gemini Nano: ${result.reason}`;
+            return;
+          }
+          const verified = verifyPickedTotal(result.answer, candidates, document.body?.innerText ?? '');
+          if (verified) {
+            picked = verified;
+            lastReason = 'ok';
+            console.info(`${LOG} total picked on this device by Gemini Nano and found on the page`, { total: verified.total });
+          } else {
+            lastReason = "Gemini Nano's answer isn't on the page, so it was ignored";
+            console.info(`${LOG} ${lastReason}`);
+          }
+        })
+      )
+      .finally(() => {
+        inflight = false;
+      });
+  }
+
+  return {
+    maybeRun,
+    /** The picked total if its amount is still on the page; null otherwise. */
+    read() {
+      if (!picked) return null;
+      const still = verifyPickedTotal(picked.text, collectTotalCandidates(document), document.body?.innerText ?? '');
+      return still ?? null;
+    },
+    reason: () => lastReason,
+  };
+}
+
 /* ---------- the page controller ---------- */
 
 function start() {
@@ -183,7 +335,12 @@ function start() {
   const listeners = []; // the place-order listeners: removed when nothing is left to do
   const staleGate = createStaleGate();
 
-  const active = () => !paused && !stale && !overlayBroken && ownsPage() && store !== null;
+  const active = () =>
+    !paused && !stale && !overlayBroken && ownsPage() && store !== null && pageType !== 'payment';
+  const realStore = () => store !== null && store.kind !== 'builtin';
+  const shopifyCart = createShopifyCart();
+  const nanoTotals = createNanoTotals(() => active() && realStore());
+  watchers.push(() => shopifyCart.stop());
 
   const overlay = createOverlay({
     onDecision: safe((choice, { goalName }) => {
@@ -232,17 +389,50 @@ function start() {
     console.warn(
       `${LOG} detection failed: couldn't read the cart total (${DETECTION_REASONS[result.reason] ?? result.reason}). ` +
         'TradeOff stays out of the way and checkout is not blocked.',
-      { store: store.name, when, url: location.href, ...(result.selector ? { selector: result.selector } : {}) }
+      {
+        store: store.name,
+        when,
+        url: location.href,
+        ...(result.selector ? { selector: result.selector } : {}),
+        ...(result.nano ? { geminiNano: result.nano } : {}),
+      }
     );
   }
 
+  /**
+   * The total to show, read synchronously at the moment of the click:
+   *   Shopify: /cart.js if fetched after the last cart change, else the page, else a recent /cart.js
+   *   others:  the page (selectors, then "Total" labels), then Gemini Nano's checked pick
+   * Returns { total, source, item? } or { total: null, reason, ... }.
+   */
+  function currentTotal() {
+    if (store.kind === 'shopify') {
+      const cart = shopifyCart.read();
+      if (cart?.fresh) return cart.total ? { total: cart.total, source: '/cart.js', item: cart.item } : { total: null, reason: cart.reason };
+    }
+    const fromPage = readTotal(document, store);
+    if (fromPage.total) return fromPage;
+    if (store.kind === 'shopify') {
+      const cart = shopifyCart.read();
+      if (cart && cart.age < CART_MAX_AGE_MS) {
+        return cart.total ? { total: cart.total, source: '/cart.js (recent)', item: cart.item } : { total: null, reason: cart.reason };
+      }
+    }
+    if (realStore()) {
+      const picked = nanoTotals.read();
+      if (picked) return { total: picked.total, source: 'Gemini Nano on this device' };
+      return { ...fromPage, nano: nanoTotals.reason() };
+    }
+    return fromPage;
+  }
+
   /** Opens the overlay for `found`. Returns true only if it really opened. */
-  function showOverlay(found) {
+  function showOverlay(found, knownItem) {
     if (overlay.isOpen()) return true;
     if (found !== decisionTotal) decision = null; // a different cart: ask again
     total = found;
     hideSavedToast();
-    const item = readItem(document, store);
+    const item = knownItem || readItem(document, store);
     // Before the overlay loads, so the background knows which checkout it is scoring.
     sendSignal({ signal: 'checkout', total, item: item.slice(0, 300) });
     if (stale) return false; // sending found out the extension was updated
@@ -289,16 +479,17 @@ function start() {
       stopAll(); // a newer copy of the script runs this page
       return;
     }
-    if (!active() || pageType !== 'checkout') return;
-    const result = readTotal(document, store); // the total may have changed since load
+    if (!active() || (pageType !== 'checkout' && !store.interceptAnywhere)) return;
+    const result = currentTotal(); // the total may have changed since load
     if (!result.total) {
       logDetectionFailed(result, `place order (${how})`);
+      nanoTotals.maybeRun(); // maybe ready next time
       return;
     }
     if (decision === 'buy' && result.total === decisionTotal) return; // after "Ignore & Buy", let it through
     let opened = false;
     try {
-      opened = showOverlay(result.total);
+      opened = showOverlay(result.total, result.item);
     } catch (err) {
       if (isContextInvalidated(err)) {
         handleStale();
@@ -309,7 +500,7 @@ function start() {
     }
     if (!opened) return;
     block(event);
-    console.info(`${LOG} place order (${how}) intercepted`, { total: result.total, store: store.name });
+    console.info(`${LOG} place order (${how}) intercepted`, { total: result.total, store: store.name, source: result.source });
   }
 
   const onClick = safe((event) => {
@@ -333,6 +524,46 @@ function start() {
     window.removeEventListener('click', onClick, true);
     window.removeEventListener('keydown', onKeyDown, true);
     window.removeEventListener('submit', onSubmit, true);
+  });
+
+  // Real stores: get slow totals ready before the click. Pointing at (or focusing) a checkout
+  // button refreshes Shopify's cart and lets Gemini Nano look for the total; anything that
+  // can change the cart (clicks, edits, submits) refreshes the cart shortly after.
+  const onApproach = safe((event) => {
+    if (!realStore() || !active() || !placeOrderTarget(event.target, store)) return;
+    if (store.kind === 'shopify') shopifyCart.refresh();
+    if (!readTotal(document, store).total) nanoTotals.maybeRun();
+  });
+  const onCartChange = safe((event) => {
+    if (store?.kind !== 'shopify' || !active()) return;
+    if (event.type === 'click' && placeOrderTarget(event.target, store)) return;
+    shopifyCart.changed();
+  });
+  for (const type of ['pointerover', 'focusin']) window.addEventListener(type, onApproach, true);
+  for (const type of ['click', 'change', 'submit']) window.addEventListener(type, onCartChange, true);
+  watchers.push(() => {
+    for (const type of ['pointerover', 'focusin']) window.removeEventListener(type, onApproach, true);
+    for (const type of ['click', 'change', 'submit']) window.removeEventListener(type, onCartChange, true);
+  });
+
+  // The user turned TradeOff off on this site in the popup: stop now, not at the next reload.
+  const onExtensionMessage = (message, sender) => {
+    if (sender?.id !== chrome.runtime.id || message?.type !== MSG_SITE_DISABLED) return;
+    console.info(`${LOG} turned off on ${location.host}`);
+    try {
+      overlay.close();
+    } catch {
+      // already gone
+    }
+    stopAll();
+  };
+  chrome.runtime.onMessage.addListener(onExtensionMessage);
+  listeners.push(() => {
+    try {
+      chrome.runtime.onMessage.removeListener(onExtensionMessage);
+    } catch {
+      // the extension context is gone
+    }
   });
 
   /** Watches the page for a total (DOM updates, throttled) until found or timed out. */
@@ -395,9 +626,13 @@ function start() {
       return;
     }
     const url = new URL(location.href);
-    store = findStore(url);
+    store = resolveStore(url);
     pageType = store ? store.pageType(url) : 'unknown';
     if (!store || paused || stale) return;
+    if (pageType === 'payment') {
+      console.info(`${LOG} payment page: TradeOff doesn't run here`, { store: store.name });
+      return;
+    }
 
     // Impulse signals: how this page was reached. After a client-side URL change the
     // referrer is stale, so only the new URL's tags count.
@@ -410,7 +645,13 @@ function start() {
       requestWarmUp(pageType);
     }
     if (pageType === 'product') console.info(`${LOG} product page detected`, { store: store.name, url: url.href });
-    if (pageType === 'checkout') waitForTotal(route);
+    if (realStore()) {
+      console.info(`${LOG} ${store.kind === 'shopify' ? 'Shopify store' : 'store'} detected`, { store: store.name, pageType });
+      if (store.kind === 'shopify') shopifyCart.refresh();
+      if (pageType === 'checkout' && !readTotal(document, store).total && store.kind !== 'shopify') nanoTotals.maybeRun();
+    } else if (pageType === 'checkout' && store.autoOpen) {
+      waitForTotal(route);
+    }
   }
 
   watchers.push(watchTabSwitches(active));

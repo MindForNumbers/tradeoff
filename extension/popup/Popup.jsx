@@ -54,7 +54,8 @@ export default function Popup() {
               <Account popup={popup} />
               {data.engine ? <Engine engine={data.engine} online={online} /> : <NotResponding onRetry={popup.reload} compact />}
               {data.account?.signedIn && <Tone popup={popup} />}
-              <Site site={data.site} pauseState={popup.pauseState} onChange={popup.setPaused} />
+              <Site popup={popup} />
+              <EnabledSites popup={popup} />
             </>
           )}
         </main>
@@ -329,10 +330,46 @@ function ToneOption({ tone, checked, disabled, onSelect }) {
   );
 }
 
-/* ---------- pause on this site ---------- */
+/* ---------- this site: enable, pause ---------- */
 
-function Site({ site, pauseState, onChange }) {
-  const available = site.supported && site.host;
+function Site({ popup }) {
+  const { site } = popup.data;
+  if (site.supported) return <PauseSite site={site} pauseState={popup.pauseState} onChange={popup.setPaused} />;
+  if (site.canEnable) return <EnableSite site={site} state={popup.siteState} onEnable={() => popup.enableSite(site.origin)} />;
+  return (
+    <section className={card}>
+      <h2 className="text-sm text-zinc-200">TradeOff can&apos;t run on this page</h2>
+      <p className="mt-0.5 text-xs text-zinc-500">It runs on store websites (https). Open a store, then click the TradeOff icon.</p>
+    </section>
+  );
+}
+
+function EnableSite({ site, state, onEnable }) {
+  return (
+    <section aria-labelledby="popup-enable" className={card}>
+      <h2 id="popup-enable" className="text-sm text-zinc-200">
+        TradeOff is off on {site.host}
+      </h2>
+      <p className="mt-0.5 text-xs text-zinc-500">
+        Turn it on to pause impulse checkouts here. Chrome will ask to let TradeOff read and change this one site.
+      </p>
+      <button
+        type="button"
+        onClick={onEnable}
+        disabled={state.pending}
+        className={`mt-3 w-full rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-semibold text-zinc-950 transition-colors hover:bg-emerald-400 disabled:opacity-70 ${focusRing}`}
+      >
+        {state.pending ? 'Waiting for Chrome…' : 'Enable TradeOff on this site'}
+      </button>
+      <div aria-live="polite">
+        {state.denied && <p className="mt-2 text-xs text-zinc-400">Chrome didn&apos;t grant access, so TradeOff stays off here.</p>}
+        {state.failed && <p className="mt-2 text-xs text-rose-300">That didn&apos;t work. Try again.</p>}
+      </div>
+    </section>
+  );
+}
+
+function PauseSite({ site, pauseState, onChange }) {
   return (
     <section aria-labelledby="popup-site" className={card}>
       <div className="flex items-center justify-between gap-3">
@@ -341,28 +378,25 @@ function Site({ site, pauseState, onChange }) {
             Pause TradeOff on this site
           </h2>
           <p className="mt-0.5 text-xs break-words text-zinc-500">
-            {available
-              ? site.paused
-                ? `Off on ${site.host}. Checkouts go straight through.`
-                : `On for ${site.host}.`
-              : 'TradeOff isn’t active on this page. It runs only on supported stores.'}
+            {site.paused ? `Off on ${site.host}. Checkouts go straight through.` : `On for ${site.host}.`}{' '}
+            {site.builtIn ? 'Built-in store.' : 'Enabled by you.'}
           </p>
         </div>
         <button
           type="button"
           role="switch"
-          aria-checked={Boolean(available && site.paused)}
+          aria-checked={site.paused}
           aria-labelledby="popup-site"
-          disabled={!available || pauseState.pending}
+          disabled={pauseState.pending}
           onClick={() => onChange(!site.paused)}
           className={`relative h-6 w-11 shrink-0 rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${focusRing} ${
-            available && site.paused ? 'bg-amber-500' : 'bg-zinc-700'
+            site.paused ? 'bg-amber-500' : 'bg-zinc-700'
           }`}
         >
           <span
             aria-hidden="true"
             className={`absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white shadow motion-safe:transition-transform ${
-              available && site.paused ? 'translate-x-5' : ''
+              site.paused ? 'translate-x-5' : ''
             }`}
           />
         </button>
@@ -370,6 +404,40 @@ function Site({ site, pauseState, onChange }) {
       <div aria-live="polite">
         {pauseState.failed && <p className="mt-2 text-xs text-rose-300">That didn&apos;t save. Try again.</p>}
       </div>
+    </section>
+  );
+}
+
+/* ---------- sites the user enabled ---------- */
+
+function EnabledSites({ popup }) {
+  const { sites } = popup.data;
+  if (sites.length === 0) return null;
+  return (
+    <section aria-labelledby="popup-sites" className={card}>
+      <h2 id="popup-sites" className={sectionTitle}>
+        Sites you enabled
+      </h2>
+      <ul className="mt-2 divide-y divide-white/5">
+        {sites.map((s) => (
+          <li key={s.host} className="flex items-center justify-between gap-3 py-1.5">
+            <span className="min-w-0 truncate text-sm text-zinc-200">
+              {s.host}
+              {s.paused && <span className="ml-2 text-[11px] text-amber-300">paused</span>}
+            </span>
+            <button
+              type="button"
+              onClick={() => popup.disableSite(s.host)}
+              disabled={popup.siteState.pending}
+              aria-label={`Remove ${s.host}`}
+              className={`shrink-0 rounded-lg px-2 py-1 text-xs text-zinc-400 transition-colors hover:bg-white/5 hover:text-zinc-200 disabled:opacity-50 ${focusRing}`}
+            >
+              Remove
+            </button>
+          </li>
+        ))}
+      </ul>
+      <p className="mt-1 text-[11px] text-zinc-500">Removing a site also gives back Chrome&apos;s access to it.</p>
     </section>
   );
 }

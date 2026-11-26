@@ -34,6 +34,8 @@ before(async () => {
       getContexts: async () => [{ documentUrl: `${ORIGIN}/offscreen.html` }],
       onMessage: { addListener: (fn) => { listener = fn; } },
       onMessageExternal: { addListener: () => {} },
+      onStartup: { addListener: () => {} },
+      onInstalled: { addListener: () => {} },
       // The offscreen document: re-checks the run exactly as offscreen/main.js does.
       sendMessage: async (message) => {
         forwarded.push(message);
@@ -44,7 +46,14 @@ before(async () => {
     },
     offscreen: { createDocument: async () => {} },
     storage: { session: store(), local: store(), onChanged: { addListener: () => {} } },
-    tabs: { onRemoved: { addListener: () => {} }, query: async () => [] },
+    tabs: { onRemoved: { addListener: () => {} }, query: async () => [], sendMessage: async () => {} },
+    // One site the user enabled; a wildcard grant must not count as enabling every site.
+    permissions: {
+      getAll: async () => ({ origins: ['https://shop.example.com/*', 'https://*/*', 'https://www.amazon.com/*'] }),
+      onAdded: { addListener: () => {} },
+      onRemoved: { addListener: () => {} },
+    },
+    scripting: { getRegisteredContentScripts: async () => [], registerContentScripts: async () => {}, unregisterContentScripts: async () => {} },
     management: { getSelf: async () => ({ installType: 'normal' }) },
   };
   const realWarn = console.warn;
@@ -54,8 +63,9 @@ before(async () => {
   globalThis.__restoreWarn = realWarn;
 });
 
-const overlaySender = { id: ID, url: `${ORIGIN}/overlay.html?total=1`, tab: { id: 7 }, frameId: 3 };
-const contentSender = { id: ID, url: 'https://www.amazon.com/gp/cart/view.html', tab: { id: 7 }, frameId: 0 };
+const AMAZON_CART = 'https://www.amazon.com/gp/cart/view.html';
+const overlaySender = { id: ID, url: `${ORIGIN}/overlay.html?total=1`, tab: { id: 7, url: AMAZON_CART }, frameId: 3 };
+const contentSender = { id: ID, url: AMAZON_CART, tab: { id: 7, url: AMAZON_CART }, frameId: 0 };
 const popupSender = { id: ID, url: `${ORIGIN}/popup.html` };
 
 /** Sends through the real listener; resolves with the reply and the warnings it logged. */
@@ -164,12 +174,65 @@ describe('rejections say which check failed', () => {
   });
 
   it('signals from a page TradeOff does not support', async () => {
-    const { reply } = await send({ type: 'tradeoff:signal', signal: 'hidden' }, { ...contentSender, url: 'https://www.amazon.co.uk/cart' });
-    assert.match(reply.error.message, /sender\.url: not a supported store page/);
+    const uk = 'https://www.amazon.co.uk/cart';
+    const { reply } = await send({ type: 'tradeoff:signal', signal: 'hidden' }, { ...contentSender, url: uk, tab: { id: 7, url: uk } });
+    assert.match(reply.error.message, /sender\.tab\.url: the tab is not on a built-in or enabled site/);
   });
 
   it('every handled message gets a reply; others are left alone', async () => {
     const { reply } = await send({ type: 'tradeoff:auth-changed' }, { id: ID, url: `${ORIGIN}/offscreen.html` });
     assert.equal(reply, undefined, 'broadcasts are not answered by the background');
+  });
+});
+
+describe('enabled sites (iteration R)', () => {
+  const shop = 'https://shop.example.com/cart';
+  const other = 'https://evil.example/page';
+  const overlayOn = (url) => ({ ...overlaySender, tab: { id: 9, url } });
+
+  it('serves the overlay on a site the user enabled', async () => {
+    const { reply } = await send({ type: 'tradeoff:context' }, overlayOn(shop));
+    assert.equal(reply.ok, true, JSON.stringify(reply));
+  });
+
+  it('refuses the overlay framed on any other site, even with a wildcard grant', async () => {
+    for (const type of ['tradeoff:context', 'tradeoff:impulse']) {
+      const { reply } = await send({ type }, overlayOn(other));
+      assert.equal(reply.ok, false);
+      assert.match(reply.error.message, /sender\.tab\.url: the tab is not on a built-in or enabled site/);
+    }
+    const run = await send(realRun({}), overlayOn(other));
+    assert.equal(run.reply.ok, false);
+    const noUrl = await send({ type: 'tradeoff:context' }, { ...overlaySender, tab: { id: 9 } });
+    assert.match(noUrl.reply.error.message, /the tab URL is not visible/);
+  });
+
+  it('records impulse signals on an enabled site, keyed by its host', async () => {
+    const sender = { id: ID, url: shop, tab: { id: 11, url: shop }, frameId: 0 };
+    const { reply } = await send({ type: 'tradeoff:signal', signal: 'page', arrival: { ad: true, social: true } }, sender);
+    assert.equal(reply.ok, true, JSON.stringify(reply));
+    const stored = await chrome.storage.session.get('visit:11');
+    assert.equal(stored['visit:11'].storeId, 'shop.example.com');
+  });
+
+  it('forwards pick-total snippets to the offscreen document only from an enabled site', async () => {
+    const candidates = ['Subtotal $249.99', 'Estimated total $268.74'];
+    const ok = await send({ type: 'tradeoff:pick-total', candidates }, { id: ID, url: shop, tab: { id: 11, url: shop } });
+    assert.equal(ok.reply.ok, true);
+    assert.deepEqual(forwarded.at(-1), { type: 'tradeoff:pick-total', candidates, target: 'offscreen' });
+    const no = await send({ type: 'tradeoff:pick-total', candidates }, { id: ID, url: other, tab: { id: 12, url: other } });
+    assert.equal(no.reply.ok, false);
+    const bad = await send({ type: 'tradeoff:pick-total', candidates: ['x'.repeat(161)] }, { id: ID, url: shop, tab: { id: 11, url: shop } });
+    assert.match(bad.reply.error.message, /candidates\[0\]: expected text of 1 to 160 characters/);
+  });
+
+  it('disables only sites that are enabled, and only from the popup', async () => {
+    const notEnabled = await send({ type: 'tradeoff:disable-site', host: 'evil.example' }, popupSender);
+    assert.equal(notEnabled.reply.ok, false);
+    assert.match(notEnabled.reply.error.message, /isn’t enabled/);
+    const fromTab = await send({ type: 'tradeoff:disable-site', host: 'shop.example.com' }, contentSender);
+    assert.match(fromTab.reply.error.message, /sender: expected the popup/);
+    const bad = await send({ type: 'tradeoff:disable-site', host: 'https://shop.example.com/' }, popupSender);
+    assert.match(bad.reply.error.message, /host: expected a host name/);
   });
 });

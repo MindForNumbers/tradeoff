@@ -25,6 +25,14 @@
  * this site" is kept in chrome.storage.local (PAUSED_SITES_KEY); content scripts read it.
  * The site always comes from the active tab (activeTab, granted when the popup opens),
  * never from the message.
+ *
+ * Enabled sites (iteration R): besides the built-in stores (manifest content_scripts), the
+ * user can enable TradeOff on any https site from the popup. The popup asks Chrome for that
+ * one origin (optional_host_permissions); when it's granted, this worker registers the
+ * content script there (chrome.scripting) and starts it in open tabs. The granted
+ * permissions are the list of enabled sites. Messages from the overlay and content scripts
+ * are only served for tabs on a built-in or enabled site, because the overlay page is
+ * web-accessible on every https site.
  */
 import {
   COOLDOWN_WINDOW_MS,
@@ -40,13 +48,16 @@ import {
   MSG_CONTEXT,
   MSG_CREDENTIAL,
   MSG_DECISION,
+  MSG_DISABLE_SITE,
   MSG_IMPULSE,
   MSG_PAUSE_SITE,
+  MSG_PICK_TOTAL,
   MSG_RUN,
   MSG_SET_TONE,
   MSG_SIGNAL,
   MSG_SIGN_IN,
   MSG_SIGN_OUT,
+  MSG_SITE_DISABLED,
   MSG_STATUS,
   MSG_WARM,
   OFFSCREEN_PATH,
@@ -59,7 +70,9 @@ import {
   checkBareRequest,
   checkCredential,
   checkDecisionRecord,
+  checkDisableSite,
   checkPauseRequest,
+  checkPickTotal,
   checkRunPayload,
   checkSignal,
   checkToneRequest,
@@ -68,6 +81,8 @@ import {
   serializeError,
 } from './messages.js';
 import { siteKey } from './engineStatus.js';
+import { enabledSitePageType } from './adapters.js';
+import { canEnableUrl, enabledOriginsFrom, isBuiltInUrl, originFromPattern, originPattern, scriptIdFor } from './sites.js';
 import { findStore } from './stores.js';
 import { VISIT_IDLE_MS, recordCheckout, recordHidden, recordPage, signalsFor } from './visit.js';
 
@@ -204,8 +219,11 @@ const BOSS_CONFIG_TIMEOUT_MS = 1500;
 
 const senderTabId = (sender) => (Number.isInteger(sender.tab?.id) && sender.tab.id >= 0 ? sender.tab.id : null);
 
-/** The store and page type for a content script's page, from its URL (never from the message). */
-function storePage(sender) {
+/**
+ * The store and page type for a content script's page, from its URL (never from the message):
+ * a built-in store, or a site the user enabled (its host is the store id).
+ */
+async function storePage(sender) {
   let url;
   try {
     url = new URL(sender.url);
@@ -213,9 +231,12 @@ function storePage(sender) {
     return null;
   }
   const store = findStore(url);
-  if (!store) return null;
-  const type = store.pageType(url);
-  return { storeId: store.id, pageType: type === 'product' || type === 'checkout' ? type : 'other' };
+  if (store) {
+    const type = store.pageType(url);
+    return { storeId: store.id, pageType: type === 'product' || type === 'checkout' ? type : 'other' };
+  }
+  if (!(await isEnabledOrigin(url.origin))) return null;
+  return { storeId: url.host, pageType: enabledSitePageType(url) };
 }
 
 // Runs one task at a time per key, in arrival order, so a checkout signal is stored
@@ -367,18 +388,138 @@ chrome.tabs?.onRemoved?.addListener((tabId) => {
   chrome.storage.session.remove([visitKey(tabId), assessKey(tabId)]).catch(() => {});
 });
 
+/* ---------- enabled sites ---------- */
+
+let enabledCache = null; // Promise<string[]> of origins; reset when permissions change
+
+/** Sites the user enabled: explicitly granted https origins (not wildcards, not built-in stores). */
+function enabledOrigins() {
+  enabledCache ??= chrome.permissions
+    .getAll()
+    .then(({ origins }) => enabledOriginsFrom(origins))
+    .catch(() => []);
+  return enabledCache;
+}
+
+async function isEnabledOrigin(origin) {
+  return (await enabledOrigins()).includes(origin);
+}
+
+/** True if a tab's page is a built-in store or a site the user enabled. */
+async function siteAllowed(pageUrl) {
+  let url;
+  try {
+    url = new URL(pageUrl);
+  } catch {
+    return false;
+  }
+  if (isBuiltInUrl(url)) return true;
+  return url.protocol === 'https:' && isEnabledOrigin(url.origin);
+}
+
+/** Registers the content script on an enabled site and starts it in that site's open tabs. */
+async function registerSite(origin) {
+  const id = scriptIdFor(new URL(origin).host);
+  const existing = await chrome.scripting.getRegisteredContentScripts({ ids: [id] }).catch(() => []);
+  if (existing.length === 0) {
+    await chrome.scripting.registerContentScripts([
+      { id, matches: [originPattern(origin)], js: ['content.js'], runAt: 'document_idle', persistAcrossSessions: true },
+    ]);
+    console.info(`${LOG} enabled on ${origin}`);
+  }
+  // No reload needed: start it in tabs already open there (it runs once per page).
+  const tabs = await chrome.tabs.query({ url: originPattern(origin) }).catch(() => []);
+  for (const tab of tabs) {
+    chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['content.js'] }).catch(() => {});
+  }
+}
+
+async function unregisterSite(host) {
+  await chrome.scripting.unregisterContentScripts({ ids: [scriptIdFor(host)] }).catch(() => {});
+}
+
+/** Makes the registered scripts match the granted sites (after an update or a browser restart). */
+async function reconcileSites() {
+  enabledCache = null;
+  const origins = await enabledOrigins();
+  const registered = await chrome.scripting.getRegisteredContentScripts().catch(() => []);
+  const wanted = new Set(origins.map((o) => scriptIdFor(new URL(o).host)));
+  for (const script of registered) {
+    if (script.id.startsWith('site-') && !wanted.has(script.id)) await unregisterSite(script.id.slice(5));
+  }
+  for (const origin of origins) await registerSite(origin).catch((err) => console.warn(`${LOG} couldn't enable ${origin}`, err?.message));
+}
+
+chrome.permissions?.onAdded?.addListener(({ origins = [] }) => {
+  enabledCache = null;
+  for (const origin of enabledOriginsFrom(origins)) {
+    registerSite(origin).catch((err) => console.warn(`${LOG} couldn't enable ${origin}`, err?.message));
+  }
+});
+chrome.permissions?.onRemoved?.addListener(({ origins = [] }) => {
+  enabledCache = null;
+  for (const pattern of origins) {
+    const origin = originFromPattern(pattern);
+    if (origin) unregisterSite(new URL(origin).host);
+  }
+});
+chrome.runtime.onStartup?.addListener(() => reconcileSites().catch(() => {}));
+chrome.runtime.onInstalled?.addListener(() => reconcileSites().catch(() => {}));
+
+/** Turns TradeOff off on a site the user enabled (popup "Remove"). */
+async function handleDisableSite({ host }) {
+  const origin = `https://${host}`;
+  if (!(await isEnabledOrigin(origin))) {
+    throw Object.assign(new Error('TradeOff isn’t enabled on that site.'), { name: 'NotEnabled' });
+  }
+  // Tell open tabs first (no permission is needed for that, but finding them is).
+  const tabs = await chrome.tabs.query({ url: originPattern(origin) }).catch(() => []);
+  for (const tab of tabs) chrome.tabs.sendMessage(tab.id, { type: MSG_SITE_DISABLED }).catch(() => {});
+  await unregisterSite(host);
+  await chrome.permissions.remove({ origins: [originPattern(origin)] });
+  enabledCache = null;
+  await serially(PAUSED_SITES_KEY, async () => {
+    const paused = { ...(await getOne('local', PAUSED_SITES_KEY, {})) };
+    delete paused[host];
+    await chrome.storage.local.set({ [PAUSED_SITES_KEY]: paused });
+  });
+  console.info(`${LOG} disabled on ${origin}`);
+  return { host, enabled: false };
+}
+
 /* ---------- toolbar popup ---------- */
 
 const STATUS_TIMEOUT_MS = 6000;
 
-/** The active tab's site: { host, supported, paused }. host is null for chrome:// pages and the like. */
+const NO_SITE = { host: null, origin: null, supported: false, builtIn: false, enabled: false, canEnable: false, paused: false };
+
+/** The active tab's site (see parseStatus). host is null for chrome:// pages and the like. */
 async function activeSite() {
   const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
   const host = siteKey(tab?.url ?? '');
-  if (!host) return { host: null, supported: false, paused: false };
-  const supported = Boolean(findStore(new URL(tab.url)));
+  if (!host) return NO_SITE;
+  const url = new URL(tab.url);
+  const builtIn = isBuiltInUrl(url);
+  const enabled = !builtIn && url.protocol === 'https:' && (await isEnabledOrigin(url.origin));
   const paused = Boolean((await getOne('local', PAUSED_SITES_KEY, {}))[host]);
-  return { host, supported, paused };
+  return {
+    host,
+    origin: url.protocol === 'https:' || url.protocol === 'http:' ? url.origin : null,
+    supported: builtIn || enabled,
+    builtIn,
+    enabled,
+    canEnable: !builtIn && !enabled && canEnableUrl(url),
+    paused,
+  };
+}
+
+/** The enabled sites for the popup's list. */
+async function enabledSiteList() {
+  const paused = await getOne('local', PAUSED_SITES_KEY, {});
+  return (await enabledOrigins()).map((origin) => {
+    const host = new URL(origin).host;
+    return { host, paused: paused[host] === true };
+  });
 }
 
 /** Sign-in, engine, saves and tone from the offscreen document, plus this tab's site. */
@@ -387,8 +528,9 @@ async function handleStatus() {
   const timeout = new Promise((resolve) => {
     timer = setTimeout(() => resolve(null), STATUS_TIMEOUT_MS);
   });
-  const [site, reply] = await Promise.all([
+  const [site, sites, reply] = await Promise.all([
     activeSite(),
+    enabledSiteList(),
     Promise.race([sendToOffscreen({ type: MSG_STATUS }), timeout])
       .catch((err) => {
         console.warn(`${LOG} status: the offscreen document didn't answer`, err?.message ?? err);
@@ -398,10 +540,10 @@ async function handleStatus() {
   ]);
   const rest = reply?.ok ? parseEngineAccountStatus(reply.result) : null;
   if (!rest && reply) console.warn(`${LOG} status: unexpected reply from the offscreen document`, reply?.error);
-  return { site, ...(rest ?? { engine: null, account: null }) };
+  return { site, sites, ...(rest ?? { engine: null, account: null }) };
 }
 
-/** Pauses or resumes TradeOff on the active tab's site (supported stores only). */
+/** Pauses or resumes TradeOff on the active tab's site (built-in or enabled sites only). */
 async function handlePauseSite({ paused }) {
   const site = await activeSite();
   if (!site.host || !site.supported) {
@@ -429,6 +571,9 @@ export function describeSender(sender) {
   return 'an unknown context';
 }
 
+/** Marks an action as allowed only for tabs on a built-in or enabled site (checked in the listener). */
+const onSite = (action) => ({ ...action, site: true });
+
 const wrongSender = (expected, sender) => ({
   reject: { field: 'sender', reason: `expected ${expected}, got ${describeSender(sender)}` },
 });
@@ -444,18 +589,30 @@ const orReject = (result, onPass) => (result.ok ? onPass(result.value) : { rejec
 const ROUTES = {
   [MSG_WARM]: (message, sender) =>
     fromContentScript(sender)
-      ? { forward: { type: MSG_WARM, meta: { from: pageHost(sender) } } }
+      ? onSite({ forward: { type: MSG_WARM, meta: { from: pageHost(sender) } } })
       : wrongSender('a content script', sender),
   [MSG_RUN]: (message, sender) =>
     fromOverlay(sender)
-      ? orReject(checkRunPayload(message.payload), (payload) => ({ forward: { type: MSG_RUN, payload } }))
+      ? orReject(checkRunPayload(message.payload), (payload) => onSite({ forward: { type: MSG_RUN, payload } }))
       : wrongSender('the overlay', sender),
   [MSG_CONTEXT]: (message, sender) =>
-    fromOverlay(sender) ? { forward: { type: MSG_CONTEXT } } : wrongSender('the overlay', sender),
-  [MSG_SIGN_OUT]: (message, sender) =>
-    fromOverlay(sender) || fromPopup(sender) ? { forward: { type: MSG_SIGN_OUT } } : wrongSender('the overlay or popup', sender),
-  [MSG_SIGN_IN]: (message, sender) =>
-    fromOverlay(sender) || fromPopup(sender) ? { handle: openSignInWindow } : wrongSender('the overlay or popup', sender),
+    fromOverlay(sender) ? onSite({ forward: { type: MSG_CONTEXT } }) : wrongSender('the overlay', sender),
+  [MSG_SIGN_OUT]: (message, sender) => {
+    if (fromPopup(sender)) return { forward: { type: MSG_SIGN_OUT } };
+    return fromOverlay(sender) ? onSite({ forward: { type: MSG_SIGN_OUT } }) : wrongSender('the overlay or popup', sender);
+  },
+  [MSG_SIGN_IN]: (message, sender) => {
+    if (fromPopup(sender)) return { handle: openSignInWindow };
+    return fromOverlay(sender) ? onSite({ handle: openSignInWindow }) : wrongSender('the overlay or popup', sender);
+  },
+  [MSG_DISABLE_SITE]: (message, sender) =>
+    fromPopup(sender)
+      ? orReject(checkDisableSite(message), (request) => ({ handle: () => handleDisableSite(request) }))
+      : wrongSender('the popup', sender),
+  [MSG_PICK_TOTAL]: (message, sender) =>
+    fromContentScript(sender)
+      ? orReject(checkPickTotal(message), (request) => onSite({ forward: { type: MSG_PICK_TOTAL, ...request } }))
+      : wrongSender('a content script', sender),
   [MSG_STATUS]: (message, sender) =>
     fromPopup(sender)
       ? orReject(checkBareRequest(message, MSG_STATUS), () => ({ handle: handleStatus }))
@@ -470,20 +627,28 @@ const ROUTES = {
       : wrongSender('the popup', sender),
   [MSG_DECISION]: (message, sender) =>
     fromOverlay(sender)
-      ? orReject(checkDecisionRecord(message.payload), (payload) => ({ forward: { type: MSG_DECISION, payload } }))
+      ? orReject(checkDecisionRecord(message.payload), (payload) => onSite({ forward: { type: MSG_DECISION, payload } }))
       : wrongSender('the overlay', sender),
   [MSG_SIGNAL]: (message, sender) => {
     if (!fromContentScript(sender)) return wrongSender('a content script', sender);
     const tabId = senderTabId(sender);
     if (tabId === null) return { reject: { field: 'sender.tab', reason: 'no tab id' } };
-    const page = storePage(sender);
-    if (!page) return { reject: { field: 'sender.url', reason: 'not a supported store page' } };
-    return orReject(checkSignal(message), (signal) => ({ handle: () => handleSignal(tabId, page, signal) }));
+    return orReject(checkSignal(message), (signal) =>
+      onSite({
+        handle: async () => {
+          const page = await storePage(sender);
+          if (!page) throw Object.assign(new Error('sender.url: not a supported store page'), { name: 'InvalidMessage' });
+          return handleSignal(tabId, page, signal);
+        },
+      })
+    );
   },
   [MSG_IMPULSE]: (message, sender) => {
     if (!fromOverlay(sender)) return wrongSender('the overlay', sender);
     const tabId = senderTabId(sender);
-    return tabId !== null ? { handle: () => handleImpulse(tabId) } : { reject: { field: 'sender.tab', reason: 'no tab id' } };
+    return tabId !== null
+      ? onSite({ handle: () => handleImpulse(tabId) })
+      : { reject: { field: 'sender.tab', reason: 'no tab id' } };
   },
 };
 
@@ -496,6 +661,18 @@ export function routeMessage(message, sender) {
   } catch (err) {
     return { reject: { field: 'check', reason: `a check threw ${String(err?.name ?? 'Error').slice(0, 60)}` } };
   }
+}
+
+/**
+ * The overlay page can be framed on any https site (web_accessible_resources), so its
+ * messages, and content scripts', are served only for tabs on a built-in or enabled site.
+ * Returns null if allowed, else the rejection reply.
+ */
+async function checkSite(sender, type) {
+  if (await siteAllowed(sender.tab?.url ?? '')) return null;
+  const reason = sender.tab?.url ? 'the tab is not on a built-in or enabled site' : 'the tab URL is not visible';
+  console.warn(`${LOG} rejected ${type} (sender.tab.url: ${reason})`);
+  return { ok: false, error: { name: 'InvalidMessage', message: `Rejected ${type} (sender.tab.url: ${reason})` } };
 }
 
 function reply(sendResponse, work, type) {
@@ -524,9 +701,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return false;
   }
 
-  const work = action.handle
-    ? Promise.resolve().then(action.handle).then((result) => ({ ok: true, result }))
-    : sendToOffscreen(action.forward);
+  const run = () =>
+    action.handle
+      ? Promise.resolve().then(action.handle).then((result) => ({ ok: true, result }))
+      : sendToOffscreen(action.forward);
+  const work = action.site ? checkSite(sender, message.type).then((rejection) => rejection ?? run()) : run();
   return reply(sendResponse, work, message.type);
 });
 
