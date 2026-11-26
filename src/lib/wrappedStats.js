@@ -108,10 +108,12 @@ function topOf(scores, order) {
 
 /**
  * The stats for this week or this month:
- *   { period, range, decisions, enough, saved: { count, amount }, outcomes: { bought, continued,
- *     didntBuy }, topStores: [{ store, count, amount }], intents: { counts, tagged, top },
+ *   { period, range, decisions, enough, saved: { count, amount }, outcomes: { bought, confirmed,
+ *     legacyBought, continued, didntBuy }, topStores: [{ store, count, amount }], intents: { counts, tagged, top },
  *     risk: { band, day }, impulse: { counts, rated, average }, routes: { onDevice, cloud,
  *     onDeviceShare }, streak }
+ * Bought counts confirmed orders and old 'bought' records (before R2); only confirmed: true
+ * decisions are "order confirmed".
  * Riskiest hour band and day: where "Ignore & Buy" decisions and high impulse levels clustered
  * (each counts one point). Average impulse level: the mean of low = 1, medium = 2, high = 3,
  * as a label. On-device share: of the decisions an AI answered for (on-device or cloud).
@@ -124,7 +126,8 @@ export function computeStats(records, { period = 'week', now = new Date() } = {}
 
   let savedCents = 0;
   let savedCount = 0;
-  const outcomes = { bought: 0, continued: 0, didntBuy: 0 };
+  // bought = confirmed (order confirmation seen) + legacy (records from before R2 that say 'bought')
+  const outcomes = { bought: 0, confirmed: 0, legacyBought: 0, continued: 0, didntBuy: 0 };
   const stores = new Map();
   const intentCounts = Object.fromEntries(INTENTS.map((k) => [k, 0]));
   const bandScores = {};
@@ -138,7 +141,11 @@ export function computeStats(records, { period = 'week', now = new Date() } = {}
       savedCount += 1;
     } else {
       const status = decisionStatus(r, now.getTime());
-      if (status === 'bought') outcomes.bought += 1;
+      if (status === 'bought') {
+        outcomes.bought += 1;
+        if (r.decision === 'continued' && r.confirmed === true) outcomes.confirmed += 1;
+        else outcomes.legacyBought += 1;
+      }
       else if (status === 'didnt-buy') outcomes.didntBuy += 1;
       else outcomes.continued += 1;
     }

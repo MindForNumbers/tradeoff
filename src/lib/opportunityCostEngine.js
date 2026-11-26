@@ -11,6 +11,8 @@ import {
   import { computeFacts, fallbackMessage, money, sanitizeLabel, sanitizeText } from './opportunityMath';
   import { buildUrgencyPrompt, parseUrgencyAnswer } from './urgencyReview';
   import { buildWrappedPrompt, cleanSummary, cloudVariables, fallbackSummary, validateSummary } from './wrappedSummary';
+  import { buildCoachPrompt, cleanReason, coachCloudVariables, validateCoachReason } from './coach';
+  import { acceptRephrasing, buildRephrasePrompt } from './devilsAdvocate';
 
   // Re-exported so existing imports from this module keep working.
   export { computeFacts };
@@ -328,6 +330,74 @@ import {
       return done({ route: 'code', aiRoute: 'cloud', text: fallbackSummary(stats), validated: false, sentToCloud, templateId, reason: `The cloud text had ${check.reason}.` });
     } catch (err) {
       return done({ route: 'code', aiRoute: 'cloud', text: fallbackSummary(stats), validated: false, sentToCloud, templateId, reason: friendlyCloudError(err, templateId) });
+    }
+  }
+
+  /* ---------- Coach reasons and the devil's advocate line (iteration I4b) ---------- */
+
+  const COACH_ON_DEVICE_TIMEOUT_MS = 8_000;
+  const REPHRASE_TIMEOUT_MS = 3_000;
+
+  /** True when Gemini Nano can take a prompt right now (no preload or generation running). */
+  async function nanoFree(config) {
+    return config.onDeviceEnabled && !preloadInProgress && onDeviceGenerationsInFlight === 0 && (await getOnDeviceStatus()) === 'available';
+  }
+
+  /**
+   * The reason sentence for one Coach suggestion (coach.js). The rule itself was chosen in code;
+   * this only phrases why. Gemini Nano first (full facts, store name included), then the cloud
+   * template (Remote Config coach_template_id) with coachCloudVariables() only: counts and labels.
+   * A sentence that mentions any other number is replaced by the one built in code.
+   * Never throws: { route: 'on-device' | 'cloud' | 'code', text, validated, sentToCloud, reason }.
+   */
+  export async function runCoachReason(suggestion) {
+    const done = (f) => ({ sentToCloud: null, reason: null, ...f });
+    const config = await getEngineConfig();
+    let reason;
+    if (await nanoFree(config)) {
+      try {
+        await withTimeout(warmUpOnDevice(), ON_DEVICE_SETUP_TIMEOUT_MS, 'Gemini Nano setup');
+        const result = await withTimeout(generateOnDevice(buildCoachPrompt(suggestion)), COACH_ON_DEVICE_TIMEOUT_MS, 'Gemini Nano');
+        onDeviceWarm = true;
+        const text = cleanReason(result.response.text());
+        const check = validateCoachReason(text, suggestion, { onDevice: true });
+        if (check.ok) return done({ route: 'on-device', text, validated: true });
+        return done({ route: 'code', text: suggestion.reason, validated: false, reason: `Gemini Nano's sentence had ${check.reason}.` });
+      } catch (err) {
+        reason = isTimeout(err) ? 'Gemini Nano was too slow.' : `Gemini Nano failed (${err?.message ?? 'unknown error'}).`;
+      }
+    } else {
+      reason = 'Gemini Nano isn’t available.';
+    }
+    const sentToCloud = coachCloudVariables(suggestion);
+    if (!cloudAvailable) return done({ route: 'code', text: suggestion.reason, validated: false, reason: `${reason} No cloud route on this site.` });
+    try {
+      const model = getTemplateGenerativeModel(ai);
+      const result = await withTimeout(model.generateContent({ templateId: config.coachTemplateId, templateVariables: sentToCloud }), CLOUD_TIMEOUT_MS, 'The cloud model');
+      const text = cleanReason(result.response.text());
+      const check = validateCoachReason(text, suggestion);
+      if (check.ok) return done({ route: 'cloud', text, validated: true, sentToCloud, reason });
+      return done({ route: 'code', text: suggestion.reason, validated: false, sentToCloud, reason: `The cloud sentence had ${check.reason}.` });
+    } catch (err) {
+      return done({ route: 'code', text: suggestion.reason, validated: false, sentToCloud, reason: friendlyCloudError(err, config.coachTemplateId) });
+    }
+  }
+
+  /**
+   * The devil's advocate line (devilsAdvocate.js): Gemini Nano may rephrase the code's sentence,
+   * ON THIS DEVICE ONLY. There is no cloud route here: without Nano (or if its sentence drops a
+   * number or a name) the code's sentence is used. Never throws: { text, source }.
+   */
+  export async function rephraseOnDevice(fact) {
+    try {
+      const config = await getEngineConfig();
+      if (!(await nanoFree(config))) return { text: fact.text, source: 'code' };
+      const result = await withTimeout(generateOnDevice(buildRephrasePrompt(fact)), REPHRASE_TIMEOUT_MS, 'Gemini Nano');
+      onDeviceWarm = true;
+      const text = acceptRephrasing(result.response.text(), fact);
+      return { text, source: text === fact.text ? 'code' : 'on-device' };
+    } catch {
+      return { text: fact.text, source: 'code' };
     }
   }
 

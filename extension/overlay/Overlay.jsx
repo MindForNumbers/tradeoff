@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { computeFacts, fallbackMessage, money } from '../../src/lib/opportunityMath.js';
 import { INTENTS, INTENT_LABELS } from '../../src/lib/wrappedStats.js';
 import { NANO_HELP_URL, cloudReason } from '../src/engineStatus.js';
-import { DASHBOARD_URL, MSG_CLOSE, MSG_DECISION, MSG_READY } from '../src/messages.js';
+import { DASHBOARD_URL, MSG_CLOSE, MSG_DECISION, MSG_DEVILS_ADVOCATE, MSG_READY, parseDevilsAdvocateReply } from '../src/messages.js';
 import Logo from '../ui/Logo.jsx';
 import { readOverlayInputs } from './inputs.js';
 import { recordDecision } from './recordDecision.js';
@@ -238,6 +238,8 @@ function Decide({ primaryRef, user, goal, onSelectGoal, facts, engine, impulse, 
         <BuyButton impulse={impulse} secondsLeft={secondsLeft} locked={buyLocked} onBuy={onBuy} />
       </div>
       <Cooldown impulse={impulse} secondsLeft={secondsLeft} />
+      <AppliedRules impulse={impulse} />
+      {user.status === 'ready' && <DevilsAdvocate />}
 
       {user.status === 'signed-out' && (
         <p className="mt-4 text-center text-xs text-zinc-500">Sign in to track what you save.</p>
@@ -484,6 +486,55 @@ function Cooldown({ impulse, secondsLeft }) {
         </p>
       )}
     </>
+  );
+}
+
+/* ---------- Coach rules and the devil's advocate line (I4b) ---------- */
+
+/** The user's Coach rules that added to this cooldown: "Your late-night pause: +30 s". */
+function AppliedRules({ impulse }) {
+  const rules = impulse.status === 'ready' ? impulse.assessment.rules : [];
+  if (!rules.length) return null;
+  return (
+    <ul aria-label="Your rules" className="mt-2 flex flex-wrap justify-center gap-1.5">
+      {rules.map((r) => (
+        <li key={r.name} className="rounded-full border border-white/10 bg-white/5 px-2.5 py-0.5 text-xs text-zinc-300">
+          {r.name}: <span className="tabular-nums">+{r.seconds} s</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+const DEVILS_ADVOCATE_TIMEOUT_MS = 6000;
+
+/**
+ * One line from recent decisions ("This is your 3rd checkout at allbirds.com this week"), built in
+ * code in the offscreen document; Gemini Nano may rephrase it there, on this device only. Shown
+ * below the buttons, so nothing above them moves when it arrives. Nothing relevant: no line.
+ */
+function DevilsAdvocate() {
+  const [line, setLine] = useState(null);
+  useEffect(() => {
+    let cancelled = false;
+    const timeout = new Promise((resolve) => setTimeout(() => resolve(null), DEVILS_ADVOCATE_TIMEOUT_MS));
+    Promise.race([chrome.runtime.sendMessage({ type: MSG_DEVILS_ADVOCATE }).catch(() => null), timeout]).then((reply) => {
+      const result = reply?.ok ? parseDevilsAdvocateReply(reply.result) : null;
+      if (!cancelled && result?.text) setLine(result.text);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  if (!line) return null;
+  return (
+    <p className="mt-3 flex items-start justify-center gap-1.5 text-center text-xs text-zinc-400 motion-safe:animate-dialog-in">
+      <svg viewBox="0 0 16 16" className="mt-0.5 h-3.5 w-3.5 shrink-0 text-zinc-500" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+        <circle cx="8" cy="8" r="6" />
+        <path d="M8 7.5v3.5M8 5h.01" strokeLinecap="round" />
+      </svg>
+      <span>{line}</span>
+    </p>
   );
 }
 

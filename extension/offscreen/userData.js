@@ -32,6 +32,7 @@ import {
 import { app } from '../../src/lib/firebaseCore.js';
 import { DEFAULT_MONTHLY_SAVINGS, sanitizeText } from '../../src/lib/opportunityMath.js';
 import { computeStreak, normalizeDecision } from '../../src/lib/wrappedStats.js';
+import { parseRules } from '../../src/lib/coachRules.js';
 import { TONES } from '../src/messages.js';
 import { pickDecisionToConfirm } from '../src/confirmations.js';
 import { writeWithOneRetry } from './retry.js';
@@ -126,23 +127,62 @@ export async function loadContext() {
 /* ---------- tone (users/{uid}.tone, set in the popup) ---------- */
 
 let userTone = null; // 'gentle' | 'direct' | 'tough', or null for the Remote Config default
+let userRules = []; // the Coach rules (users/{uid}.rules), validated by parseRules
 let stopToneWatch = null;
 
-// Keep the signed-in user's tone current, so a run never waits for a Firestore read.
+// Keep the signed-in user's tone and Coach rules current, so a run or a checkout never waits
+// for a Firestore read.
 onAuthStateChanged(auth, (user) => {
   stopToneWatch?.();
   stopToneWatch = null;
   userTone = null;
+  userRules = [];
   if (!user) return;
   stopToneWatch = onSnapshot(
     doc(db, 'users', user.uid),
     (snap) => {
       const tone = snap.exists() ? snap.get('tone') : null;
       userTone = TONES.includes(tone) ? tone : null;
+      userRules = parseRules(snap.exists() ? snap.get('rules') : undefined);
     },
-    (err) => console.info(`${LOG} couldn't watch the tone setting (${err?.code ?? err?.message})`)
+    (err) => console.info(`${LOG} couldn't watch the user settings (${err?.code ?? err?.message})`)
   );
 });
+
+/** The signed-in user's Coach rules (already validated), or [] when signed out. */
+export function getUserRules() {
+  return auth.currentUser ? userRules : [];
+}
+
+/**
+ * Today's confirmed purchases in dollars (the daily cap rule): "Ignore & Buy" decisions made
+ * today that an order confirmation page confirmed. Read only. Null when signed out.
+ */
+export async function loadTodayConfirmedTotal() {
+  await authReady;
+  const user = auth.currentUser;
+  if (!user) return null;
+  const start = new Date();
+  start.setHours(0, 0, 0, 0);
+  const snap = await getDocs(query(collection(db, 'users', user.uid, 'intercepts'), where('createdAt', '>=', Timestamp.fromDate(start))));
+  let cents = 0;
+  for (const d of snap.docs) {
+    if (d.get('decision') === 'continued' && d.get('confirmed') === true && isAmount(d.get('amount'))) cents += Math.round(d.get('amount') * 100);
+  }
+  return cents / 100;
+}
+
+/** The newest decisions as normalizeDecision() records (the devil's advocate line). Read only. */
+export async function loadRecentDecisions(max = 60) {
+  await authReady;
+  const user = auth.currentUser;
+  if (!user) return null;
+  const snap = await getDocs(query(collection(db, 'users', user.uid, 'intercepts'), orderBy('createdAt', 'desc'), limit(max)));
+  return snap.docs.map((d) => {
+    const data = d.data({ serverTimestamps: 'estimate' });
+    return normalizeDecision({ ...data, createdAt: data.createdAt?.toDate?.() ?? null });
+  });
+}
 
 /** The signed-in user's tone, or null (use the Remote Config default). */
 export function getUserTone() {

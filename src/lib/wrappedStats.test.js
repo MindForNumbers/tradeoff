@@ -35,8 +35,8 @@ describe('stats for a week', () => {
     assert.equal(stats.enough, true);
   });
 
-  it('bought (confirmed, or old "bought") vs continued (waiting) vs didn’t buy', () => {
-    assert.deepEqual(stats.outcomes, { bought: 2, continued: 1, didntBuy: 2 });
+  it('bought (confirmed, or old "bought") vs continued (waiting) vs didn’t buy; only confirmed: true is "order confirmed"', () => {
+    assert.deepEqual(stats.outcomes, { bought: 2, confirmed: 1, legacyBought: 1, continued: 1, didntBuy: 2 });
   });
 
   it('top stores by number of decisions, then amount', () => {

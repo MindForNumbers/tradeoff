@@ -10,6 +10,7 @@ import { DEFAULT_MONTHLY_SAVINGS } from '../lib/opportunityMath';
 import { saveMonthlySavings, subscribeToSettings } from '../lib/userSettings';
 import EngineLab from './EngineLab';
 import WrappedCard, { StreakChip } from './WrappedCard';
+import CoachCard from './CoachCard';
 
 /* ---------- helpers ---------- */
 
@@ -207,7 +208,7 @@ function DashboardView({ user }) {
   const [goals, setGoals] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [settings, setSettings] = useState({ loading: true, monthlySavings: null });
+  const [settings, setSettings] = useState({ loading: true, monthlySavings: null, rules: [] });
   const [savings, setSavings] = useState({ loading: true, total: 0, count: 0 });
   const [recent, setRecent] = useState({ loading: true, items: [] });
   const [continued, setContinued] = useState({ loading: true, items: [] });
@@ -335,6 +336,10 @@ function DashboardView({ user }) {
 
         <div className="mt-6">
           <WrappedCard uid={user.uid} history={history} now={now} />
+        </div>
+
+        <div className="mt-6">
+          <CoachCard uid={user.uid} history={history} rules={settings.rules ?? []} rulesLoading={settings.loading} now={now} />
         </div>
 
         <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-5">

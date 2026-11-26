@@ -145,3 +145,39 @@ describe('safety: urgency and the goal preview never reach the cloud or Firestor
     assert.match(route, /urgency messages described on this device: \$\{result\.reason\}/);
   });
 });
+
+describe('safety (I4b): the devil’s advocate line stays on the device; rules only add friction', () => {
+  const engine = readFileSync(new URL('../../src/lib/opportunityCostEngine.js', import.meta.url), 'utf8');
+  const offscreen = readFileSync(new URL('../offscreen/main.js', import.meta.url), 'utf8');
+  const overlay = readFileSync(new URL('../overlay/Overlay.jsx', import.meta.url), 'utf8');
+  const background = readFileSync(new URL('./background.js', import.meta.url), 'utf8');
+  const fn = (code, start) => {
+    const from = code.indexOf(start);
+    assert.ok(from >= 0, start);
+    let depth = 0;
+    for (let i = code.indexOf('{', from); i < code.length; i += 1) {
+      if (code[i] === '{') depth += 1;
+      else if (code[i] === '}' && --depth === 0) return code.slice(from, i + 1);
+    }
+    return code.slice(from);
+  };
+
+  it('the rephrasing has no cloud route', () => {
+    const body = fn(engine, 'export async function rephraseOnDevice(');
+    assert.match(body, /generateOnDevice\(buildRephrasePrompt\(fact\)\)/);
+    assert.ok(!/getTemplateGenerativeModel|runInCloud|templateId|fetch\(/.test(body));
+  });
+
+  it('the offscreen handlers only read; the overlay sends no fields (the store comes from the tab)', () => {
+    for (const name of ['async function rules(', 'async function devilsAdvocate(']) {
+      assert.ok(!/setDoc|addDoc|updateDoc|deleteDoc|writeBatch|recordDecision/.test(fn(offscreen, name)), name);
+    }
+    assert.match(overlay, /chrome\.runtime\.sendMessage\(\{ type: MSG_DEVILS_ADVOCATE \}\)/);
+  });
+
+  it('Boss Mechanics: rules go through applyRules (which only adds) on top of the score’s cooldown', () => {
+    assert.match(background, /applyRules\(cooldownSeconds\(level, config\), matched\)/);
+    const apply = fn(readFileSync(new URL('../../src/lib/coachRules.js', import.meta.url), 'utf8'), 'export function applyRules(');
+    assert.ok(!/seconds\s*-=|seconds = Math\.min\(seconds,|seconds = 0/.test(apply), 'never lowers the cooldown');
+  });
+});

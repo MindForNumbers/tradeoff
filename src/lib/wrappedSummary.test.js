@@ -33,6 +33,15 @@ describe('what the cloud template gets: totals, counts and labels only', () => {
     });
   });
 
+  it('"Bought (order confirmed)" counts confirmed orders only; old "bought" records are separate, on the device only', () => {
+    const withLegacy = computeStats([...records, { decision: 'bought', amount: 12, store: 'old.example.com', createdAt: at(24, 9) }], { period: 'week', now: NOW });
+    assert.equal(withLegacy.outcomes.bought, 2);
+    assert.equal(cloudVariables(withLegacy).boughtCount, '1');
+    const prompt = buildWrappedPrompt(withLegacy);
+    assert.match(prompt, /- Bought \(order confirmed\): 1\n- Bought \(recorded before order confirmations existed\): 1\n/);
+    assert.doesNotMatch(buildWrappedPrompt(stats), /recorded before order confirmations/);
+  });
+
   it('no item names, store names, dates or days', () => {
     const sent = JSON.stringify(cloudVariables(stats));
     for (const secret of ['Tree Runner', 'Socks', 'Earbuds', 'allbirds', 'amazon', 'Monday', 'Tuesday', '2026', '23:00']) {
@@ -58,11 +67,12 @@ describe('the on-device prompt matches the cloud template’s wording (docs/prom
       'Purchases snoozed instead of bought: 2 ($289.99)',
       "Share of TradeOff's checks done privately on their device: 75%",
       'and never mention any time period or duration.',
+      "Don't describe a count of 1 or 2 as frequent or often.",
       "Sentence 3: one small, encouraging suggestion the person can act on, such as snoozing a purchase they're unsure about or checking their goal before buying.",
     ]) {
       assert.ok(prompt.includes(line), line);
     }
-    for (const line of ['Purchases snoozed instead of bought:', "Share of TradeOff's checks done privately on their device:", 'and never mention any time period or duration.', "one small, encouraging suggestion the person can act on, such as snoozing a purchase they're unsure about or checking their goal before buying."]) {
+    for (const line of ['Purchases snoozed instead of bought:', "Share of TradeOff's checks done privately on their device:", 'and never mention any time period or duration.', "Don't describe a count of 1 or 2 as frequent or often.", "one small, encouraging suggestion the person can act on, such as snoozing a purchase they're unsure about or checking their goal before buying."]) {
       assert.ok(doc.includes(line), `doc: ${line}`);
     }
     assert.doesNotMatch(prompt, /Saved for 24 hours|Reality checks written|no hours, days or dates/);

@@ -18,14 +18,20 @@
  *   tradeoff:goal-preview -> the hover goal bar's selected goal and monthly savings (read only;
  *                           reuses the last loaded context for a few minutes, so hovering
  *                           doesn't read Firestore again and again)
+ *   tradeoff:rules       -> the Coach rules (kept current by a watcher) and, if a daily cap is on,
+ *                           today's confirmed purchases; read only
+ *   tradeoff:devils-advocate -> one line from recent decisions, rephrased by Gemini Nano on this
+ *                           device only (never the cloud)
  *   tradeoff:describe-urgency -> Gemini Nano confirms and describes urgency snippets (on this
  *                           device only; never the cloud, nothing written anywhere)
  * After a sign-in or sign-out it broadcasts tradeoff:auth-changed so an open overlay reloads.
  *
  * View the logs at chrome://extensions → TradeOff → Inspect views: offscreen.html
  */
+import { devilsAdvocateFact } from '../../src/lib/devilsAdvocate.js';
 import {
   describeUrgencyOnDevice,
+  rephraseOnDevice,
   getOnDeviceState,
   getOnDeviceStatus,
   pickTotalOnDevice,
@@ -42,7 +48,9 @@ import {
   MSG_CREDENTIAL,
   MSG_DECISION,
   MSG_DESCRIBE_URGENCY,
+  MSG_DEVILS_ADVOCATE,
   MSG_GOAL_PREVIEW,
+  MSG_RULES,
   MSG_PICK_TOTAL,
   MSG_RUN,
   MSG_SET_TONE,
@@ -54,6 +62,7 @@ import {
   checkCredential,
   checkDecisionRecord,
   checkDescribeUrgency,
+  checkDevilsAdvocateForward,
   checkGoalPreviewForward,
   checkPickTotal,
   checkRunPayload,
@@ -63,7 +72,10 @@ import {
 } from '../src/messages.js';
 import {
   confirmDecision,
+  getUserRules,
   getUserTone,
+  loadRecentDecisions,
+  loadTodayConfirmedTotal,
   loadAccountStatus,
   loadContext,
   onAuthChange,
@@ -177,6 +189,28 @@ async function goalPreview({ selectedGoalId }) {
   };
 }
 
+/* ---------- Coach rules and the devil's advocate line (I4b) ---------- */
+
+const RULES_READ_TIMEOUT_MS = 1500;
+const timeoutAfter = (ms) => new Promise((resolve) => setTimeout(() => resolve(null), ms));
+
+/** The rules for Boss Mechanics; today's confirmed total only when a daily cap is switched on. */
+async function rules() {
+  const list = getUserRules();
+  const needsTotal = list.some((r) => r.type === 'daily_cap' && r.enabled);
+  const todayConfirmedTotal = needsTotal ? await Promise.race([loadTodayConfirmedTotal().catch(() => null), timeoutAfter(RULES_READ_TIMEOUT_MS)]) : null;
+  return { rules: list, todayConfirmedTotal };
+}
+
+/** One line from recent decisions; facts from code, Gemini Nano may only rephrase (on this device). */
+async function devilsAdvocate({ store }) {
+  const records = await Promise.race([loadRecentDecisions().catch(() => null), timeoutAfter(2500)]);
+  if (!records) return { text: null, source: null };
+  const fact = devilsAdvocateFact(records, { store, now: new Date() });
+  if (!fact) return { text: null, source: null };
+  return rephraseOnDevice(fact);
+}
+
 /* ---------- sign-in ---------- */
 
 onAuthChange((user) => {
@@ -225,6 +259,15 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     const request = checked(checkGoalPreviewForward(message), message.type, sendResponse);
     if (!request) return false;
     work = goalPreview(request);
+  } else if (message.type === MSG_RULES) {
+    work = rules(); // takes no fields; only the background can send it
+  } else if (message.type === MSG_DEVILS_ADVOCATE) {
+    const request = checked(checkDevilsAdvocateForward(message), message.type, sendResponse);
+    if (!request) return false;
+    work = devilsAdvocate(request).then((result) => {
+      console.info(`${LOG} devil's advocate line: ${result.text ? result.source : 'nothing relevant'}`); // the text stays unlogged
+      return result;
+    });
   } else if (message.type === MSG_DESCRIBE_URGENCY) {
     const request = checked(checkDescribeUrgency(message), message.type, sendResponse);
     if (!request) return false;

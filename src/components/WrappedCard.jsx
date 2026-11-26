@@ -140,7 +140,11 @@ function WrappedBody({ uid, stats }) {
       </div>
 
       <dl className="mt-6 grid grid-cols-3 gap-2">
-        <Tile label="Bought" note="order confirmed" value={stats.outcomes.bought} />
+        <Tile
+          label="Bought"
+          note={stats.outcomes.legacyBought === 0 ? 'order confirmed' : `${stats.outcomes.confirmed} with order confirmed`}
+          value={stats.outcomes.bought}
+        />
         <Tile label="Continued" note="waiting for an order" value={stats.outcomes.continued} />
         <Tile label="Didn’t buy" note="changed your mind" value={stats.outcomes.didntBuy} accent />
       </dl>

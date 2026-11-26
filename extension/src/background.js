@@ -34,6 +34,7 @@
  * are only served for tabs on a built-in or enabled site, because the overlay page is
  * web-accessible on every https site.
  */
+import { applyRules, matchRules } from '../../src/lib/coachRules.js';
 import {
   COOLDOWN_WINDOW_MS,
   WAITED_WINDOW_MS,
@@ -50,7 +51,9 @@ import {
   MSG_CONFIRM_DECISION,
   MSG_DECISION,
   MSG_DESCRIBE_URGENCY,
+  MSG_DEVILS_ADVOCATE,
   MSG_GOAL_PREVIEW,
+  MSG_RULES,
   MSG_ORDER_CONFIRMED,
   MSG_DISABLE_SITE,
   MSG_IMPULSE,
@@ -76,6 +79,8 @@ import {
   checkCredential,
   checkDecisionRecord,
   checkDescribeUrgency,
+  checkDevilsAdvocateForward,
+  parseRulesReply,
   checkOrderConfirmed,
   checkDisableSite,
   checkPauseRequest,
@@ -349,6 +354,25 @@ async function loadBossConfig() {
   }
 }
 
+/**
+ * The user's Coach rules (I4b) from the offscreen document, kept current there by a watcher.
+ * Slow or failing: no rules (they only ever add friction, so leaving them out never blocks).
+ */
+async function loadRules() {
+  let timer;
+  const timeout = new Promise((resolve) => {
+    timer = setTimeout(() => resolve(null), BOSS_CONFIG_TIMEOUT_MS);
+  });
+  try {
+    const reply = await Promise.race([sendToOffscreen({ type: MSG_RULES }), timeout]);
+    return (reply?.ok ? parseRulesReply(reply.result) : null) ?? { rules: [], todayConfirmedTotal: null };
+  } catch {
+    return { rules: [], todayConfirmedTotal: null };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 // Unpacked (development) installs also get the full signal breakdown, for the console.
 let devInstall = null;
 function isDevelopmentInstall() {
@@ -364,7 +388,7 @@ function isDevelopmentInstall() {
  * The first answer for a tab and checkout is stored, so refreshing the page or
  * reopening the overlay returns the same cooldown end time instead of a new one.
  */
-async function handleImpulse(tabId) {
+async function handleImpulse(tabId, tabUrl = '') {
   const dev = await isDevelopmentInstall();
   return serially(tabId, async () => {
     const now = Date.now();
@@ -375,18 +399,27 @@ async function handleImpulse(tabId) {
     const reused = Boolean(assessment && now - assessment.assessedAt < ASSESSMENT_TTL_MS && assessment.assessedAt <= now);
 
     if (!reused) {
-      const config = await loadBossConfig();
+      const [config, coach] = await Promise.all([loadBossConfig(), loadRules()]);
       const savedAt = checkoutKey ? await savedAtFor(checkoutKey, now) : null;
       const signals = signalsFor(visit, { now, localHour: new Date(now).getHours(), savedAt });
       const { score, reasons, breakdown } = computeImpulseScore(signals);
       const level = impulseLevel(score, config);
-      const seconds = cooldownSeconds(level, config);
+      // Coach rules add to the Boss Mechanics cooldown (never lower it; Save is never locked).
+      let store = '';
+      try {
+        store = storeNameFor(new URL(tabUrl)) ?? '';
+      } catch {
+        // no tab URL: store rules don't apply
+      }
+      const matched = matchRules(coach.rules, { now: new Date(now), arrival: signals.arrival ?? {}, store, todayConfirmedTotal: coach.todayConfirmedTotal });
+      const { seconds, applied } = applyRules(cooldownSeconds(level, config), matched);
       assessment = {
         score,
         level,
         reasons: reasons.slice(0, MAX_REASONS).map(({ label, points }) => ({ label, points })),
         cooldownSeconds: seconds,
         cooldownEndsAt: seconds > 0 ? now + seconds * 1000 : 0,
+        rules: applied,
         assessedAt: now,
         debug: { signals, breakdown, config, savedWithin24h: savedAt !== null && now - savedAt < COOLDOWN_WINDOW_MS },
       };
@@ -681,6 +714,19 @@ const ROUTES = {
       onSite({ forward: { type: MSG_CONFIRM_DECISION, store, total } })
     );
   },
+  // The devil's advocate line (I4b): no fields; the store comes from the tab, not the message.
+  [MSG_DEVILS_ADVOCATE]: (message, sender) => {
+    if (!fromOverlay(sender)) return wrongSender('the overlay', sender);
+    const bare = checkBareRequest(message, MSG_DEVILS_ADVOCATE);
+    if (!bare.ok) return { reject: bare };
+    let store;
+    try {
+      store = storeNameFor(new URL(sender.tab?.url ?? '')) ?? '';
+    } catch {
+      return { reject: { field: 'sender.tab', reason: 'no tab URL' } };
+    }
+    return orReject(checkDevilsAdvocateForward({ store }), (request) => onSite({ forward: { type: MSG_DEVILS_ADVOCATE, ...request } }));
+  },
   [MSG_SIGNAL]: (message, sender) => {
     if (!fromContentScript(sender)) return wrongSender('a content script', sender);
     const tabId = senderTabId(sender);
@@ -699,7 +745,7 @@ const ROUTES = {
     if (!fromOverlay(sender)) return wrongSender('the overlay', sender);
     const tabId = senderTabId(sender);
     return tabId !== null
-      ? onSite({ handle: () => handleImpulse(tabId) })
+      ? onSite({ handle: () => handleImpulse(tabId, sender.tab?.url ?? '') })
       : { reject: { field: 'sender.tab', reason: 'no tab id' } };
   },
 };

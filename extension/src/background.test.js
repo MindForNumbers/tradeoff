@@ -39,6 +39,8 @@ before(async () => {
       // The offscreen document: re-checks the run exactly as offscreen/main.js does.
       sendMessage: async (message) => {
         forwarded.push(message);
+        if (message.type === 'tradeoff:rules') return globalThis.__rulesReply ?? { ok: true, result: { rules: [], todayConfirmedTotal: null } };
+        if (message.type === 'tradeoff:boss-config') return { ok: true, result: null };
         if (message.type !== 'tradeoff:run') return { ok: true, result: {} };
         const again = checkRunPayload(message.payload);
         return again.ok ? { ok: true, result: { route: 'cloud' } } : { ok: false, error: { name: 'InvalidMessage', message: again.field } };
@@ -306,5 +308,63 @@ describe('product-page layer (I2): goal preview and urgency, on this device', ()
     assert.match(many.reply.error.message, /expected 1 to 8 snippets/);
     const overlay = await send({ type: 'tradeoff:describe-urgency', candidates }, overlaySender);
     assert.match(overlay.reply.error.message, /expected a content script/);
+  });
+});
+
+describe('Coach rules in Boss Mechanics (I4b)', () => {
+  const rule = (o) => ({ id: 'r1', enabled: true, seconds: 15, ...o });
+  const impulse = () => send({ type: 'tradeoff:impulse' }, overlaySender).then(({ reply }) => reply);
+
+  it('a store rule adds its seconds to the cooldown and is named in the reply', async () => {
+    globalThis.__rulesReply = { ok: true, result: { rules: [rule({ type: 'site_cooldown', store: 'amazon.com', weekdaysOnly: false })], todayConfirmedTotal: null } };
+    const reply = await impulse();
+    assert.equal(reply.ok, true, JSON.stringify(reply));
+    assert.deepEqual(reply.result.rules, [{ name: 'Your amazon.com pause', seconds: 15 }]);
+    assert.ok(reply.result.cooldownSeconds >= 15);
+    assert.ok(reply.result.cooldownEndsAt > Date.now());
+  });
+
+  it('switched off, another store, a cap not yet passed, or malformed rules: nothing added', async () => {
+    for (const result of [
+      { rules: [rule({ type: 'site_cooldown', store: 'amazon.com', weekdaysOnly: false, enabled: false })], todayConfirmedTotal: null },
+      { rules: [rule({ type: 'site_cooldown', store: 'allbirds.com', weekdaysOnly: false })], todayConfirmedTotal: null },
+      { rules: [rule({ type: 'daily_cap', amount: 100 })], todayConfirmedTotal: 40 },
+      { rules: [rule({ type: 'block_checkout' }), rule({ type: 'ad_pause', seconds: 999 })], todayConfirmedTotal: null },
+    ]) {
+      globalThis.__rulesReply = { ok: true, result };
+      const reply = await impulse();
+      assert.deepEqual(reply.result.rules, [], JSON.stringify(result));
+    }
+  });
+
+  it('a daily cap that has been passed adds a gentle pause', async () => {
+    globalThis.__rulesReply = { ok: true, result: { rules: [rule({ type: 'daily_cap', amount: 100, seconds: 20 })], todayConfirmedTotal: 150 } };
+    const reply = await impulse();
+    assert.deepEqual(reply.result.rules, [{ name: 'Your daily cap pause', seconds: 20 }]);
+  });
+
+  it('no answer from the offscreen document: no rules, the score still arrives', async () => {
+    globalThis.__rulesReply = { ok: false, error: { name: 'Error', message: 'down' } };
+    const reply = await impulse();
+    assert.equal(reply.ok, true);
+    assert.deepEqual(reply.result.rules, []);
+    globalThis.__rulesReply = undefined;
+  });
+});
+
+describe('devil’s advocate (I4b): the store comes from the tab; only the overlay can ask', () => {
+  it('forwards the tab’s store name, nothing else', async () => {
+    const { reply } = await send({ type: 'tradeoff:devils-advocate' }, overlaySender);
+    assert.equal(reply.ok, true, JSON.stringify(reply));
+    assert.deepEqual(forwarded.at(-1), { type: 'tradeoff:devils-advocate', store: 'amazon.com', target: 'offscreen' });
+  });
+
+  it('refuses fields (a store in the message), content scripts and the popup', async () => {
+    const spoof = await send({ type: 'tradeoff:devils-advocate', store: 'evil.example' }, overlaySender);
+    assert.match(spoof.reply.error.message, /store: unexpected field/);
+    const content = await send({ type: 'tradeoff:devils-advocate' }, contentSender);
+    assert.match(content.reply.error.message, /expected the overlay/);
+    const popup = await send({ type: 'tradeoff:devils-advocate' }, popupSender);
+    assert.match(popup.reply.error.message, /expected the overlay/);
   });
 });

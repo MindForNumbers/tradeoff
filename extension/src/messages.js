@@ -29,6 +29,9 @@
  *      { type: 'tradeoff:goal-preview' }                content script (hover goal bar): no fields, so no page
  *                                                      data or price leaves the page; answered with the
  *                                                      selected goal only (see parseGoalPreview)
+ *      { type: 'tradeoff:devils-advocate' }             overlay: one line from recent decisions (I4b), built in
+ *                                                      code, rephrased by Gemini Nano ON THIS DEVICE only; the
+ *                                                      store comes from the tab, never from the message
  *      { type: 'tradeoff:describe-urgency', candidates } content script: urgency snippets [{ kind, text }];
  *                                                      Gemini Nano describes them ON THIS DEVICE (never the
  *                                                      cloud); answered { items, reason }
@@ -54,6 +57,7 @@
 
 import { MAX_URGENCY_CANDIDATES, MAX_URGENCY_PHRASE, MAX_URGENCY_TEXT, URGENCY_KINDS } from '../../src/lib/urgencyReview.js';
 import { INTENTS } from '../../src/lib/wrappedStats.js';
+import { MAX_RULES, parseRules } from '../../src/lib/coachRules.js';
 
 /* ---------- overlay <-> content script (postMessage) ---------- */
 
@@ -99,6 +103,8 @@ export const MSG_ORDER_CONFIRMED = 'tradeoff:order-confirmed'; // content script
 export const MSG_CONFIRM_DECISION = 'tradeoff:confirm-decision'; // background -> offscreen
 export const MSG_GOAL_PREVIEW = 'tradeoff:goal-preview'; // content script -> background -> offscreen
 export const MSG_DESCRIBE_URGENCY = 'tradeoff:describe-urgency'; // content script -> background -> offscreen
+export const MSG_RULES = 'tradeoff:rules'; // background -> offscreen: the Coach rules for Boss Mechanics
+export const MSG_DEVILS_ADVOCATE = 'tradeoff:devils-advocate'; // overlay -> background -> offscreen
 export const OFFSCREEN_TARGET = 'offscreen';
 export const OFFSCREEN_PATH = 'offscreen.html';
 export const OVERLAY_PATH = 'overlay.html';
@@ -425,7 +431,7 @@ export function checkSignal(message) {
  */
 export function parseImpulseAssessment(reply) {
   if (!isObject(reply)) return null;
-  const { score, level, reasons, cooldownSeconds, cooldownEndsAt, debug } = reply;
+  const { score, level, reasons, cooldownSeconds, cooldownEndsAt, debug, rules = [] } = reply;
   if (
     !Number.isInteger(score) ||
     score < 0 ||
@@ -437,7 +443,10 @@ export function parseImpulseAssessment(reply) {
     !Number.isInteger(cooldownSeconds) ||
     cooldownSeconds < 0 ||
     cooldownSeconds > 300 ||
-    !isNumber(cooldownEndsAt, 0, 1e14)
+    !isNumber(cooldownEndsAt, 0, 1e14) ||
+    !Array.isArray(rules) ||
+    rules.length > MAX_RULES ||
+    !rules.every((r) => isObject(r) && isText(r.name, 140) && r.name.length > 0 && Number.isInteger(r.seconds) && r.seconds > 0 && r.seconds <= 300)
   ) {
     return null;
   }
@@ -447,6 +456,8 @@ export function parseImpulseAssessment(reply) {
     reasons: reasons.map((r) => ({ label: r.label, points: r.points })),
     cooldownSeconds,
     cooldownEndsAt,
+    // Coach rules that added to the cooldown (I4b): "Your late-night pause", +30 s.
+    rules: rules.map((r) => ({ name: r.name, seconds: r.seconds })),
     ...(isObject(debug) ? { debug } : {}),
   };
 }
@@ -742,4 +753,29 @@ export function parseUrgencyReply(reply) {
     items.push({ index: it.index, urgency: it.urgency, phrase: it.phrase });
   }
   return { items, reason: reply.reason };
+}
+
+/* ---------- Coach rules and the devil's advocate line (I4b) ---------- */
+
+/** The offscreen document's tradeoff:rules answer: { rules (parseRules), todayConfirmedTotal }. */
+export function parseRulesReply(reply) {
+  if (!isObject(reply)) return null;
+  const total = reply.todayConfirmedTotal;
+  if (!(total === null || isNumber(total, 0, 1e9))) return null;
+  return { rules: parseRules(reply.rules), todayConfirmedTotal: total };
+}
+
+/** The background's tradeoff:devils-advocate request to the offscreen document: { store }. */
+export function checkDevilsAdvocateForward(message) {
+  if (!isObject(message)) return fail('message', needObject(message));
+  const failed = firstFailure([['store', needText(message.store, 200)]]);
+  return failed ?? pass({ store: message.store });
+}
+
+/** The devil's advocate answer: { text: one short line | null, source: 'on-device' | 'code' | null }. */
+export function parseDevilsAdvocateReply(reply) {
+  if (!isObject(reply)) return null;
+  if (reply.text === null) return { text: null, source: null };
+  if (!isText(reply.text, 200) || reply.text.trim().length === 0 || !['on-device', 'code'].includes(reply.source)) return null;
+  return { text: reply.text, source: reply.source };
 }

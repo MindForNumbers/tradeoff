@@ -68,10 +68,45 @@ service cloud.firestore {
         && (after.confirmed == false || request.time < before.createdAt + duration.value(25, 'h'));
     }
 
-    // users/{uid}: monthlySavings (dashboard) and tone (extension popup). Only tone is
-    // checked here: it overrides the Remote Config default in the AI prompts.
+    // A TradeOff Coach rule (I4b), applied from the dashboard and enforced by the extension's
+    // Boss Mechanics. Only these types, with these fields and bounds (src/lib/coachRules.js):
+    // rules only ever add 10 to 60 seconds of friction to "Ignore & Buy".
+    function validRule(r) {
+      return r is map
+        && r.id is string && r.id.matches('^[A-Za-z0-9_-]{1,40}$')
+        && r.enabled is bool
+        && r.seconds is int && r.seconds >= 10 && r.seconds <= 60
+        && ((r.type == 'night_pause'
+              && r.keys().hasOnly(['id', 'type', 'enabled', 'seconds', 'startHour', 'endHour'])
+              && r.startHour is int && r.startHour >= 0 && r.startHour <= 23
+              && r.endHour is int && r.endHour >= 0 && r.endHour <= 23
+              && r.startHour != r.endHour)
+          || (r.type == 'ad_pause'
+              && r.keys().hasOnly(['id', 'type', 'enabled', 'seconds']))
+          || (r.type == 'site_cooldown'
+              && r.keys().hasOnly(['id', 'type', 'enabled', 'seconds', 'store', 'weekdaysOnly'])
+              && r.store is string && r.store.size() > 0 && r.store.size() <= 120
+              && r.weekdaysOnly is bool)
+          || (r.type == 'daily_cap'
+              && r.keys().hasOnly(['id', 'type', 'enabled', 'seconds', 'amount'])
+              && r.amount is number && r.amount > 0 && r.amount <= 100000));
+    }
+
+    // At most 5 rules (the rules language has no loops, so each index is checked).
+    function validRules(list) {
+      return list is list && list.size() <= 5
+        && (list.size() < 1 || validRule(list[0]))
+        && (list.size() < 2 || validRule(list[1]))
+        && (list.size() < 3 || validRule(list[2]))
+        && (list.size() < 4 || validRule(list[3]))
+        && (list.size() < 5 || validRule(list[4]));
+    }
+
+    // users/{uid}: monthlySavings (dashboard), tone (extension popup) and rules (Coach). Tone
+    // overrides the Remote Config default in the AI prompts; rules are enforced at checkout.
     function validUserDoc(d) {
-      return !('tone' in d) || d.tone in ['gentle', 'direct', 'tough'];
+      return (!('tone' in d) || d.tone in ['gentle', 'direct', 'tough'])
+        && (!('rules' in d) || validRules(d.rules));
     }
 
     match /users/{uid} {

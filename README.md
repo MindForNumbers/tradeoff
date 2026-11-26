@@ -97,6 +97,7 @@ The cloud route uses Firebase AI Logic Server Prompt Templates. The Firebase con
 | `tradeoff-reality-check-v1-1-0` | the overlay's reality check (and the Engine Lab) | current default (`engine_template_id`) | `docs/prompt-template-v1-1-0.md` |
 | `tradeoff-reality-check-v1-0-0` | the same | previous version | same file (v1-1-0 is v1-0-0 plus three rules) |
 | `tradeoff-wrapped-v1-0-0` | the dashboard's Wrapped summary | current default (`wrapped_template_id`) | `docs/prompt-template-wrapped-v1-0-0.md` |
+| `tradeoff-coach-v1-0-0` | the Coach's reason sentence | current default (`coach_template_id`); create it in the console | `docs/prompt-template-coach-v1-0-0.md` |
 
 Remote Config has neither parameter yet, so the code defaults in `src/lib/remoteConfig.js` apply. Set `engine_template_id` to `tradeoff-reality-check-v1-0-0` to roll back without a release.
 
@@ -225,6 +226,34 @@ Besides the built-in stores (the demo store and Amazon), TradeOff runs on any ht
   - **Caching:** the summary is cached for the browser session, so the cloud isn't asked again on every visit.
   - **Before there's data:** with no decisions in the period the card shows an empty state. With fewer than 3, it shows the stats without a written summary.
   - **History:** the dashboard reads the newest 500 decisions for Wrapped and the streak.
+
+**TradeOff Coach, your rules and the devil's advocate line (I4b)**
+
+- **Coach suggestions:** on the dashboard below Wrapped, up to 3 rule suggestions picked in code (`src/lib/coach.js`) from your last 30 days (at least 5 decisions). Each comes with a one-line reason drawn from the numbers, such as "3 of your 4 late-night checkouts ended in Ignore & Buy."
+  - **Who writes the reason:** Gemini Nano on this device, or, without Nano, the Server Prompt Template `tradeoff-coach-v1-0-0` (Remote Config `coach_template_id`), which gets only counts and labels.
+  - **The check:** the sentence may use only the suggestion's numbers, and on the device a store pause must name the store exactly. Otherwise the sentence built in code is shown.
+  - **Template text:** `docs/prompt-template-coach-v1-0-0.md`.
+- **The rule types** (a fixed list, `src/lib/coachRules.js`; each adds 10 to 60 seconds):
+  - **Late-night pause:** extra seconds between chosen hours (23 to 4 by default).
+  - **Ad and social pause:** at least N seconds when you arrived from an ad or social media.
+  - **Store pause:** extra seconds on one of your top stores, optionally on weekdays only.
+  - **Daily cap:** a gentle extra pause once today's confirmed purchases pass an amount.
+- **Why the ad pause is suggested from high-pull checkouts:** decisions don't store where a visit came from, so it's suggested when high-pull checkouts (impulse level "high") often ended in Ignore & Buy, and its reason says so.
+- **Apply or Not now:**
+  - **Apply** saves the rule in `users/{uid}.rules`. The Firestore rules accept only these types, fields and bounds, at most 5 rules.
+  - **Your rules** lists them with an on/off switch and Remove.
+  - **Not now** hides a suggestion on this device for 14 days.
+- **Enforced at checkout** by the extension's Boss Mechanics:
+  - **Where rules come from:** the offscreen document keeps your rules current with a watcher on `users/{uid}`, so a checkout never waits for them. Today's confirmed total is read only when a daily cap is on.
+  - **Rules only add friction:** extra seconds go on top of the score's cooldown, and the ad pause raises it to its minimum. The total is capped at 300 s.
+  - **Save is never locked.** If the score doesn't arrive within 4 seconds, Ignore & Buy still unlocks.
+  - **The overlay names the rule:** "Your late-night pause: +30 s".
+- **Devil's advocate line:** signed in, the overlay can show one extra line below the buttons, built in code from your recent decisions: "You tagged your last 2 purchases as FOMO" or "This is your 3rd checkout at allbirds.com this week".
+  - **Rephrasing:** Gemini Nano may rephrase it on this device. The rephrasing is used only if it keeps every number, name and tag. There is no cloud route for this line.
+  - **Store name:** it comes from the tab, never from the overlay.
+- **Wrapped fixes:**
+  - Old `bought` records (before R2) count as Bought, but only `confirmed: true` decisions count as "order confirmed". The cloud template's `boughtCount` is confirmed orders only.
+  - The Wrapped and Coach prompts add: "Don't describe a count of 1 or 2 as frequent or often."
 
 **Product pages (I2): the goal-damage bar and urgency messaging**
 
