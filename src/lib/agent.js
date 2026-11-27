@@ -1,4 +1,4 @@
-import { CHECKIN_DAYS, GOAL_TYPES, STATUSES, TOOL_NAMES, allowedValues, cloudView, runTool, validateToolCall } from './agentTools.js';
+import { BAND_PHRASES, CHECKIN_DAYS, GOAL_TYPES, STATUSES, TOOL_NAMES, allowedValues, cloudView, runTool, validateToolCall } from './agentTools.js';
 import { HOUR_BANDS, INTENTS, INTENT_LABELS, bandOf, normalizeDecision, periodRange } from './wrappedStats.js';
 import { coachSuggestions } from './coach.js';
 import { checkNumbers, isShaming } from './wrappedSummary.js';
@@ -21,6 +21,10 @@ import { checkNumbers, isShaming } from './wrappedSummary.js';
 
 export const MAX_TOOL_CALLS = 5;
 export const MAX_PROPOSALS = 1; // at most one action card per answer
+
+/** For routed money and time answers: what the model may write. */
+export const FACT_ONLY_RULE =
+  'Build the answer only from the fact sentences in the results (facts, timeFacts, and the opening sentence): choose, order and lightly connect them, keeping each one whole, plus at most one short encouraging sentence. Mention a reason or tag only if a fact sentence names it.';
 
 export const AGENT_INSTRUCTIONS = [
   'You are TradeOff, a warm, non-judgemental money coach inside a browser extension that pauses impulse purchases at checkout.',
@@ -111,9 +115,12 @@ const EXAMPLES = [
 ].join('\n');
 
 /** The on-device prompt for one step. `simple`: the short retry prompt. */
-export function buildStepPrompt(question, history, { forceAnswer = false, simple = false, premise = null } = {}) {
+export function buildStepPrompt(question, history, { forceAnswer = false, simple = false, premise = null, factOnly = false } = {}) {
   const done = history.map((h, i) => `${i + 1}. ${h.name} returned ${JSON.stringify(h.result)}`).join('\n');
-  const opening = premise ? `The answer already starts with this sentence (don't repeat it; continue from it and explain using the results): "${premise}"` : '';
+  const opening = [
+    premise ? `The answer already starts with this sentence (don't repeat it; continue from it): "${premise}"` : '',
+    factOnly ? FACT_ONLY_RULE : '',
+  ].filter(Boolean).join('\n');
   const how = forceAnswer
     ? 'Now answer: {"kind":"answer","tool":"none","answer":"..."} using only the results above.'
     : 'Reply with one JSON step: call one tool ({"kind":"tool","tool":"<name>", its arguments as fields, "answer":""}) or answer ({"kind":"answer","tool":"none","answer":"..."}).';
@@ -182,7 +189,7 @@ export function cleanAnswer(text) {
 const MONEY = String.raw`\$([\d,]+(?:\.\d+)?)`;
 const COUNT_NOUNS = String.raw`(?:checkouts?|purchases?|orders?|items?|saves?)`;
 const AFTER_AMOUNT_RE = new RegExp(`${MONEY}[^.$]{0,40}?\\b(?:by|across|on|from|in|over|with|for)\\s+(?:\\w+\\s+){0,2}?(\\d[\\d,]*)\\s+(?:\\w+\\s+){0,2}?${COUNT_NOUNS}`, 'gi');
-const BEFORE_AMOUNT_RE = new RegExp(`(\\d[\\d,]*)\\s+(?:\\w+\\s+){0,2}?${COUNT_NOUNS}\\s+(?:\\w+\\s+){0,2}?(?:worth|totaling|totalling|for|of|adding up to)\\s+${MONEY}`, 'gi');
+const BEFORE_AMOUNT_RE = new RegExp(`(\\d[\\d,]*)\\s+(?:\\w+\\s+){0,2}?${COUNT_NOUNS}[,;]?\\s+(?:[\\w']+[,;]?\\s+){0,4}?(?:worth|totaling|totalling|for|of|adding up to|amounting to)\\s+${MONEY}`, 'gi');
 const num = (t) => Number(String(t).replace(/,/g, ''));
 
 /** "$X … N checkouts" and "N checkouts worth $X" mentions in a text: [{ amount, count }]. */
@@ -223,18 +230,80 @@ export function contradictsFacts(text) {
     .some((sentence) => !HYPOTHETICAL_RE.test(sentence) && ((SPENT_RE.test(sentence) && CLOSER_RE.test(sentence)) || DAYS_CLOSER_RE.test(sentence)));
 }
 
+const TAG_WORDS_RE = /\b(fomo|bored|boredom|stress|stressed|upgrade|upgrading|planned)\b/i;
+const GUESSED_CAUSE_RE = /\b(possibly|probably|perhaps|maybe|might|may be|likely|could be|seems?)\b[^.]{0,40}\b(driven|caused|because|due to|fueled|fuelled|from|down to)\b/i;
+const HELD_BACK_RE = /\b(held back|hold back|saved|saving|kept|protected|snoozed|avoided|didn'?t spend|not spent)\b/i;
+const PURCHASE_WORDS_RE = /\b(buy|buys|buying|bought|purchases?|purchased|spent|spend|spending)\b/i;
+const numbersOf = (t) => (String(t).match(/\d[\d,]*(?:\.\d+)?/g) ?? []).map((n) => Number(n.replace(/,/g, '')));
+const sameNumber = (a, b) => Math.abs(a - b) < 0.005;
+
+/** The fact sentences the model saw: money and time facts, goal facts, and the premise. */
+export function factSentences(seen) {
+  const out = [];
+  const visit = (v) => {
+    if (Array.isArray(v)) v.forEach(visit);
+    else if (v && typeof v === 'object') {
+      for (const k of ['facts', 'timeFacts']) if (Array.isArray(v[k])) out.push(...v[k].filter((x) => typeof x === 'string'));
+      if (typeof v.premise === 'string') out.push(v.premise);
+      Object.entries(v).forEach(([k, x]) => k !== 'facts' && k !== 'timeFacts' && visit(x));
+    }
+  };
+  visit(seen);
+  return out;
+}
+
+/**
+ * Fact mode (routed money and time answers): each sentence with numbers must be one or two of the
+ * fact sentences, whole (all of each fact's numbers, and nothing else), with their meaning kept:
+ * continued checkouts are never "held back" or "saved", paused checkouts are never purchases, and
+ * a tag is named only where a fact names it. At most one sentence without numbers (encouragement).
+ * Returns null if the answer keeps to the facts, else the reason.
+ */
+export function checkAgainstFacts(text, facts) {
+  const sentences = String(text).split(/(?<=[.!?])\s+/).filter((x) => x.trim());
+  const factNums = facts.map((f) => ({ text: f, nums: numbersOf(f) })).filter((f) => f.nums.length > 0);
+  let plain = 0;
+  for (const sentence of sentences) {
+    const nums = numbersOf(sentence);
+    if (!nums.length) {
+      if (TAG_WORDS_RE.test(sentence)) return `a guessed cause ("${sentence.slice(0, 60)}")`;
+      plain += 1;
+      if (plain > 1) return 'more than one sentence without facts';
+      continue;
+    }
+    const covers = (fs) => nums.every((n) => fs.some((f) => f.nums.some((m) => sameNumber(m, n)))) && fs.every((f) => f.nums.every((m) => nums.some((n) => sameNumber(m, n))));
+    let used = factNums.filter((f) => covers([f]));
+    if (!used.length) {
+      for (let i = 0; i < factNums.length && !used.length; i += 1) {
+        for (let j = i + 1; j < factNums.length && !used.length; j += 1) if (covers([factNums[i], factNums[j]])) used = [factNums[i], factNums[j]];
+      }
+    } // several single facts with the same numbers (a count and its tags): all of them count
+    if (!used.length) return `a sentence that doesn't match the facts ("${sentence.slice(0, 70)}")`;
+    const continued = used.some((f) => /without a confirmed order/.test(f.text));
+    if (continued && HELD_BACK_RE.test(sentence)) return 'it described checkouts that went ahead as held back or saved';
+    const onlyPaused = used.every((f) => /^TradeOff paused/.test(f.text));
+    if (onlyPaused && PURCHASE_WORDS_RE.test(sentence)) return 'it called paused checkouts purchases';
+    const tag = sentence.match(TAG_WORDS_RE);
+    if (tag && !used.some((f) => new RegExp(tag[0].slice(0, 5), 'i').test(f.text))) return `a guessed cause ("${tag[0]}")`;
+  }
+  return null;
+}
+
 /**
  * The answer is kept only if every number in it comes from a tool result the model saw, every
  * "$amount … N checkouts" pairing is one the results have, no fact is turned around, it isn't
  * shaming, and it doesn't offer to look something up. Returns { ok: true } or { ok: false, reason }.
  */
-export function checkAnswer(text, seenResults) {
+export function checkAnswer(text, seenResults, { factMode = false } = {}) {
   if (!String(text ?? '').trim()) return { ok: false, reason: 'empty answer' };
   if (isShaming(text)) return { ok: false, reason: 'shaming wording' };
   if (/\b(would you like|do you want|shall i|should i|want me to)\b[^.?!]{0,40}\b(look|review|check|pull|see|go through|dig)/i.test(text)) {
     return { ok: false, reason: 'it offered to look something up instead of looking' };
   }
   if (contradictsFacts(text)) return { ok: false, reason: 'it contradicts a fact (spending never brings a goal closer)' };
+  if (GUESSED_CAUSE_RE.test(text)) return { ok: false, reason: 'a guessed cause' };
+  const tag = String(text).match(TAG_WORDS_RE);
+  if (tag && !new RegExp(tag[0].slice(0, 5), 'i').test(JSON.stringify(seenResults))) return { ok: false, reason: `a guessed cause ("${tag[0]}": no tool returned that tag)` };
   const field = String(text).match(/\b[a-z]+[A-Z][A-Za-z]+\b/);
   if (field) return { ok: false, reason: `it used a field name (${field[0]})` };
   const allowed = [...new Set(numbersIn(seenResults))];
@@ -242,7 +311,12 @@ export function checkAnswer(text, seenResults) {
   if (badNumber) return { ok: false, reason: badNumber };
   const real = validPairs(seenResults);
   const wrong = pairedMentions(text).find((p) => !real.some((r) => Math.abs(r.amount - p.amount) < 0.005 && r.count === p.count));
-  return wrong ? { ok: false, reason: `a count doesn't match its amount ($${wrong.amount} with ${wrong.count})` } : { ok: true };
+  if (wrong) return { ok: false, reason: `a count doesn't match its amount ($${wrong.amount} with ${wrong.count})` };
+  if (factMode) {
+    const off = checkAgainstFacts(text, factSentences(seenResults));
+    if (off) return { ok: false, reason: off };
+  }
+  return { ok: true };
 }
 
 const plural = (n, one) => `${n} ${n === 1 ? one : `${one}s`}`;
@@ -254,7 +328,10 @@ export function plainResults(calls, question = '') {
     `${label}: TradeOff paused ${plural(r.checkoutsPaused, 'checkout')}. You spent ${r.moneySpent.amount} on ${plural(r.moneySpent.confirmedPurchases, 'confirmed purchase')}, snoozed ${plural(r.moneySaved.snoozedCheckouts, 'checkout')} worth ${r.moneySaved.amount}, and ${r.continuedNotConfirmed.amount} went to checkout without a confirmed order.`;
   for (const { name, result } of calls) {
     if (!result || result.error || result.proposal) continue;
-    if (name === 'get_stats' || name === 'list_decisions') lines.push(...(result.facts ?? [facts(result, result.period)]));
+    if (name === 'get_stats' || name === 'list_decisions') {
+      if (isTimeQuestion(question) && result.timeFacts?.length) lines.push(...result.timeFacts.slice(0, 4));
+      else lines.push(...(result.facts ?? [facts(result, result.period)]));
+    }
     else if (name === 'get_goals') {
       const named = result.goals.filter((g) => question && question.toLowerCase().includes(String(g.name).toLowerCase()));
       for (const g of (named.length ? named : result.goals).slice(0, 3)) lines.push(...g.facts.slice(0, named.length ? 5 : 2));
@@ -290,7 +367,6 @@ const BAND_WORDS = [
   { ids: ['morning'], re: /\b(in the morning|mornings?)\b/i, phrase: 'in the morning' },
   { ids: ['afternoon'], re: /\b(in the afternoon|afternoons?|at lunch)\b/i, phrase: 'in the afternoon' },
 ];
-const BAND_PHRASES = { 'late-night': 'late at night', night: 'at night', evening: 'in the evening', morning: 'in the morning', afternoon: 'in the afternoon' };
 const INTENT_WORDS = [
   ['boredom', /\b(bored|boredom)\b/i],
   ['stress', /\b(stress|stressed|stressful)\b/i],
@@ -299,60 +375,70 @@ const INTENT_WORDS = [
   ['planned', /\bplanned\b/i],
 ];
 
-/** The key with the most items (ties: the first seen), or null. */
-const topOf = (counts) => Object.entries(counts).sort((a, b) => b[1] - a[1])[0] ?? null;
+
+const times = (n) => `${n} ${n === 1 ? 'time' : 'times'}`;
 
 /**
- * When a "why do I keep…" question's premise doesn't match the data, the sentence that says so,
- * written in code: time of day, store or intent. Null when it matches (or there's no data).
- *   "Most of your checkouts this month happen in the morning (5 am–12 pm), not at night."
+ * The premise check for "why do I keep…" questions (time of day, store, tag), in code. Compares
+ * what the question names with the busiest one in the data; when another has more checkouts,
+ * returns the opening sentence that says so, with both counts. Also returns what it compared
+ * (for the step log): { premise: sentence | null, check }.
+ *   "Most of your checkouts this month happen in the morning (5 am–12 pm); 17 were at night."
  */
-export function premiseFact(question, data) {
-  if (!PREMISE_TRIGGER_RE.test(question)) return null;
+export function checkPremise(question, data) {
+  if (!PREMISE_TRIGGER_RE.test(question)) return { premise: null, check: 'not a "why do I keep" question' };
   const now = data.now ?? new Date();
   const period = periodInQuestion(question);
   const { start } = periodRange(period, now);
-  const list = (data.records ?? []).map(normalizeDecision).filter((r) => r.createdAt && r.createdAt >= start && r.createdAt <= now);
-  if (list.length < 2) return null;
+  const list = (data.records ?? []).map(normalizeDecision).filter((r) => r.createdAt && r.createdAt >= start);
+  if (list.length < 2) return { premise: null, check: `only ${list.length} checkouts this ${period}` };
   const when = `this ${period}`;
 
   const band = BAND_WORDS.find((b) => b.re.test(question));
   if (band) {
-    const counts = {};
-    for (const r of list) counts[bandOf(r.createdAt).id] = (counts[bandOf(r.createdAt).id] ?? 0) + 1;
-    const [topId] = topOf(counts);
-    if (!band.ids.includes(topId)) {
-      const b = HOUR_BANDS.find((x) => x.id === topId);
-      return `Most of your checkouts ${when} happen ${BAND_PHRASES[topId]} (${b.hours}), not ${band.phrase}.`;
-    }
-    return null;
+    const counts = Object.fromEntries(HOUR_BANDS.map((b) => [b.id, 0]));
+    for (const r of list) counts[bandOf(r.createdAt).id] += 1;
+    const named = band.ids.reduce((sum, id) => sum + counts[id], 0);
+    const [topId, topN] = Object.entries(counts).filter(([id]) => !band.ids.includes(id)).sort((x, y) => y[1] - x[1])[0];
+    const check = { named: band.phrase, namedCheckouts: named, busiest: BAND_PHRASES[topId], busiestCheckouts: topN };
+    if (topN <= named) return { premise: null, check };
+    const b = HOUR_BANDS.find((x) => x.id === topId);
+    return { premise: `Most of your checkouts ${when} happen ${BAND_PHRASES[topId]} (${b.hours}); ${named === 0 ? 'none' : named} ${named === 1 ? 'was' : 'were'} ${band.phrase}.`, check };
   }
 
   const stores = {};
   for (const r of list) if (r.store) stores[r.store] = (stores[r.store] ?? 0) + 1;
   const q = question.toLowerCase();
-  const named = Object.keys(stores).find((st) => {
+  const namedStore = Object.keys(stores).find((st) => {
     const lower = st.toLowerCase();
     const base = lower.replace(/^www\./, '').split(/[.(]/)[0].trim();
     return q.includes(lower) || (base.length >= 4 && new RegExp(`\\b${base.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`).test(q));
   });
-  if (named) {
-    const [top] = topOf(stores);
-    if (top !== named && stores[top] > stores[named]) return `Most of your checkouts ${when} were at ${top}, not ${named}.`;
-    return null;
+  if (namedStore) {
+    const [top, topN] = Object.entries(stores).filter(([st]) => st !== namedStore).sort((x, y) => y[1] - x[1])[0] ?? [null, 0];
+    const check = { named: namedStore, namedCheckouts: stores[namedStore], busiest: top, busiestCheckouts: topN };
+    if (!top || topN <= stores[namedStore]) return { premise: null, check };
+    return { premise: `${topN} of your checkouts ${when} were at ${top}; ${stores[namedStore]} ${stores[namedStore] === 1 ? 'was' : 'were'} at ${namedStore}.`, check };
   }
 
   const intent = INTENT_WORDS.find(([, re]) => re.test(question));
   if (intent) {
     const tags = {};
     for (const r of list) if (r.intent) tags[r.intent] = (tags[r.intent] ?? 0) + 1;
-    const top = topOf(tags);
-    if (top && top[0] !== intent[0] && top[1] > (tags[intent[0]] ?? 0)) {
-      return `You tagged ${INTENT_LABELS[top[0]]} most often ${when}, not ${INTENT_LABELS[intent[0]]}.`;
-    }
+    const namedN = tags[intent[0]] ?? 0;
+    const [top, topN] = Object.entries(tags).filter(([k]) => k !== intent[0]).sort((x, y) => y[1] - x[1])[0] ?? [null, 0];
+    const check = { named: INTENT_LABELS[intent[0]], namedCheckouts: namedN, busiest: top && INTENT_LABELS[top], busiestCheckouts: topN };
+    if (!top || topN <= namedN) return { premise: null, check };
+    return { premise: `You tagged ${INTENT_LABELS[top]} most often ${when} (${times(topN)}); ${INTENT_LABELS[intent[0]]} ${namedN === 0 ? 'not at all' : times(namedN)}.`, check };
   }
-  return null;
+  return { premise: null, check: 'no time of day, store or tag named' };
 }
+
+/** The premise sentence alone (see checkPremise). */
+export const premiseFact = (question, data) => checkPremise(question, data).premise;
+
+/** True for a question about a time of day. */
+export const isTimeQuestion = (question) => BAND_WORDS.some((b) => b.re.test(question));
 
 /**
  * Common questions routed in code before the model runs:
@@ -364,10 +450,10 @@ export function premiseFact(question, data) {
  */
 export function routeQuestion(question, data) {
   const period = periodInQuestion(question);
-  if (MONEY_QUESTION_RE.test(question)) return { prefetch: [{ name: 'get_stats', args: { period } }], answerNow: true, premise: null };
-  const premise = premiseFact(question, data);
-  if (PREMISE_TRIGGER_RE.test(question) && (premise || BAND_WORDS.some((b) => b.re.test(question)))) {
-    return { prefetch: [{ name: 'get_stats', args: { period } }], answerNow: false, premise };
+  if (MONEY_QUESTION_RE.test(question)) return { prefetch: [{ name: 'get_stats', args: { period } }], answerNow: true, premise: null, premiseCheck: null };
+  const { premise, check } = checkPremise(question, data);
+  if (PREMISE_TRIGGER_RE.test(question) && (premise || isTimeQuestion(question))) {
+    return { prefetch: [{ name: 'get_stats', args: { period } }], answerNow: false, premise, premiseCheck: check };
   }
   return null;
 }
@@ -418,12 +504,12 @@ export async function runAgentLoop({ step, data, route, showStores = false, maxC
     if (answerNow) forceAnswer = true;
   }
   for (let round = 0; round <= maxCalls + 2; round += 1) {
-    const out = await step(feedback, { last: forceAnswer || calls.length >= maxCalls, first: round === 0, premise });
+    const out = await step(feedback, { last: forceAnswer || calls.length >= maxCalls, first: round === 0, premise, factOnly: prefetch.length > 0 });
     forceAnswer = false;
     if (out?.answer !== undefined) {
       const text = cleanAnswer(out.answer);
       const seen = [...calls.map((c) => c.seen), ...(premise ? [{ premise }] : [])];
-      const check = checkAnswer(text, seen);
+      const check = checkAnswer(text, seen, { factMode: prefetch.length > 0 });
       log(`${route}: answer`, check.ok ? 'kept (numbers checked)' : `replaced by the facts (${check.reason})`);
       return finish({
         text: check.ok ? text : plainResults(calls.map((c) => ({ name: c.name, result: c.result })), question),

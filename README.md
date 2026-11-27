@@ -248,7 +248,16 @@ Besides the built-in stores (the demo store and Amazon), TradeOff runs on any ht
   - **Goals:** `get_goals` gives sentences such as "If this month's $1,499.94 in purchases had gone to Stocks, you'd reach it about 11 weeks sooner."
   - **Refused answers:** an answer is replaced by the sentences if it turns a fact around ("spent … brought you closer"), pairs an amount with the wrong count ("$5,638.71 by pausing 44 checkouts"), or writes a raw field name.
 - **Questions routed in code:** money questions ("Where did my money go this month?") run `get_stats` for the period named (the month by default) before the model runs, so the model only writes the answer from the facts.
-- **Premise check:** for "why do I keep…" questions about a time of day, a store or a tag, the answer opens with a code-written sentence when the premise doesn't match the data, such as "Most of your checkouts this month happen in the morning (5 am–12 pm), not at night." `get_stats` also counts checkouts per time of day. A premise sentence that names a store goes to the cloud only with the store-names setting on.
+- **Premise check:** for "why do I keep…" questions about a time of day, a store or a tag, code compares the one named with the busiest one in the data. When another has more checkouts, the answer opens with a code-written sentence with both counts:
+  - "Most of your checkouts this month happen in the morning (5 am–12 pm); 17 were at night."
+  - "3 of your checkouts this month were at Northwind Supply (demo); 1 was at allbirds.com."
+  - "You tagged FOMO most often this month (6 times); Boredom 1 time."
+  The step log shows what was compared. A premise sentence that names a store goes to the cloud only with the store-names setting on.
+- **Fact sentences for routed answers:** for routed money and time questions, code writes the fact sentences and the model may only choose, order and lightly connect them, plus one encouraging sentence.
+  - **Money facts:** checkouts paused; spent on confirmed purchases; went ahead to checkout without a confirmed order; snoozed.
+  - **Time facts:** checkouts per time of day, and tags per time of day where there are any.
+  - **Refused answers:** each sentence with numbers must be one or two whole facts. An answer is replaced by the facts if it calls checkouts that went ahead "held back" or "saved", calls paused checkouts purchases, attaches an amount to the wrong count, or has more than one sentence without facts.
+- **No guessed causes:** a tag (FOMO, Boredom…) may be mentioned only if a tool returned it for that slice. Hedged causes ("possibly driven by…") are refused everywhere.
 - **Period wording:** "this month", "monthly", "last 30 days" and similar mean the month; "this week", "weekly", "last 7 days" the week; no period means the month. After one refused call the model is told the exact allowed values. The same refusal a second time runs the tool with its defaults and asks for the answer, so it never loops.
 - **Goal maths:**
   - Time is in weeks under 3 months, and to one decimal month above that.

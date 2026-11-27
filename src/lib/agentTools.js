@@ -223,6 +223,40 @@ export function moneySentences(f, when) {
   return lines;
 }
 
+export const BAND_PHRASES = { 'late-night': 'late at night', night: 'at night', evening: 'in the evening', morning: 'in the morning', afternoon: 'in the afternoon' };
+const capitalize = (t) => t[0].toUpperCase() + t.slice(1);
+
+/** Tags per time of day, only where checkouts were tagged: { morning: { FOMO: 6 } }. */
+function tagsByBand(list) {
+  const out = {};
+  for (const r of list) {
+    if (!r.intent) continue;
+    const band = bandOf(r.createdAt).label;
+    out[band] = { ...(out[band] ?? {}), [INTENT_LABELS[r.intent]]: (out[band]?.[INTENT_LABELS[r.intent]] ?? 0) + 1 };
+  }
+  return out;
+}
+
+/**
+ * Time-of-day facts as sentences written in code, busiest first: how many checkouts were in each
+ * time of day, and (only where there are tags) what was behind them.
+ *   "17 checkouts this month were at night (9 pm–12 am)."  "At night (9 pm–12 am), you tagged Boredom 18 times."
+ */
+export function timeSentences(list, when) {
+  const lines = [];
+  const bands = HOUR_BANDS.map((b) => ({ b, items: list.filter((r) => bandOf(r.createdAt).id === b.id) }))
+    .filter((x) => x.items.length > 0)
+    .sort((x, y) => y.items.length - x.items.length);
+  for (const { b, items } of bands) {
+    lines.push(`${plural(items.length, 'checkout')} ${when} ${items.length === 1 ? 'was' : 'were'} ${BAND_PHRASES[b.id]} (${b.hours}).`);
+    const tags = {};
+    for (const r of items) if (r.intent) tags[INTENT_LABELS[r.intent]] = (tags[INTENT_LABELS[r.intent]] ?? 0) + 1;
+    const parts = Object.entries(tags).sort((x, y) => y[1] - x[1]).map(([t, n]) => `${t} ${n} ${n === 1 ? 'time' : 'times'}`);
+    if (parts.length) lines.push(`${capitalize(BAND_PHRASES[b.id])} (${b.hours}), you tagged ${parts.join(' and ')}.`);
+  }
+  return lines;
+}
+
 /** Checkout counts and money per outcome for a list of decisions (money as "$1,234.56"). */
 function moneyFacts(list, now) {
   const by = { snoozed: [], confirmed: [], waiting: [], changedMind: [], olderBought: [] };
@@ -359,6 +393,8 @@ export function runTool(name, args, data, { compact = false } = {}) {
         checkoutsByTimeOfDay: Object.fromEntries(
           HOUR_BANDS.map((b) => [b.label, inPeriod.filter((r) => bandOf(r.createdAt).id === b.id).length]).filter(([, n]) => n > 0).sort((x, y) => y[1] - x[1])
         ),
+        tagsByTimeOfDay: tagsByBand(inPeriod),
+        timeFacts: timeSentences(inPeriod, `this ${s.period}`),
         riskiestTimeOfDay: HOUR_BANDS.find((b) => b.id === s.risk.band)?.label ?? 'none',
         riskiestDay: s.risk.day ?? 'none',
         averageImpulseLevel: s.impulse.average ?? 'none',
