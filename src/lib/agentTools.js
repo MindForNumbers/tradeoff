@@ -1,6 +1,6 @@
 import { describeRule, parseRule, ruleName } from './coachRules.js';
 import { decisionStatus } from './decisionStatus.js';
-import { money } from './opportunityMath.js';
+import { DEFAULT_MONTHLY_SAVINGS, money } from './opportunityMath.js';
 import { DAYS, HOUR_BANDS, INTENTS, INTENT_LABELS, bandOf, computeStats, normalizeDecision, periodRange } from './wrappedStats.js';
 
 /*
@@ -24,7 +24,6 @@ export const STATUSES = ['saved', 'continued', 'bought', 'didnt-buy'];
 export const LIST_PERIODS = ['week', 'month', 'all'];
 export const GOAL_TYPES = ['savings', 'trip', 'investment'];
 export const CHECKIN_DAYS = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
-const STATUS_LABELS = { saved: 'saved for 24 hours', continued: 'continued to checkout', bought: 'bought', 'didnt-buy': "didn't buy" };
 const HOUR_BAND_IDS = HOUR_BANDS.map((b) => b.id);
 
 /** Function declarations (JSON schema, lowercase types: what Firebase AI Logic sends to Gemini). */
@@ -180,29 +179,83 @@ const shortDate = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numer
 const cents = (n) => Math.round(n * 100);
 const sumAmounts = (list) => list.reduce((a, r) => a + cents(r.amount), 0) / 100;
 
+/** The four kinds of money in the facts, by what became of a checkout. */
+function outcomeOf(r, now) {
+  if (r.decision === 'saved') return 'snoozed';
+  const status = decisionStatus(r, now.getTime());
+  if (status === 'bought') return r.decision === 'continued' && r.confirmed === true ? 'confirmed' : 'olderBought';
+  return status === 'didnt-buy' ? 'changedMind' : 'waiting';
+}
+
+/** Checkout counts and money per outcome for a list of decisions (money as "$1,234.56"). */
+function moneyFacts(list, now) {
+  const by = { snoozed: [], confirmed: [], waiting: [], changedMind: [], olderBought: [] };
+  for (const r of list) by[outcomeOf(r, now)].push(r);
+  const continued = [...by.waiting, ...by.changedMind];
+  return {
+    checkoutsPaused: list.length,
+    moneySpent: { amount: money.format(sumAmounts(by.confirmed)), confirmedPurchases: by.confirmed.length },
+    continuedNotConfirmed: { amount: money.format(sumAmounts(continued)), checkouts: continued.length, ofWhichChangedMind: by.changedMind.length },
+    moneySaved: { amount: money.format(sumAmounts(by.snoozed)), snoozedCheckouts: by.snoozed.length },
+    ...(by.olderBought.length ? { olderRecordsMarkedBought: { amount: money.format(sumAmounts(by.olderBought)), checkouts: by.olderBought.length } } : {}),
+  };
+}
+
+const OUTCOME_LABELS = {
+  snoozed: 'snoozed (Save for 24 hours)',
+  confirmed: 'confirmed purchase',
+  waiting: 'continued to checkout, not confirmed yet',
+  changedMind: "continued to checkout, then didn't buy",
+  olderBought: 'marked bought (older record)',
+};
+
+/** A day's worth of goal saving at this monthly savings (30.44 days a month). */
+const dailySavings = (monthly) => monthly / 30.44;
+
 /**
  * Runs a validated tool on the dashboard's data:
  *   data: { records (decision history), goals, rules, monthlySavings, checkin, now (Date) }
- * Read tools return facts; action tools return { proposal } (nothing is written here).
+ *   options.compact  shorter results for Gemini Nano (fewer stores and rows)
+ * The words are chosen so no model mixes up checkouts and spending: a "checkout" is any checkout
+ * TradeOff paused; only confirmed orders are "purchases" and "spent". Money comes pre-formatted
+ * ("$10,999.56"). Read tools return facts; action tools return { proposal } (nothing is written).
  */
-export function runTool(name, args, data) {
+export function runTool(name, args, data, { compact = false } = {}) {
   const now = data.now ?? new Date();
   const records = (data.records ?? []).map(normalizeDecision);
   switch (name) {
     case 'get_stats': {
       const s = computeStats(records, { period: args.period, now });
+      const { start, end } = periodRange(args.period, now);
+      const inPeriod = records.filter((r) => r.createdAt && r.createdAt >= start && r.createdAt < end);
+      const stores = new Map();
+      for (const r of inPeriod) if (r.store) stores.set(r.store, [...(stores.get(r.store) ?? []), r]);
+      const byStore = [...stores.entries()]
+        .sort((x, y) => y[1].length - x[1].length || x[0].localeCompare(y[0]))
+        .slice(0, compact ? 3 : 5)
+        .map(([store, list]) => {
+          const f = moneyFacts(list, now);
+          return {
+            store,
+            checkoutsPaused: f.checkoutsPaused,
+            moneySpent: f.moneySpent.amount,
+            confirmedPurchases: f.moneySpent.confirmedPurchases,
+            moneySaved: f.moneySaved.amount,
+            snoozedCheckouts: f.moneySaved.snoozedCheckouts,
+            continuedNotConfirmed: f.continuedNotConfirmed.amount,
+          };
+        });
       return {
-        period: s.period,
-        decisions: s.decisions,
-        saved: { count: s.saved.count, amount: s.saved.amount },
-        outcomes: { bought: s.outcomes.bought, confirmedOrders: s.outcomes.confirmed, waiting: s.outcomes.continued, didntBuy: s.outcomes.didntBuy },
-        topStores: s.topStores.map((t) => ({ store: t.store, count: t.count, amount: t.amount })),
-        intents: Object.fromEntries(INTENTS.filter((k) => s.intents.counts[k] > 0).map((k) => [INTENT_LABELS[k], s.intents.counts[k]])),
-        riskiestHourBand: HOUR_BANDS.find((b) => b.id === s.risk.band)?.label ?? 'none',
+        period: `this ${s.period}`,
+        ...moneyFacts(inPeriod, now),
+        byStore,
+        whatWasBehindCheckouts: Object.fromEntries(INTENTS.filter((k) => s.intents.counts[k] > 0).map((k) => [INTENT_LABELS[k], s.intents.counts[k]])),
+        riskiestTimeOfDay: HOUR_BANDS.find((b) => b.id === s.risk.band)?.label ?? 'none',
         riskiestDay: s.risk.day ?? 'none',
-        averageImpulse: s.impulse.average ?? 'none',
-        onDeviceShare: s.routes.onDeviceShare === null ? 'none' : `${s.routes.onDeviceShare}%`,
-        streak: { calmDaysInARow: s.streak.current, best: s.streak.best },
+        averageImpulseLevel: s.impulse.average ?? 'none',
+        calmDaysInARow: s.streak.current,
+        bestCalmStreak: s.streak.best,
+        ...(compact ? {} : { realityChecksOnThisDevice: s.routes.onDeviceShare === null ? 'none' : `${s.routes.onDeviceShare}%` }),
       };
     }
     case 'list_decisions': {
@@ -214,34 +267,49 @@ export function runTool(name, args, data) {
         .filter((r) => !args.decision || decisionStatus(r, now.getTime()) === args.decision)
         .filter((r) => !args.hourBand || bandOf(r.createdAt).id === args.hourBand)
         .sort((a, b) => b.createdAt - a.createdAt);
+      const limit = compact ? Math.min(args.limit, 5) : args.limit;
       return {
-        period: args.period,
-        count: matched.length,
-        totalAmount: sumAmounts(matched),
-        decisions: matched.slice(0, args.limit).map((r) => ({
+        period: args.period === 'all' ? 'all time' : `this ${args.period}`,
+        ...moneyFacts(matched, now),
+        checkouts: matched.slice(0, limit).map((r) => ({
           date: shortDate.format(r.createdAt),
           day: DAYS[r.createdAt.getDay()],
-          hourBand: bandOf(r.createdAt).label,
+          timeOfDay: bandOf(r.createdAt).label,
           store: r.store,
           item: r.itemName,
-          amount: r.amount,
-          decision: STATUS_LABELS[decisionStatus(r, now.getTime())],
-          intent: r.intent ? INTENT_LABELS[r.intent] : 'none',
-          impulseLevel: r.impulseLevel ?? 'unknown',
+          amount: money.format(r.amount),
+          outcome: OUTCOME_LABELS[outcomeOf(r, now)],
+          ...(r.intent ? { behindIt: INTENT_LABELS[r.intent] } : {}),
+          ...(compact ? {} : { impulseLevel: r.impulseLevel ?? 'unknown' }),
         })),
       };
     }
-    case 'get_goals':
+    case 'get_goals': {
+      const monthly = Number(data.monthlySavings) > 0 ? Number(data.monthlySavings) : DEFAULT_MONTHLY_SAVINGS;
+      const { start } = periodRange('month', now);
+      const thisMonth = moneyFacts(records.filter((r) => r.createdAt && r.createdAt >= start), now);
+      const spentCents = Math.round(Number(thisMonth.moneySpent.amount.replace(/[$,]/g, '')) * 100);
       return {
-        monthlySavings: data.monthlySavings ?? null,
-        goals: (data.goals ?? []).map((g) => ({
-          name: g.goalName,
-          type: g.goalType ?? 'savings',
-          target: Number(g.goalTarget) || 0,
-          saved: Number(g.goalCurrent) || 0,
-          stillNeeded: Math.max(0, Math.round(((Number(g.goalTarget) || 0) - (Number(g.goalCurrent) || 0)) * 100) / 100),
-        })),
+        monthlySavings: money.format(monthly),
+        ...(Number(data.monthlySavings) > 0 ? {} : { monthlySavingsIsAnEstimate: true }),
+        thisMonth: { moneySpent: thisMonth.moneySpent.amount, confirmedPurchases: thisMonth.moneySpent.confirmedPurchases, moneySaved: thisMonth.moneySaved.amount, snoozedCheckouts: thisMonth.moneySaved.snoozedCheckouts },
+        goals: (data.goals ?? []).map((g) => {
+          const target = Number(g.goalTarget) || 0;
+          const saved = Number(g.goalCurrent) || 0;
+          const needed = Math.max(0, Math.round((target - saved) * 100) / 100);
+          return {
+            name: g.goalName,
+            type: g.goalType ?? 'savings',
+            target: money.format(target),
+            saved: money.format(saved),
+            stillNeeded: money.format(needed),
+            monthsToReachAtCurrentSavings: needed > 0 ? Math.ceil(needed / monthly) : 0,
+            with100MoreAMonth: { extraPerMonth: money.format(100), monthlySavings: money.format(monthly + 100), monthsToReach: needed > 0 ? Math.ceil(needed / (monthly + 100)) : 0 },
+            daysSoonerIfThisMonthsSpendingHadGoneToIt: spentCents > 0 ? Math.max(1, Math.ceil(spentCents / 100 / dailySavings(monthly))) : 0,
+          };
+        }),
       };
+    }
     case 'get_rules':
       return {
         rules: (data.rules ?? []).map((r) => ({ name: ruleName(r), does: describeRule(r), on: r.enabled, type: r.type, ...(r.type === 'site_cooldown' ? { store: r.store, seconds: r.seconds, weekdaysOnly: r.weekdaysOnly } : {}) })),
@@ -275,19 +343,19 @@ export function cloudView(name, result, { showStores = false } = {}) {
   if (!result || result.error) return result;
   switch (name) {
     case 'get_stats': {
-      const { riskiestDay: _day, topStores, ...rest } = result; // eslint-disable-line no-unused-vars
-      return { ...rest, topStores: topStores.map((t, i) => (showStores ? t : { rank: i + 1, count: t.count, amount: t.amount })) };
+      const { riskiestDay: _day, byStore, ...rest } = result; // eslint-disable-line no-unused-vars
+      const withoutName = ({ store: _s, ...t }, i) => ({ rank: i + 1, ...t }); // eslint-disable-line no-unused-vars
+      return { ...rest, byStore: showStores ? byStore : byStore.map(withoutName) };
     }
     case 'list_decisions': {
-      const tally = (key) => result.decisions.reduce((acc, d) => ({ ...acc, [d[key]]: (acc[d[key]] ?? 0) + 1 }), {});
+      const { checkouts, ...totals } = result;
+      const tally = (key) => checkouts.reduce((acc, d) => (d[key] ? { ...acc, [d[key]]: (acc[d[key]] ?? 0) + 1 } : acc), {});
       return {
-        period: result.period,
-        count: result.count,
-        totalAmount: result.totalAmount,
-        shownDecisions: result.decisions.length,
-        byDecision: tally('decision'),
-        byIntent: tally('intent'),
-        byHourBand: tally('hourBand'),
+        ...totals,
+        shownCheckouts: checkouts.length,
+        byOutcome: tally('outcome'),
+        byWhatWasBehindIt: tally('behindIt'),
+        byTimeOfDay: tally('timeOfDay'),
         ...(showStores ? { byStore: tally('store') } : {}),
       };
     }

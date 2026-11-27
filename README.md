@@ -242,6 +242,15 @@ Besides the built-in stores (the demo store and Amazon), TradeOff runs on any ht
   - **What the cloud gets:** totals, counts and labels only. No store names, item names, dates or days.
   - **The one exception:** a clearly labelled switch, "Let the cloud coach see store names" (off by default; `users/{uid}.agentCloudStores`), adds store names. Item names and dates never go.
 - **Checked answers:** every number in an answer must come from a tool result the model saw. Otherwise the tool results are shown plainly. Each answer shows its On-device / Cloud badge, the tools it looked up, and what left this device.
+- **Clear money words:** the tool results keep four things apart, in total and per store: checkouts paused, money spent (confirmed purchases only), money continued to checkout without a confirmed order, and money saved (snoozed). Money is pre-formatted ("$10,999.56"), and the number check accepts it. The agent says "checkouts" for paused checkouts and calls only confirmed ones "purchases" or "spent".
+- **Goal questions:** `get_goals` returns facts computed in code: still needed, months at the current monthly savings, with $100 more a month, and days sooner if this month's spending had gone to the goal. Read-only tools never ask permission; an answer that offers to "look into it" is replaced by the facts. With several goals and none named, TradeOff asks which one and offers them as choices, before any model runs. Each answer has at most one action card.
+- **On-device reliability:**
+  - **Waiting, not falling back:** Gemini Nano waits up to 25 s for other on-device work (Wrapped and the Coach write their sentences on Nano when the dashboard opens) instead of falling back.
+  - **A flat step format:** the tool's arguments are plain fields; there's no JSON inside a string.
+  - **The prompt:** few-shot examples, including a good goal answer, and shorter tool results.
+  - **Retries:** each step gets two tries and then a simpler prompt.
+  - **The reason is shown:** when the cloud answers instead, the reason appears under the answer ("Gemini Nano couldn't finish this one, so the cloud answered.").
+- **Step log:** `[agent] step 1 …` shows the tool called, the route and why it fell back. It's on with `npm run dev`; on the hosted dashboard, run `localStorage.setItem('tradeoff:agent-log', '1')` in the console and reload.
 - **Daily check-in:** opening the dashboard posts one short note, once a day, when there's enough history: a win, a pattern, and one suggested action card. If the agent proposes nothing, the Coach's top suggestion is used.
 - **Weekly reminder:** `propose_checkin` (applied from its card) saves `users/{uid}.checkin`.
   - **The notification:** the extension sets a weekly `chrome.alarms` alarm for it, and a Chrome notification opens the dashboard's agent (`#ask`).

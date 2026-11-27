@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { checkAnswer, parseStep, runAgentLoop } from './agent.js';
+import { STEP_SCHEMA, buildStepPrompt, checkAnswer, clarifyGoal, parseStep, runAgentLoop } from './agent.js';
 import { cloudView, runTool, validateToolCall } from './agentTools.js';
 
 const NOW = new Date(2026, 10, 25, 20, 0); // Wednesday
@@ -82,10 +82,7 @@ describe('no write without Apply', () => {
     ]);
     const out = await runAgentLoop({ step, data: d, route: 'on-device' });
     assert.equal(JSON.stringify(d), before, 'the data is untouched');
-    assert.deepEqual(out.proposals, [
-      { kind: 'rule', rule: { type: 'night_pause', seconds: 30, startHour: 23, endHour: 4 } },
-      { kind: 'monthly_savings', amount: 700 },
-    ], 'at most 2 cards per answer');
+    assert.deepEqual(out.proposals, [{ kind: 'rule', rule: { type: 'night_pause', seconds: 30, startHour: 23, endHour: 4 } }], 'at most 1 card per answer');
   });
 
   it('the tools module has no way to write: no Firestore, no settings writers', async () => {
@@ -99,7 +96,7 @@ describe('no write without Apply', () => {
 
 describe('the number check: every number must come from a tool result', () => {
   it('an answer using only the tool’s numbers is kept', async () => {
-    const { step } = script([{ calls: [{ name: 'get_stats', args: { period: 'week' } }] }, { answer: 'This week you snoozed $249.99 across 1 save, and 2 of your checkouts were Ignore & Buy.' }]);
+    const { step } = script([{ calls: [{ name: 'get_stats', args: { period: 'week' } }] }, { answer: 'This week TradeOff paused 3 checkouts: you snoozed 1 worth $249.99 and spent $98.00 on 1 confirmed purchase.' }]);
     const out = await runAgentLoop({ step, data: data(), route: 'on-device' });
     assert.equal(out.validated, true, out.reason);
     assert.match(out.text, /\$249\.99/);
@@ -110,7 +107,7 @@ describe('the number check: every number must come from a tool result', () => {
     const out = await runAgentLoop({ step, data: data(), route: 'on-device' });
     assert.equal(out.validated, false);
     assert.match(out.reason, /isn't in the stats/);
-    assert.match(out.text, /^This week: 3 checkouts paused, \$249\.99 snoozed across 1 save,/);
+    assert.equal(out.text, 'This week: TradeOff paused 3 checkouts. You spent $98.00 on 1 confirmed purchase, snoozed 1 checkout worth $249.99, and $30.00 went to checkout without a confirmed order.');
   });
 
   it('numbers with no tool call at all are refused; shaming is refused', () => {
@@ -136,7 +133,7 @@ describe('the cloud gets totals, counts and labels only', () => {
     for (const secret of ['allbirds', 'Northwind', 'Tree Runner', 'Earbuds', 'Wool socks', 'Nov 24', 'Monday', 'Tuesday', 'Wednesday']) {
       assert.ok(!sent.includes(secret), secret);
     }
-    assert.match(sent, /"count":3/);
+    assert.match(sent, /"checkoutsPaused":3/);
     assert.match(sent, /"Your store pause"/);
     // The card shown to the user still has the real store (it never left the device).
     assert.equal(out.proposals[0].rule.store, 'allbirds.com');
@@ -157,7 +154,12 @@ describe('the cloud gets totals, counts and labels only', () => {
 
 describe('reading Gemini Nano’s steps (structured output)', () => {
   it('a tool call, an answer, and anything unreadable', () => {
-    assert.deepEqual(parseStep('{"kind":"tool","tool":"get_stats","args":"{\\"period\\":\\"week\\"}","answer":""}'), { calls: [{ name: 'get_stats', args: { period: 'week' } }] });
+    assert.deepEqual(parseStep('{"kind":"tool","tool":"get_stats","period":"week","answer":""}'), { calls: [{ name: 'get_stats', args: { period: 'week' } }] });
+    assert.deepEqual(parseStep('{"kind":"tool","tool":"propose_rule","ruleType":"night_pause","seconds":30,"startHour":23,"endHour":4,"period":"week","answer":""}'), {
+      calls: [{ name: 'propose_rule', args: { type: 'night_pause', params: { seconds: 30, startHour: 23, endHour: 4 } } }],
+    }, 'a flat step: only the fields that tool takes');
+    assert.deepEqual(parseStep('{"kind":"tool","tool":"propose_goal","goalName":"Lisbon","goalType":"trip","target":1500,"answer":""}'), { calls: [{ name: 'propose_goal', args: { name: 'Lisbon', type: 'trip', target: 1500 } }] });
+    assert.deepEqual(parseStep('{"kind":"tool","tool":"get_stats","args":"{\\"period\\":\\"week\\"}","answer":""}'), { calls: [{ name: 'get_stats', args: { period: 'week' } }] }, 'the earlier format still reads');
     assert.deepEqual(parseStep('{"kind":"answer","tool":"none","args":"{}","answer":"All good."}'), { answer: 'All good.' });
     assert.equal(parseStep('not json'), null);
     assert.equal(parseStep('{"kind":"tool","tool":"rm_rf","args":"{}","answer":""}'), null);
@@ -168,6 +170,88 @@ describe('reading Gemini Nano’s steps (structured output)', () => {
     const out = await runAgentLoop({ step: forever, data: data(), route: 'on-device', maxCalls: 3 });
     assert.equal(out.calls.length, 3);
     assert.equal(out.validated, false);
-    assert.match(out.text, /Stocks: \$1,200\.00 of \$5,000\.00 saved\./);
+    assert.match(out.text, /Stocks: \$1,200\.00 of \$5,000\.00 saved, \$3,800\.00 still needed, about 7 months at \$600\.00 a month\./);
+  });
+});
+
+describe('clear money facts: checkouts, spent (confirmed only), continued, saved', () => {
+  // 23 Ignore & Buy checkouts, only 6 confirmed; 4 snoozed.
+  const many = [
+    ...Array.from({ length: 6 }, (_, i) => ({ decision: 'continued', confirmed: true, amount: 100, store: 'allbirds.com', itemName: 'A', createdAt: at(20 + (i % 5), 12) })),
+    ...Array.from({ length: 17 }, (_, i) => ({ decision: 'continued', amount: 50, store: 'Northwind Supply (demo)', itemName: 'B', createdAt: at(20 + (i % 5), 13) })),
+    ...Array.from({ length: 4 }, () => ({ decision: 'saved', amount: 249.99, store: 'Northwind Supply (demo)', itemName: 'C', createdAt: at(22, 14) })),
+  ];
+  const d = { ...data(), records: many };
+
+  it('get_stats keeps them apart, in total and per store, with money as "$1,234.56"', () => {
+    const r = runTool('get_stats', { period: 'month' }, d);
+    assert.equal(r.checkoutsPaused, 27);
+    assert.deepEqual(r.moneySpent, { amount: '$600.00', confirmedPurchases: 6 });
+    assert.equal(r.continuedNotConfirmed.checkouts, 17);
+    assert.equal(r.continuedNotConfirmed.amount, '$850.00');
+    assert.deepEqual(r.moneySaved, { amount: '$999.96', snoozedCheckouts: 4 });
+    assert.deepEqual(r.byStore[0], { store: 'Northwind Supply (demo)', checkoutsPaused: 21, moneySpent: '$0.00', confirmedPurchases: 0, moneySaved: '$999.96', snoozedCheckouts: 4, continuedNotConfirmed: '$850.00' });
+  });
+
+  it('on the device the results are shorter but use the same fields (6 confirmed purchases, not 23)', () => {
+    const compact = runTool('get_stats', { period: 'month' }, d, { compact: true });
+    assert.deepEqual(compact.moneySpent, { amount: '$600.00', confirmedPurchases: 6 });
+    assert.ok(compact.byStore.length <= 3);
+    assert.ok(runTool('list_decisions', { period: 'month', limit: 20 }, d, { compact: true }).checkouts.length <= 5);
+  });
+
+  it('the cloud gets the same fields, ranked instead of named', () => {
+    const view = cloudView('get_stats', runTool('get_stats', { period: 'month' }, d));
+    assert.deepEqual(view.moneySpent, { amount: '$600.00', confirmedPurchases: 6 });
+    assert.deepEqual(Object.keys(view.byStore[0]).slice(0, 2), ['rank', 'checkoutsPaused']);
+    assert.ok(!JSON.stringify(view).includes('allbirds'));
+  });
+
+  it('the number check accepts money as the tools write it', () => {
+    assert.deepEqual(checkAnswer('You spent $10,999.56 on 6 confirmed purchases.', [{ moneySpent: { amount: '$10,999.56', confirmedPurchases: 6 } }]), { ok: true });
+    assert.equal(checkAnswer('You spent $11,000 on 6 confirmed purchases.', [{ moneySpent: { amount: '$10,999.56', confirmedPurchases: 6 } }]).ok, false);
+  });
+
+  it('the instructions say what each word means', () => {
+    const prompt = buildStepPrompt('Where did my money go this month?', []);
+    assert.match(prompt, /Only confirmed purchases are "purchases" or money "spent"/);
+    assert.match(prompt, /never call it spent/);
+    assert.match(prompt, /Read-only tools .* never need permission: call them right away/);
+  });
+});
+
+describe('goal questions get a concrete answer', () => {
+  it('get_goals: still needed, months at current savings, with 100 more, days sooner (all computed in code)', () => {
+    const d = { ...data(), records: [{ decision: 'continued', confirmed: true, amount: 98, store: 's', createdAt: at(24) }] };
+    const g = runTool('get_goals', {}, d);
+    assert.equal(g.monthlySavings, '$600.00');
+    assert.deepEqual(g.thisMonth, { moneySpent: '$98.00', confirmedPurchases: 1, moneySaved: '$0.00', snoozedCheckouts: 0 });
+    assert.deepEqual(g.goals[0], {
+      name: 'Stocks', type: 'investment', target: '$5,000.00', saved: '$1,200.00', stillNeeded: '$3,800.00',
+      monthsToReachAtCurrentSavings: 7, with100MoreAMonth: { extraPerMonth: '$100.00', monthlySavings: '$700.00', monthsToReach: 6 }, daysSoonerIfThisMonthsSpendingHadGoneToIt: 5,
+    });
+  });
+
+  it('several goals, none named: asks which, with the goals as choices (no model); one goal or a named one: no question', () => {
+    const goals = [{ goalName: 'Stocks' }, { goalName: 'Lisbon trip' }];
+    assert.deepEqual(clarifyGoal('Help me reach my goal sooner.', goals), {
+      text: 'Which goal should we look at?',
+      choices: [{ label: 'Stocks', question: 'Help me reach my Stocks goal sooner.' }, { label: 'Lisbon trip', question: 'Help me reach my Lisbon trip goal sooner.' }],
+    });
+    assert.equal(clarifyGoal('Help me reach my Stocks goal sooner.', goals), null);
+    assert.equal(clarifyGoal('Help me reach my goal sooner.', [goals[0]]), null);
+    assert.equal(clarifyGoal('Where did my money go?', goals), null);
+  });
+
+  it('read-only tools never need permission: an answer that offers to look something up is refused', () => {
+    assert.match(checkAnswer('You are doing well. Would you like me to review your recent checkout activity?', []).reason, /offered to look/);
+  });
+
+  it('the on-device prompt has few-shot examples of the steps, including a good goal answer', () => {
+    const prompt = buildStepPrompt('Help me reach my Stocks goal sooner.', []);
+    assert.match(prompt, /Example 2\. User: Help me reach my Trip goal sooner\.\n\{"kind":"tool","tool":"get_goals","answer":""\}/);
+    assert.match(prompt, /"tool":"propose_monthly_savings","amount":600/);
+    assert.ok(!/Example/.test(buildStepPrompt('x', [], { simple: true })), 'the simpler retry prompt is short');
+    assert.equal(STEP_SCHEMA.properties.args, undefined, 'no JSON inside a string any more');
   });
 });

@@ -119,7 +119,7 @@ export default function AgentPanel({ uid, history, goals, settings, now }) {
               {m.text}
             </p>
           ) : (
-            <AgentMessage key={m.id} uid={uid} message={m} rules={settings.rules ?? []} />
+            <AgentMessage key={m.id} uid={uid} message={m} rules={settings.rules ?? []} busy={busy} onAsk={ask} />
           )
         )}
         {busy && (
@@ -196,7 +196,7 @@ function CloudStoresSetting({ uid, on, disabled }) {
   );
 }
 
-function AgentMessage({ uid, message, rules }) {
+function AgentMessage({ uid, message, rules, busy, onAsk }) {
   const { result, checkin } = message;
   const ui = ROUTE_UI[result.route] ?? ROUTE_UI.code;
   return (
@@ -215,6 +215,22 @@ function AgentMessage({ uid, message, rules }) {
         {result.calls.length > 0 && <span className="text-[11px] text-zinc-500">Looked up: {[...new Set(result.calls.map((c) => c.name))].join(', ')}</span>}
       </div>
       <p className="mt-3 text-sm leading-relaxed text-white">{result.text}</p>
+      {result.fallbackNote && <p className="mt-1.5 text-xs text-zinc-500">{result.fallbackNote}</p>}
+      {result.choices?.length > 0 && (
+        <div className="mt-3 flex flex-wrap gap-2">
+          {result.choices.map((c) => (
+            <button
+              key={c.label}
+              type="button"
+              disabled={busy}
+              onClick={() => onAsk(c.question)}
+              className={`rounded-full border border-emerald-400/30 bg-emerald-500/10 px-3 py-1 text-xs font-medium text-emerald-200 hover:bg-emerald-500/20 disabled:opacity-50 ${focusRing}`}
+            >
+              {c.label}
+            </button>
+          ))}
+        </div>
+      )}
       {result.proposals.length > 0 && (
         <ul className="mt-3 space-y-2">
           {result.proposals.map((p, i) => (

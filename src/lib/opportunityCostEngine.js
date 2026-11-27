@@ -13,7 +13,7 @@ import {
   import { buildWrappedPrompt, cleanSummary, cloudVariables, fallbackSummary, validateSummary } from './wrappedSummary';
   import { buildCoachPrompt, cleanReason, coachCloudVariables, validateCoachReason } from './coach';
   import { acceptRephrasing, buildRephrasePrompt } from './devilsAdvocate';
-  import { AGENT_INSTRUCTIONS, STEP_SCHEMA, buildStepPrompt, parseStep, plainResults, runAgentLoop } from './agent';
+  import { AGENT_INSTRUCTIONS, STEP_SCHEMA, buildStepPrompt, clarifyGoal, parseStep, plainResults, runAgentLoop } from './agent';
   import { TOOL_DECLARATIONS, runTool } from './agentTools';
 
   // Re-exported so existing imports from this module keep working.
@@ -405,7 +405,7 @@ import {
 
   /* ---------- the TradeOff agent (dashboard, iteration I5) ---------- */
 
-  const AGENT_STEP_TIMEOUT_MS = 15_000;
+  const AGENT_STEP_TIMEOUT_MS = 20_000;
   let agentOnDeviceModel = null;
 
   /**
@@ -431,62 +431,118 @@ import {
     return call;
   }
 
+  const NANO_WAIT_MS = 25_000; // the dashboard may be writing Wrapped or Coach sentences on Nano at the same time
+
+  /** Waits (up to `ms`) for Gemini Nano to finish other prompts. True when it's free. */
+  async function waitForNano(ms) {
+    const until = performance.now() + ms;
+    while ((preloadInProgress || onDeviceGenerationsInFlight > 0) && performance.now() < until) {
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+    return !preloadInProgress && onDeviceGenerationsInFlight === 0;
+  }
+
+  /** Why a question went to the cloud, in the words shown under the answer. */
+  export const AGENT_FALLBACK_NOTES = {
+    unavailable: 'Gemini Nano isn’t available in this browser, so the cloud answered.',
+    disabled: 'The on-device route is switched off, so the cloud answered.',
+    busy: 'Gemini Nano was busy with another task, so the cloud answered.',
+    format: 'Gemini Nano couldn’t finish this one, so the cloud answered.',
+    timeout: 'Gemini Nano couldn’t finish this one in time, so the cloud answered.',
+    error: 'Gemini Nano couldn’t finish this one, so the cloud answered.',
+  };
+
+  /**
+   * The agent's step log: on localhost (npm run dev), or on the hosted dashboard after
+   * localStorage.setItem('tradeoff:agent-log', '1'). Tool names, arguments and routes only.
+   */
+  function agentLogger() {
+    let on = Boolean(import.meta.env.DEV);
+    try {
+      on ||= globalThis.localStorage?.getItem('tradeoff:agent-log') === '1';
+    } catch {
+      // storage blocked
+    }
+    let n = 0;
+    return (what, detail) => {
+      if (on) console.info(`[agent] step ${(n += 1)} ${what}`, detail ?? '');
+    };
+  }
+
   /**
    * Answers a question with the agent (agent.js). Never writes anything; proposals come back as
    * action cards for the dashboard to show.
    *   data         the dashboard's data: { records, goals, rules, monthlySavings, checkin, now }
    *   showStores   the user's "Let the cloud coach see store names" setting (off by default)
-   * 1. Gemini Nano on this device, full tool results. If Nano isn't available, or can't follow the
-   *    tool format twice in a row, the question goes to the cloud.
+   * 0. A goal question with several goals and none named: ask which (built in code, no model).
+   * 1. Gemini Nano on this device, with the (shorter) full tool results. It waits for other
+   *    on-device prompts to finish; each step gets two tries and then a simpler prompt.
    * 2. The cloud (Remote Config agent_cloud_model) with Firebase AI Logic function calling; each
    *    tool result is reduced to totals, counts and labels before it is sent.
-   * 3. Neither: this month's stats in plain words, built in code.
-   * Never throws: { route, text, validated, reason, proposals, calls, sentToCloud, latencyMs }.
+   * 3. Neither: this month's facts in plain words, built in code.
+   * Never throws: { route, text, validated, reason, proposals, choices, calls, sentToCloud,
+   *   fallbackCode, fallbackNote, latencyMs }.
    */
   export async function runAgent(question, data, { showStores = false } = {}) {
     const startedAt = performance.now();
-    const config = await getEngineConfig();
-    const finish = (route, out, sentToCloud = null, reason = out.reason ?? null) => ({
+    const log = agentLogger();
+    const finish = (route, out, extra = {}) => ({
       route,
       text: out.text,
       validated: out.validated,
-      reason,
+      reason: out.reason ?? null,
       proposals: out.proposals ?? [],
+      choices: out.choices ?? [],
       calls: (out.calls ?? []).map((c) => ({ name: c.name, args: c.args })),
-      sentToCloud,
+      sentToCloud: null,
+      fallbackCode: null,
+      fallbackNote: null,
       latencyMs: elapsed(startedAt),
+      ...extra,
     });
-    let fallbackReason;
 
-    if (await nanoFree(config)) {
+    const which = clarifyGoal(question, data.goals);
+    if (which) {
+      log('code: asked which goal', which.choices.map((c) => c.label));
+      return finish('code', { text: which.text, validated: true, choices: which.choices });
+    }
+
+    const config = await getEngineConfig();
+    let fallbackCode;
+    let fallbackDetail = '';
+    if (!config.onDeviceEnabled) fallbackCode = 'disabled';
+    else if ((await getOnDeviceStatus()) !== 'available') fallbackCode = 'unavailable';
+    else if (!(await waitForNano(NANO_WAIT_MS))) fallbackCode = 'busy';
+    else {
       try {
         await withTimeout(warmUpOnDevice(), ON_DEVICE_SETUP_TIMEOUT_MS, 'Gemini Nano setup');
         const history = [];
         const step = async (feedback, { last }) => {
           if (feedback) history.push(...feedback);
-          for (let attempt = 0; attempt < 2; attempt += 1) {
-            const result = await withTimeout(generateAgentStep(buildStepPrompt(question, history, { forceAnswer: last })), AGENT_STEP_TIMEOUT_MS, 'Gemini Nano');
+          for (const simple of [false, false, true]) {
+            const result = await withTimeout(generateAgentStep(buildStepPrompt(question, history, { forceAnswer: last, simple })), AGENT_STEP_TIMEOUT_MS, 'Gemini Nano');
             const parsed = parseStep(result.response.text());
             if (parsed) return parsed;
+            log('on-device: a step that wasn’t valid JSON', simple ? 'after the simpler prompt too' : 'trying again');
           }
-          throw Object.assign(new Error("Gemini Nano couldn't follow the tool format"), { name: 'NanoToolFormat' });
+          throw Object.assign(new Error("Gemini Nano's steps weren't valid JSON three times"), { name: 'NanoToolFormat' });
         };
-        const out = await runAgentLoop({ step, data, route: 'on-device' });
+        const out = await runAgentLoop({ step, data, route: 'on-device', log });
         onDeviceWarm = true;
         return finish('on-device', out);
       } catch (err) {
-        fallbackReason = isTimeout(err) ? 'Gemini Nano was too slow.' : `${err?.message ?? 'Gemini Nano failed'}.`;
-        console.info('[engine] agent: on-device route failed, trying the cloud:', fallbackReason);
+        fallbackCode = isTimeout(err) ? 'timeout' : err?.name === 'NanoToolFormat' ? 'format' : 'error';
+        fallbackDetail = err?.message ?? '';
       }
-    } else {
-      fallbackReason = 'Gemini Nano isn’t available or is busy.';
     }
+    log(`fell back to the cloud (${fallbackCode})`, fallbackDetail);
+    const fallback = { fallbackCode, fallbackNote: AGENT_FALLBACK_NOTES[fallbackCode] };
 
     const codeOnly = (reason) => {
       const stats = runTool('get_stats', { period: 'month' }, data);
-      return finish('code', { text: plainResults([{ name: 'get_stats', result: stats }]), validated: false, proposals: [], calls: [] }, null, reason);
+      return finish('code', { text: plainResults([{ name: 'get_stats', result: stats }]), validated: false, reason }, fallback);
     };
-    if (!cloudAvailable) return codeOnly(`${fallbackReason} The cloud route needs App Check, which isn't set up on this site.`);
+    if (!cloudAvailable) return codeOnly('The cloud route needs App Check, which isn’t set up on this site.');
 
     const sentToCloud = { question, results: [] };
     try {
@@ -504,12 +560,12 @@ import {
         if (calls.length) return { calls: calls.map((c) => ({ name: c.name, args: c.args })) };
         return { answer: result.response.text() };
       };
-      const out = await runAgentLoop({ step, data, route: 'cloud', showStores });
-      return finish('cloud', out, sentToCloud, out.reason ?? fallbackReason);
+      const out = await runAgentLoop({ step, data, route: 'cloud', showStores, log });
+      return finish('cloud', out, { ...fallback, sentToCloud });
     } catch (err) {
-      console.info('[engine] agent: the cloud failed:', err?.message ?? err);
+      log('the cloud failed', err?.message ?? String(err));
       const failed = codeOnly(friendlyCloudError(err, config.agentModel));
-      return { ...failed, sentToCloud: sentToCloud.results.length || sentToCloud.question ? sentToCloud : null };
+      return { ...failed, sentToCloud };
     }
   }
 
