@@ -139,7 +139,7 @@ export function coachRuleEffect({ type, params }, { forCloud = false } = {}) {
     case 'night_pause':
       return `adds ${wait} before Ignore & Buy unlocks late at night`;
     case 'ad_pause':
-      return `makes Ignore & Buy wait at least ${wait} when you arrive from an ad or social media`;
+      return `adds ${wait} before Ignore & Buy unlocks when you arrive from an ad or social media`;
     case 'site_cooldown':
       return `adds ${wait} before Ignore & Buy unlocks at ${forCloud ? 'that store' : params.store}${params.weekdaysOnly ? ' on weekdays' : ''}`;
     case 'daily_cap':

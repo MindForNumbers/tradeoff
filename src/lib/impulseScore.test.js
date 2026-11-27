@@ -133,11 +133,19 @@ describe('parseBossConfig', () => {
   it('replaces only the invalid values', () => {
     assert.deepEqual(
       parseBossConfig({ mediumThreshold: 35, highThreshold: 75, mediumCooldownSeconds: -1, highCooldownSeconds: 12.5 }),
-      { mediumThreshold: 35, highThreshold: 75, mediumCooldownSeconds: 10, highCooldownSeconds: 30 }
+      { mediumThreshold: 35, highThreshold: 75, mediumCooldownSeconds: 10, highCooldownSeconds: 30, maxCooldownSeconds: 60 }
     );
     assert.equal(parseBossConfig({ highCooldownSeconds: 301 }).highCooldownSeconds, 30);
     assert.equal(parseBossConfig({ highCooldownSeconds: 0 }).highCooldownSeconds, 0, '0 switches a cooldown off');
     assert.equal(parseBossConfig({ mediumThreshold: Number.NaN }).mediumThreshold, 40);
+  });
+
+  it('boss_max_cooldown_seconds: 60 by default; invalid values fall back to 60', () => {
+    assert.equal(parseBossConfig(null).maxCooldownSeconds, 60);
+    assert.equal(parseBossConfig({ maxCooldownSeconds: 90 }).maxCooldownSeconds, 90);
+    for (const bad of [0, -5, 301, 45.5, Number.NaN, '60', null]) {
+      assert.equal(parseBossConfig({ maxCooldownSeconds: bad }).maxCooldownSeconds, 60, String(bad));
+    }
   });
 
   it('resets the thresholds as a pair if they are out of order', () => {

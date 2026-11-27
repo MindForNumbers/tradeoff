@@ -17,6 +17,8 @@ const DEFAULTS = {
   boss_high_threshold: DEFAULT_BOSS_CONFIG.highThreshold,
   boss_medium_cooldown_seconds: DEFAULT_BOSS_CONFIG.mediumCooldownSeconds,
   boss_high_cooldown_seconds: DEFAULT_BOSS_CONFIG.highCooldownSeconds,
+  // The most Coach rules can bring the Ignore & Buy wait to (I4b; the score's own cooldown is never cut).
+  boss_max_cooldown_seconds: DEFAULT_BOSS_CONFIG.maxCooldownSeconds,
 };
 
 let rcPromise = null;
@@ -85,6 +87,7 @@ export function getBossConfig() {
       highThreshold: intValue(rc, 'boss_high_threshold'),
       mediumCooldownSeconds: intValue(rc, 'boss_medium_cooldown_seconds'),
       highCooldownSeconds: intValue(rc, 'boss_high_cooldown_seconds'),
+      maxCooldownSeconds: intValue(rc, 'boss_max_cooldown_seconds'),
     })
   );
 }

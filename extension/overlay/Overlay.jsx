@@ -240,7 +240,7 @@ function Decide({ primaryRef, user, goal, onSelectGoal, facts, engine, impulse, 
         <BuyButton impulse={impulse} secondsLeft={secondsLeft} locked={buyLocked} onBuy={onBuy} />
       </div>
       <Cooldown impulse={impulse} secondsLeft={secondsLeft} />
-      <AppliedRules impulse={impulse} />
+      <AppliedRules impulse={impulse} secondsLeft={secondsLeft} />
 
       {user.status === 'signed-out' && (
         <p className="mt-4 text-center text-xs text-zinc-500">Sign in to track what you save.</p>
@@ -336,7 +336,7 @@ const LEVEL_UI = {
 };
 
 function ImpulseCard({ impulse }) {
-  if (impulse.status === 'unavailable') return null;
+  if (impulse.status === 'unavailable' || impulse.assessment?.lateRulesOnly) return null;
   if (impulse.status === 'loading') {
     return <div aria-hidden="true" className="mt-4 h-[92px] rounded-2xl border border-white/10 bg-white/5 motion-safe:animate-pulse" />;
   }
@@ -411,7 +411,7 @@ const RING_RADIUS = 9;
 const RING_LENGTH = 2 * Math.PI * RING_RADIUS;
 
 /** Countdown ring for a high-score cooldown. Steps once a second with reduced motion. */
-function CountdownRing({ secondsLeft, total }) {
+function CountdownRing({ secondsLeft, total, tone = 'text-rose-300' }) {
   const remaining = total > 0 ? secondsLeft / total : 0;
   return (
     <svg viewBox="0 0 24 24" className="h-5 w-5 shrink-0 -rotate-90" aria-hidden="true">
@@ -426,7 +426,7 @@ function CountdownRing({ secondsLeft, total }) {
         strokeLinecap="round"
         strokeDasharray={RING_LENGTH}
         strokeDashoffset={RING_LENGTH * (1 - remaining)}
-        className="text-rose-300 motion-safe:transition-[stroke-dashoffset] motion-safe:duration-1000 motion-safe:ease-linear"
+        className={`${tone} motion-safe:transition-[stroke-dashoffset] motion-safe:duration-1000 motion-safe:ease-linear`}
       />
     </svg>
   );
@@ -435,7 +435,8 @@ function CountdownRing({ secondsLeft, total }) {
 function BuyButton({ impulse, secondsLeft, locked, onBuy }) {
   const assessment = impulse.status === 'ready' ? impulse.assessment : null;
   const counting = secondsLeft > 0;
-  const showRing = counting && assessment?.level === 'high';
+  // The ring shows whenever Ignore & Buy is waiting: the score's cooldown, a Coach rule, or both.
+  const showRing = counting;
   return (
     <button
       type="button"
@@ -446,7 +447,9 @@ function BuyButton({ impulse, secondsLeft, locked, onBuy }) {
         locked ? 'cursor-not-allowed text-zinc-600' : 'text-zinc-400 hover:bg-white/5 hover:text-zinc-200'
       }`}
     >
-      {showRing && <CountdownRing secondsLeft={secondsLeft} total={assessment.cooldownSeconds} />}
+      {showRing && (
+        <CountdownRing secondsLeft={secondsLeft} total={assessment.cooldownSeconds} tone={assessment.level === 'high' ? 'text-rose-300' : 'text-amber-300'} />
+      )}
       Ignore &amp; Buy
       {counting && <span className="tabular-nums text-zinc-500">{secondsLeft}s</span>}
     </button>
@@ -481,7 +484,7 @@ function Cooldown({ impulse, secondsLeft }) {
             </>
           ) : (
             <>
-              Ignore &amp; Buy unlocks in <span className="tabular-nums">{secondsLeft}s</span>. Saving is available now.
+              This unlocks in <span className="tabular-nums">{secondsLeft}s</span>. Saving is available now.
             </>
           )}
         </p>
@@ -493,14 +496,16 @@ function Cooldown({ impulse, secondsLeft }) {
 /* ---------- Coach rules and the devil's advocate line (I4b) ---------- */
 
 /** The user's Coach rules that added to this cooldown: "Your late-night pause: +30 s". */
-function AppliedRules({ impulse }) {
+function AppliedRules({ impulse, secondsLeft }) {
   const rules = impulse.status === 'ready' ? impulse.assessment.rules : [];
   if (!rules.length) return null;
+  // A revisited checkout whose wait already ran out (it's kept across refreshes): "waited".
+  const done = secondsLeft === 0;
   return (
     <ul aria-label="Your rules" className="mt-2 flex flex-wrap justify-center gap-1.5">
       {rules.map((r) => (
         <li key={r.name} className="rounded-full border border-white/10 bg-white/5 px-2.5 py-0.5 text-xs text-zinc-300">
-          {r.name}: <span className="tabular-nums">+{r.seconds} s</span>
+          {r.name}: <span className="tabular-nums">{done ? `${r.seconds} s waited` : `+${r.seconds} s`}</span>
         </li>
       ))}
     </ul>

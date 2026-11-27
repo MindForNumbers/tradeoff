@@ -56,6 +56,8 @@ export const DEFAULT_BOSS_CONFIG = Object.freeze({
   highThreshold: 70,
   mediumCooldownSeconds: 10,
   highCooldownSeconds: 30,
+  // The most Coach rules can bring the total to (Remote Config boss_max_cooldown_seconds).
+  maxCooldownSeconds: 60,
 });
 
 export const MAX_COOLDOWN_SECONDS = 300;
@@ -153,6 +155,7 @@ export function parseBossConfig(raw) {
     highCooldownSeconds: intIn(r.highCooldownSeconds, 0, MAX_COOLDOWN_SECONDS)
       ? r.highCooldownSeconds
       : d.highCooldownSeconds,
+    maxCooldownSeconds: intIn(r.maxCooldownSeconds, 1, MAX_COOLDOWN_SECONDS) ? r.maxCooldownSeconds : d.maxCooldownSeconds,
   };
 }
 

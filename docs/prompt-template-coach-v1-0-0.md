@@ -89,6 +89,6 @@ Other inputs the code sends (one per suggestion type):
 
 ```
 { "fact": "3 of your 4 checkouts at a single store ended in Ignore & Buy.", "rule": "store pause", "ruleEffect": "adds 20 seconds before Ignore & Buy unlocks at that store on weekdays" }
-{ "fact": "Both of your 2 high-pull checkouts ended in Ignore & Buy.", "rule": "ad and social pause", "ruleEffect": "makes Ignore & Buy wait at least 20 seconds when you arrive from an ad or social media" }
+{ "fact": "Both of your 2 high-pull checkouts ended in Ignore & Buy.", "rule": "ad and social pause", "ruleEffect": "adds 20 seconds before Ignore & Buy unlocks when you arrive from an ad or social media" }
 { "fact": "You confirmed purchases on 2 days in the last 30 days, about $100.00 a day.", "rule": "daily cap", "ruleEffect": "adds 20 seconds before Ignore & Buy unlocks once today's confirmed purchases pass $100.00" }
 ```

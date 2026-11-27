@@ -401,7 +401,8 @@ async function handleImpulse(tabId, tabUrl = '') {
     // Coach rules that apply to this checkout right now. Checked on every request, so a rule that
     // was applied, switched or started to match since the cooldown was stored (the same checkout
     // visited again within 30 minutes) is never missed.
-    const coach = await loadRules();
+    // Both in parallel, so the answer comes well within the overlay's 4 seconds.
+    const [coach, config] = await Promise.all([loadRules(), loadBossConfig()]);
     let store = '';
     try {
       store = storeNameFor(new URL(tabUrl)) ?? '';
@@ -423,13 +424,12 @@ async function handleImpulse(tabId, tabUrl = '') {
     );
 
     if (!reused) {
-      const config = await loadBossConfig();
       const savedAt = checkoutKey ? await savedAtFor(checkoutKey, now) : null;
       const signals = signalsFor(visit, { now, localHour: new Date(now).getHours(), savedAt });
       const { score, reasons, breakdown } = computeImpulseScore(signals);
       const level = impulseLevel(score, config);
       // Coach rules add to the Boss Mechanics cooldown (never lower it; Save is never locked).
-      const { seconds, applied } = applyRules(cooldownSeconds(level, config), matched ?? []);
+      const { seconds, applied } = applyRules(cooldownSeconds(level, config), matched ?? [], config.maxCooldownSeconds);
       assessment = {
         score,
         level,

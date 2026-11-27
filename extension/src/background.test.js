@@ -40,7 +40,7 @@ before(async () => {
       sendMessage: async (message) => {
         forwarded.push(message);
         if (message.type === 'tradeoff:rules') return globalThis.__rulesReply ?? { ok: true, result: { rules: [], todayConfirmedTotal: null } };
-        if (message.type === 'tradeoff:boss-config') return { ok: true, result: null };
+        if (message.type === 'tradeoff:boss-config') return globalThis.__bossReply ?? { ok: true, result: null };
         if (message.type !== 'tradeoff:run') return { ok: true, result: {} };
         const again = checkRunPayload(message.payload);
         return again.ok ? { ok: true, result: { route: 'cloud' } } : { ok: false, error: { name: 'InvalidMessage', message: again.field } };
@@ -407,5 +407,47 @@ describe('bug fix: a rule applied after the checkout was first visited still app
     globalThis.__rulesReply = { ok: true, result: { rules: [{ ...rule, enabled: false }], todayConfirmedTotal: null } };
     assert.deepEqual((await impulse()).rules, []);
     globalThis.__rulesReply = undefined;
+  });
+});
+
+describe('rules enforce their seconds at every impulse level, up to the cap (Remote Config)', () => {
+  const DEMO = 'https://opportunity-cost-fe9d6.web.app/demo-store/checkout.html';
+  let tab = 60;
+  const fresh = async () => {
+    tab += 1;
+    const content = { id: ID, url: DEMO, tab: { id: tab, url: DEMO }, frameId: 0 };
+    await send({ type: 'tradeoff:signal', signal: 'page', arrival: { ad: false, social: false } }, content);
+    await send({ type: 'tradeoff:signal', signal: 'checkout', total: 249.99, item: 'Aurora Wireless Earbuds' }, content);
+    return { id: ID, url: `${ORIGIN}/overlay.html?total=249.99`, tab: { id: tab, url: DEMO }, frameId: 3 };
+  };
+  const store = (o) => ({ id: 'r1', type: 'site_cooldown', enabled: true, seconds: 20, store: 'Northwind Supply (demo)', weekdaysOnly: false, ...o });
+  const impulse = async (rules, boss = null) => {
+    globalThis.__rulesReply = { ok: true, result: { rules, todayConfirmedTotal: 500 } };
+    globalThis.__bossReply = { ok: true, result: boss };
+    const { reply } = await send({ type: 'tradeoff:impulse' }, await fresh());
+    return reply.result;
+  };
+
+  it('Low (score 10, no cooldown of its own) + a 20 s store rule: locked for 20 s', async () => {
+    const r = await impulse([store()]);
+    assert.equal(r.level, 'low');
+    assert.equal(r.cooldownSeconds, 20);
+    assert.ok(r.cooldownEndsAt > Date.now() + 18_000);
+    assert.deepEqual(r.rules, [{ name: 'Your Northwind Supply (demo) pause', seconds: 20 }]);
+  });
+
+  it('several rules: added up to the 60 s cap', async () => {
+    const rules = [store(), { id: 'r2', type: 'daily_cap', enabled: true, seconds: 30, amount: 100 }, store({ id: 'r3', seconds: 25 })];
+    const r = await impulse(rules);
+    assert.equal(r.cooldownSeconds, 60);
+    assert.deepEqual(r.rules.map((x) => x.seconds), [20, 30, 10]);
+  });
+
+  it('boss_max_cooldown_seconds from Remote Config sets the cap; an invalid value falls back to 60', async () => {
+    const rules = [store(), { id: 'r2', type: 'daily_cap', enabled: true, seconds: 30, amount: 100 }];
+    assert.equal((await impulse(rules, { maxCooldownSeconds: 35 })).cooldownSeconds, 35);
+    assert.equal((await impulse(rules, { maxCooldownSeconds: 'lots' })).cooldownSeconds, 50);
+    globalThis.__rulesReply = undefined;
+    globalThis.__bossReply = undefined;
   });
 });

@@ -47,6 +47,7 @@ describe('rules: only known types, bounded values', () => {
     assert.equal(ruleName(site), 'Your allbirds.com pause');
     assert.equal(describeRule(night), '+30 s on Ignore & Buy from 11 pm to 4 am');
     assert.equal(describeRule(cap), "+20 s on Ignore & Buy once today's confirmed purchases pass $100.00");
+    assert.equal(describeRule(ad), '+20 s on Ignore & Buy when you arrive from an ad or social media');
   });
 });
 
@@ -75,12 +76,46 @@ describe('enforcing rules: only ever adding friction', () => {
     assert.equal(matchRules([{ ...night, enabled: false }], { now: at(24, 23) }).length, 0);
   });
 
-  it('extras add on top; "at least" raises to a minimum; never lowers; capped at 300 s', () => {
-    const m = matchRules([night, ad], { now: at(24, 23), arrival: { ad: true } });
-    assert.deepEqual(applyRules(0, m), { seconds: 30, applied: [{ name: 'Your late-night pause', seconds: 30 }] });
-    assert.deepEqual(applyRules(30, matchRules([ad], { arrival: { ad: true } })), { seconds: 30, applied: [] }, 'already 30 s: the ad pause adds nothing');
-    assert.deepEqual(applyRules(10, matchRules([ad], { arrival: { ad: true } })), { seconds: 20, applied: [{ name: 'Your ad pause', seconds: 10 }] });
-    assert.equal(applyRules(290, m).seconds, 300);
+  const rule = (o) => ({ id: 'r', enabled: true, seconds: 20, ...o });
+  const store = rule({ id: 'r3', type: 'site_cooldown', store: 'Northwind Supply (demo)', weekdaysOnly: false });
+  const storeMatch = () => matchRules([store], { store: 'Northwind Supply (demo)' });
+
+  it('Low (0 s) + a 20 s rule = 20 s', () => {
+    assert.deepEqual(applyRules(0, storeMatch()), { seconds: 20, applied: [{ name: 'Your Northwind Supply (demo) pause', seconds: 20 }] });
+  });
+
+  it('Medium (10 s) + a 20 s rule = 30 s', () => {
+    assert.deepEqual(applyRules(10, storeMatch()), { seconds: 30, applied: [{ name: 'Your Northwind Supply (demo) pause', seconds: 20 }] });
+  });
+
+  it('High (30 s) + a 20 s rule = 50 s', () => {
+    assert.deepEqual(applyRules(30, storeMatch()), { seconds: 50, applied: [{ name: 'Your Northwind Supply (demo) pause', seconds: 20 }] });
+  });
+
+  it('every matching rule adds its seconds, the ad pause too; the total stops at the 60 s cap', () => {
+    const all = matchRules(
+      [night, { ...ad, seconds: 20 }, { ...site, seconds: 15, weekdaysOnly: false }, { ...cap, seconds: 20 }],
+      { now: at(24, 23), arrival: { ad: true }, store: 'allbirds.com', todayConfirmedTotal: 500 }
+    );
+    assert.equal(all.length, 4);
+    // High 30 + night 30 reaches 60; the others add nothing.
+    assert.deepEqual(applyRules(30, all), { seconds: 60, applied: [{ name: 'Your late-night pause', seconds: 30 }] });
+    // Low 0: night 30 + ad 20 + store 10 of its 15 = 60.
+    assert.deepEqual(applyRules(0, all), {
+      seconds: 60,
+      applied: [
+        { name: 'Your late-night pause', seconds: 30 },
+        { name: 'Your ad pause', seconds: 20 },
+        { name: 'Your allbirds.com pause', seconds: 10 },
+      ],
+    });
+  });
+
+  it('the cap comes from Remote Config; it never cuts the score’s own cooldown', () => {
+    assert.equal(applyRules(0, storeMatch(), 15).seconds, 15);
+    assert.equal(applyRules(10, storeMatch(), 90).seconds, 30);
+    assert.deepEqual(applyRules(90, storeMatch(), 60), { seconds: 90, applied: [] }, 'a 90 s score cooldown stays 90 s');
+    assert.equal(applyRules(0, storeMatch(), Number.NaN).seconds, 20, 'an invalid cap falls back to 60');
     assert.deepEqual(applyRules(45, []), { seconds: 45, applied: [] });
   });
 });

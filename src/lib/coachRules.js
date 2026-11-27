@@ -3,12 +3,15 @@
  * users/{uid}.rules, and enforced by the extension's Boss Mechanics. Pure, shared by the
  * dashboard, the extension's background, and the tests. firestore.rules checks the same bounds.
  *
- * Rules only ever add friction to "Ignore & Buy": "Save for 24 hours" is never locked, and when
- * the impulse score doesn't arrive in time the overlay still unlocks after 4 seconds.
+ * Rules only ever add friction to "Ignore & Buy", at every impulse level, up to a total of 60 s
+ * (Remote Config boss_max_cooldown_seconds). "Save for 24 hours" is never locked. When the impulse
+ * score doesn't arrive in time the overlay unlocks after 4 seconds, but rules that did arrive
+ * still apply.
  *
  *   night_pause    extra cooldown seconds (10–60) between startHour and endHour (local, 0–23,
  *                  end exclusive; 23 → 4 wraps past midnight)
- *   ad_pause       at least `seconds` (10–60) of cooldown when the visit came from an ad or social
+ *   ad_pause       extra cooldown seconds (10–60) when the visit came from an ad or social media
+ *                  (so always at least that long)
  *   site_cooldown  extra cooldown seconds (10–60) on one store (by its recorded name), optionally
  *                  on weekdays only
  *   daily_cap      a gentle extra pause (10–60 s) once today's confirmed purchases pass `amount`
@@ -92,7 +95,7 @@ export function describeRule(rule) {
     case 'night_pause':
       return `+${rule.seconds} s on Ignore & Buy from ${hourLabel(rule.startHour)} to ${hourLabel(rule.endHour)}`;
     case 'ad_pause':
-      return `At least ${rule.seconds} s on Ignore & Buy when you arrive from an ad or social media`;
+      return `+${rule.seconds} s on Ignore & Buy when you arrive from an ad or social media`;
     case 'site_cooldown':
       return `+${rule.seconds} s on Ignore & Buy at ${rule.store}${rule.weekdaysOnly ? ' on weekdays' : ''}`;
     case 'daily_cap':
@@ -107,7 +110,7 @@ export function describeRule(rule) {
 const inHours = (hour, start, end) => (start < end ? hour >= start && hour < end : hour >= start || hour < end);
 
 /**
- * The enabled rules that apply to this checkout: [{ rule, name, kind: 'extra' | 'atLeast', seconds }].
+ * The enabled rules that apply to this checkout: [{ rule, name, kind: 'extra', seconds }].
  *   now                 Date (local time)
  *   arrival             { ad, social } for this visit
  *   store               the store's recorded name (storeNameFor)
@@ -123,30 +126,32 @@ export function matchRules(rules, { now = new Date(), arrival = {}, store = '', 
     else if (rule.type === 'ad_pause') applies = Boolean(arrival.ad || arrival.social);
     else if (rule.type === 'site_cooldown') applies = rule.store === store && (!rule.weekdaysOnly || (day >= 1 && day <= 5));
     else if (rule.type === 'daily_cap') applies = typeof todayConfirmedTotal === 'number' && todayConfirmedTotal > rule.amount;
-    if (applies) out.push({ rule, name: ruleName(rule), kind: rule.type === 'ad_pause' ? 'atLeast' : 'extra', seconds: rule.seconds });
+    if (applies) out.push({ rule, name: ruleName(rule), kind: 'extra', seconds: rule.seconds });
   }
   return out;
 }
 
+/** The default cap on the total wait with rules (Remote Config boss_max_cooldown_seconds). */
+export const DEFAULT_MAX_COOLDOWN_SECONDS = 60;
+
 /**
- * Adds the matched rules to the Boss Mechanics cooldown. Rules only add: extras are summed on
- * top, and an "at least" rule raises the total to its minimum. Capped at MAX_COOLDOWN_SECONDS.
- * Returns { seconds, applied: [{ name, seconds }] } with each rule's actual added seconds
- * (rules that added nothing are left out).
+ * Adds the matched rules to the Boss Mechanics cooldown, at every impulse level: each rule's
+ * seconds are added on top of the score's cooldown (Low 0 + 20 = 20, Medium 10 + 20 = 30, High
+ * 30 + 20 = 50). The total is capped at `maxSeconds` (60 by default), but the cap never cuts the
+ * score's own cooldown: rules only ever add.
+ * Returns { seconds, applied: [{ name, seconds }] } with each rule's actual added seconds; rules
+ * that added nothing (the cap was reached) are left out.
  */
-export function applyRules(baseSeconds, matches) {
-  let seconds = Math.max(0, Math.round(baseSeconds) || 0);
+export function applyRules(baseSeconds, matches, maxSeconds = DEFAULT_MAX_COOLDOWN_SECONDS) {
+  const base = Math.max(0, Math.round(baseSeconds) || 0);
+  const cap = Math.max(base, Number.isInteger(maxSeconds) && maxSeconds > 0 ? Math.min(maxSeconds, MAX_COOLDOWN_SECONDS) : DEFAULT_MAX_COOLDOWN_SECONDS);
+  let seconds = base;
   const applied = [];
-  for (const m of matches.filter((x) => x.kind === 'extra')) {
-    const before = seconds;
-    seconds = Math.min(MAX_COOLDOWN_SECONDS, seconds + m.seconds);
-    if (seconds > before) applied.push({ name: m.name, seconds: seconds - before });
-  }
-  for (const m of matches.filter((x) => x.kind === 'atLeast')) {
-    if (m.seconds > seconds) {
-      applied.push({ name: m.name, seconds: m.seconds - seconds });
-      seconds = m.seconds;
-    }
+  for (const m of matches) {
+    const added = Math.min(m.seconds, cap - seconds);
+    if (added <= 0) continue;
+    seconds += added;
+    applied.push({ name: m.name, seconds: added });
   }
   return { seconds, applied };
 }

@@ -176,7 +176,7 @@ describe('safety (I4b): the devil’s advocate line stays on the device; rules o
   });
 
   it('Boss Mechanics: rules go through applyRules (which only adds) on top of the score’s cooldown', () => {
-    assert.match(background, /applyRules\(cooldownSeconds\(level, config\), matched \?\? \[\]\)/);
+    assert.match(background, /applyRules\(cooldownSeconds\(level, config\), matched \?\? \[\], config\.maxCooldownSeconds\)/);
     const apply = fn(readFileSync(new URL('../../src/lib/coachRules.js', import.meta.url), 'utf8'), 'export function applyRules(');
     assert.ok(!/seconds\s*-=|seconds = Math\.min\(seconds,|seconds = 0/.test(apply), 'never lowers the cooldown');
   });
