@@ -187,6 +187,20 @@ function outcomeOf(r, now) {
   return status === 'didnt-buy' ? 'changedMind' : 'waiting';
 }
 
+const plural = (n, one) => `${n} ${n === 1 ? one : `${one}s`}`;
+
+/** The money facts as sentences written in code (the model uses them as written). */
+export function moneySentences(f, when) {
+  const lines = [`TradeOff paused ${plural(f.checkoutsPaused, 'checkout')} ${when}.`];
+  if (f.moneySpent.confirmedPurchases > 0) lines.push(`You spent ${f.moneySpent.amount} on ${plural(f.moneySpent.confirmedPurchases, 'confirmed purchase')}.`);
+  else lines.push(`No purchases were confirmed ${when}.`);
+  if (f.continuedNotConfirmed.checkouts > 0) {
+    lines.push(`${plural(f.continuedNotConfirmed.checkouts, 'checkout')} worth ${f.continuedNotConfirmed.amount} went ahead to checkout without a confirmed order.`);
+  }
+  if (f.moneySaved.snoozedCheckouts > 0) lines.push(`You snoozed ${plural(f.moneySaved.snoozedCheckouts, 'checkout')} worth ${f.moneySaved.amount}.`);
+  return lines;
+}
+
 /** Checkout counts and money per outcome for a list of decisions (money as "$1,234.56"). */
 function moneyFacts(list, now) {
   const by = { snoozed: [], confirmed: [], waiting: [], changedMind: [], olderBought: [] };
@@ -209,8 +223,76 @@ const OUTCOME_LABELS = {
   olderBought: 'marked bought (older record)',
 };
 
-/** A day's worth of goal saving at this monthly savings (30.44 days a month). */
-const dailySavings = (monthly) => monthly / 30.44;
+/* ---------- goal maths, written as fact sentences in code ---------- */
+
+const DAYS_PER_MONTH = 30.44;
+const EXTRA_STEPS = [25, 50, 75, 100, 150, 200, 250, 300, 400, 500];
+export const MIN_DAYS_SAVED_BY_EXTRA = 14; // an extra amount is only suggested if it saves 2 weeks or more
+
+/** Days to save `needed` at `monthly` a month. */
+const daysToSave = (needed, monthly) => (needed > 0 ? (needed / monthly) * DAYS_PER_MONTH : 0);
+
+/** "about 6 weeks" under 3 months, else "about 6.3 months" (one decimal). */
+export function formatDuration(days) {
+  if (days < 7) return `${Math.max(1, Math.round(days))} ${Math.round(days) === 1 ? 'day' : 'days'}`;
+  const months = days / DAYS_PER_MONTH;
+  if (months < 3) {
+    const weeks = Math.max(1, Math.round(days / 7));
+    return `about ${weeks} ${weeks === 1 ? 'week' : 'weeks'}`;
+  }
+  return `about ${(Math.round(months * 10) / 10).toFixed(1)} months`;
+}
+
+/**
+ * The smallest extra monthly amount (from $25 up, at most doubling the savings and never more than
+ * $500) that reaches the goal at least 2 weeks sooner, or null when none does.
+ */
+export function suggestExtra(needed, monthly) {
+  if (!(needed > 0) || !(monthly > 0)) return null;
+  const base = daysToSave(needed, monthly);
+  const cap = Math.min(500, monthly);
+  for (const extra of EXTRA_STEPS.filter((e) => e <= cap)) {
+    const saved = base - daysToSave(needed, monthly + extra);
+    if (saved >= MIN_DAYS_SAVED_BY_EXTRA) return { extra, monthly: monthly + extra, daysSaved: saved, days: base - saved };
+  }
+  return null;
+}
+
+/**
+ * One goal's facts as finished sentences (the model may only pick, order and connect them):
+ *   still needed; time at the current monthly savings; the extra amount that saves 2+ weeks;
+ *   if this month's confirmed purchases had gone to it; what was snoozed this month.
+ */
+export function goalFacts(g, { monthly, spent = 0, snoozed = null }) {
+  const name = String(g.goalName);
+  const target = Number(g.goalTarget) || 0;
+  const saved = Number(g.goalCurrent) || 0;
+  const needed = Math.max(0, Math.round((target - saved) * 100) / 100);
+  const facts = [];
+  const extra = suggestExtra(needed, monthly);
+  if (needed === 0) {
+    facts.push(`${name} is fully funded: ${money.format(saved)} of ${money.format(target)}.`);
+  } else {
+    facts.push(`${name} has ${money.format(saved)} of ${money.format(target)}, so it still needs ${money.format(needed)}.`);
+    facts.push(`At ${money.format(monthly)} a month, that's ${formatDuration(daysToSave(needed, monthly))}.`);
+    if (extra) {
+      facts.push(`Saving ${money.format(extra.extra)} more a month (${money.format(extra.monthly)}) would get you there in ${formatDuration(extra.days)}, ${formatDuration(extra.daysSaved)} sooner.`);
+    }
+    if (spent > 0) {
+      const sooner = Math.min(daysToSave(needed, monthly), (spent / monthly) * DAYS_PER_MONTH);
+      facts.push(`If this month's ${money.format(spent)} in purchases had gone to ${name}, you'd reach it ${formatDuration(sooner)} sooner.`);
+    }
+  }
+  if (snoozed && snoozed.snoozedCheckouts > 0) {
+    facts.push(`This month you snoozed ${snoozed.snoozedCheckouts} ${snoozed.snoozedCheckouts === 1 ? 'checkout' : 'checkouts'} worth ${snoozed.amount} instead of buying right away.`);
+  }
+  return {
+    name,
+    stillNeeded: money.format(needed),
+    facts,
+    suggestedMonthlySavings: extra ? extra.monthly : null,
+  };
+}
 
 /**
  * Runs a validated tool on the dashboard's data:
@@ -245,9 +327,11 @@ export function runTool(name, args, data, { compact = false } = {}) {
             continuedNotConfirmed: f.continuedNotConfirmed.amount,
           };
         });
+      const totals = moneyFacts(inPeriod, now);
       return {
         period: `this ${s.period}`,
-        ...moneyFacts(inPeriod, now),
+        facts: moneySentences(totals, `this ${s.period}`),
+        ...totals,
         byStore,
         whatWasBehindCheckouts: Object.fromEntries(INTENTS.filter((k) => s.intents.counts[k] > 0).map((k) => [INTENT_LABELS[k], s.intents.counts[k]])),
         riskiestTimeOfDay: HOUR_BANDS.find((b) => b.id === s.risk.band)?.label ?? 'none',
@@ -268,9 +352,12 @@ export function runTool(name, args, data, { compact = false } = {}) {
         .filter((r) => !args.hourBand || bandOf(r.createdAt).id === args.hourBand)
         .sort((a, b) => b.createdAt - a.createdAt);
       const limit = compact ? Math.min(args.limit, 5) : args.limit;
+      const totals = moneyFacts(matched, now);
+      const when = args.period === 'all' ? 'in all' : `this ${args.period}`;
       return {
         period: args.period === 'all' ? 'all time' : `this ${args.period}`,
-        ...moneyFacts(matched, now),
+        facts: moneySentences(totals, `${when} for these filters`),
+        ...totals,
         checkouts: matched.slice(0, limit).map((r) => ({
           date: shortDate.format(r.createdAt),
           day: DAYS[r.createdAt.getDay()],
@@ -288,26 +375,12 @@ export function runTool(name, args, data, { compact = false } = {}) {
       const monthly = Number(data.monthlySavings) > 0 ? Number(data.monthlySavings) : DEFAULT_MONTHLY_SAVINGS;
       const { start } = periodRange('month', now);
       const thisMonth = moneyFacts(records.filter((r) => r.createdAt && r.createdAt >= start), now);
-      const spentCents = Math.round(Number(thisMonth.moneySpent.amount.replace(/[$,]/g, '')) * 100);
+      const spent = Number(thisMonth.moneySpent.amount.replace(/[$,]/g, ''));
       return {
         monthlySavings: money.format(monthly),
         ...(Number(data.monthlySavings) > 0 ? {} : { monthlySavingsIsAnEstimate: true }),
-        thisMonth: { moneySpent: thisMonth.moneySpent.amount, confirmedPurchases: thisMonth.moneySpent.confirmedPurchases, moneySaved: thisMonth.moneySaved.amount, snoozedCheckouts: thisMonth.moneySaved.snoozedCheckouts },
-        goals: (data.goals ?? []).map((g) => {
-          const target = Number(g.goalTarget) || 0;
-          const saved = Number(g.goalCurrent) || 0;
-          const needed = Math.max(0, Math.round((target - saved) * 100) / 100);
-          return {
-            name: g.goalName,
-            type: g.goalType ?? 'savings',
-            target: money.format(target),
-            saved: money.format(saved),
-            stillNeeded: money.format(needed),
-            monthsToReachAtCurrentSavings: needed > 0 ? Math.ceil(needed / monthly) : 0,
-            with100MoreAMonth: { extraPerMonth: money.format(100), monthlySavings: money.format(monthly + 100), monthsToReach: needed > 0 ? Math.ceil(needed / (monthly + 100)) : 0 },
-            daysSoonerIfThisMonthsSpendingHadGoneToIt: spentCents > 0 ? Math.max(1, Math.ceil(spentCents / 100 / dailySavings(monthly))) : 0,
-          };
-        }),
+        howToUse: 'Use the goal facts as written: keep each fact’s meaning and numbers. You may choose, order and connect them.',
+        goals: (data.goals ?? []).map((g) => goalFacts(g, { monthly, spent, snoozed: thisMonth.moneySaved })),
       };
     }
     case 'get_rules':

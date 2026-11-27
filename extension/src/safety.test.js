@@ -200,8 +200,8 @@ describe('safety (I5): the agent proposes; only Apply writes; the cloud gets red
     const start = engine.indexOf('export async function runAgent(');
     const body = engine.slice(start, engine.indexOf('/* ---------- helpers ---------- */', start));
     assert.match(body, /functionResponse: \{ name: f\.name, response: f\.result \}/);
-    assert.match(body, /runAgentLoop\(\{ step, data, route: 'cloud', showStores, log \}\)/);
-    assert.match(body, /runAgentLoop\(\{ step, data, route: 'on-device', log \}\)/);
+    assert.match(body, /runAgentLoop\(\{ step, data, route: 'cloud', showStores, log, question \}\)/);
+    assert.match(body, /runAgentLoop\(\{ step, data, route: 'on-device', log, question \}\)/);
     assert.ok(!/getTemplateGenerativeModel/.test(body.slice(0, body.indexOf("route: 'on-device'"))), 'the on-device part never calls the cloud');
   });
 

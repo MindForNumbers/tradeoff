@@ -13,7 +13,7 @@ import {
   import { buildWrappedPrompt, cleanSummary, cloudVariables, fallbackSummary, validateSummary } from './wrappedSummary';
   import { buildCoachPrompt, cleanReason, coachCloudVariables, validateCoachReason } from './coach';
   import { acceptRephrasing, buildRephrasePrompt } from './devilsAdvocate';
-  import { AGENT_INSTRUCTIONS, STEP_SCHEMA, buildStepPrompt, clarifyGoal, parseStep, plainResults, runAgentLoop } from './agent';
+  import { AGENT_INSTRUCTIONS, STEP_SCHEMA, buildStepPrompt, clarifyGoal, parseStep, plainResults, runAgentLoop, withGoalCard } from './agent';
   import { TOOL_DECLARATIONS, runTool } from './agentTools';
 
   // Re-exported so existing imports from this module keep working.
@@ -294,6 +294,7 @@ import {
    *   templateId, reason, latencyMs }.
    */
   export async function runWrappedSummary(stats, { forceCloud = false } = {}) {
+    await waitForAgentIdle(); // the agent goes first
     const startedAt = performance.now();
     const done = (fields) => ({ sentToCloud: null, templateId: null, reason: null, aiRoute: null, ...fields, latencyMs: elapsed(startedAt) });
     const config = await getEngineConfig();
@@ -353,6 +354,7 @@ import {
    * Never throws: { route: 'on-device' | 'cloud' | 'code', text, validated, sentToCloud, reason }.
    */
   export async function runCoachReason(suggestion) {
+    await waitForAgentIdle(); // the agent goes first
     const done = (f) => ({ sentToCloud: null, reason: null, ...f });
     const config = await getEngineConfig();
     let reason;
@@ -406,6 +408,17 @@ import {
   /* ---------- the TradeOff agent (dashboard, iteration I5) ---------- */
 
   const AGENT_STEP_TIMEOUT_MS = 20_000;
+  const AGENT_FIRST_STEP_TIMEOUT_MS = 40_000; // the first step reads the whole prompt, maybe on a cold model
+
+  /*
+   * The agent goes first: while the user's question is being answered, the dashboard's
+   * background jobs (the Wrapped summary, the Coach reasons) wait before they use Gemini Nano.
+   */
+  let agentActive = 0;
+  async function waitForAgentIdle(ms = 45_000) {
+    const until = performance.now() + ms;
+    while (agentActive > 0 && performance.now() < until) await new Promise((resolve) => setTimeout(resolve, 250));
+  }
   let agentOnDeviceModel = null;
 
   /**
@@ -483,7 +496,16 @@ import {
    * Never throws: { route, text, validated, reason, proposals, choices, calls, sentToCloud,
    *   fallbackCode, fallbackNote, latencyMs }.
    */
-  export async function runAgent(question, data, { showStores = false } = {}) {
+  export async function runAgent(question, data, options = {}) {
+    agentActive += 1;
+    try {
+      return await answerWithAgent(question, data, options);
+    } finally {
+      agentActive -= 1;
+    }
+  }
+
+  async function answerWithAgent(question, data, { showStores = false } = {}) {
     const startedAt = performance.now();
     const log = agentLogger();
     const finish = (route, out, extra = {}) => ({
@@ -520,14 +542,15 @@ import {
         const step = async (feedback, { last }) => {
           if (feedback) history.push(...feedback);
           for (const simple of [false, false, true]) {
-            const result = await withTimeout(generateAgentStep(buildStepPrompt(question, history, { forceAnswer: last, simple })), AGENT_STEP_TIMEOUT_MS, 'Gemini Nano');
+            const timeout = history.length === 0 && !simple ? AGENT_FIRST_STEP_TIMEOUT_MS : AGENT_STEP_TIMEOUT_MS;
+            const result = await withTimeout(generateAgentStep(buildStepPrompt(question, history, { forceAnswer: last, simple })), timeout, 'Gemini Nano');
             const parsed = parseStep(result.response.text());
             if (parsed) return parsed;
             log('on-device: a step that wasn’t valid JSON', simple ? 'after the simpler prompt too' : 'trying again');
           }
           throw Object.assign(new Error("Gemini Nano's steps weren't valid JSON three times"), { name: 'NanoToolFormat' });
         };
-        const out = await runAgentLoop({ step, data, route: 'on-device', log });
+        const out = await runAgentLoop({ step, data, route: 'on-device', log, question });
         onDeviceWarm = true;
         return finish('on-device', out);
       } catch (err) {
@@ -539,6 +562,11 @@ import {
     const fallback = { fallbackCode, fallbackNote: AGENT_FALLBACK_NOTES[fallbackCode] };
 
     const codeOnly = (reason) => {
+      if (/\bgoal\b/i.test(question)) {
+        const goals = runTool('get_goals', {}, data);
+        const calls = [{ name: 'get_goals', result: goals }];
+        return finish('code', { text: plainResults(calls, question), validated: false, reason, proposals: withGoalCard([], { question, calls, data }) }, fallback);
+      }
       const stats = runTool('get_stats', { period: 'month' }, data);
       return finish('code', { text: plainResults([{ name: 'get_stats', result: stats }]), validated: false, reason }, fallback);
     };
@@ -560,7 +588,7 @@ import {
         if (calls.length) return { calls: calls.map((c) => ({ name: c.name, args: c.args })) };
         return { answer: result.response.text() };
       };
-      const out = await runAgentLoop({ step, data, route: 'cloud', showStores, log });
+      const out = await runAgentLoop({ step, data, route: 'cloud', showStores, log, question });
       return finish('cloud', out, { ...fallback, sentToCloud });
     } catch (err) {
       log('the cloud failed', err?.message ?? String(err));

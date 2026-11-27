@@ -243,9 +243,19 @@ Besides the built-in stores (the demo store and Amazon), TradeOff runs on any ht
   - **The one exception:** a clearly labelled switch, "Let the cloud coach see store names" (off by default; `users/{uid}.agentCloudStores`), adds store names. Item names and dates never go.
 - **Checked answers:** every number in an answer must come from a tool result the model saw. Otherwise the tool results are shown plainly. Each answer shows its On-device / Cloud badge, the tools it looked up, and what left this device.
 - **Clear money words:** the tool results keep four things apart, in total and per store: checkouts paused, money spent (confirmed purchases only), money continued to checkout without a confirmed order, and money saved (snoozed). Money is pre-formatted ("$10,999.56"), and the number check accepts it. The agent says "checkouts" for paused checkouts and calls only confirmed ones "purchases" or "spent".
-- **Goal questions:** `get_goals` returns facts computed in code: still needed, months at the current monthly savings, with $100 more a month, and days sooner if this month's spending had gone to the goal. Read-only tools never ask permission; an answer that offers to "look into it" is replaced by the facts. With several goals and none named, TradeOff asks which one and offers them as choices, before any model runs. Each answer has at most one action card.
+- **Fact sentences:** like the Coach, the tools return ready-made, correct sentences written in code, and the model may only choose, order and lightly connect them.
+  - **Money:** `get_stats` and `list_decisions` give sentences such as "You snoozed 18 checkouts worth $5,638.68."
+  - **Goals:** `get_goals` gives sentences such as "If this month's $1,499.94 in purchases had gone to Stocks, you'd reach it about 11 weeks sooner."
+  - **Refused answers:** an answer is replaced by the sentences if it turns a fact around ("spent … brought you closer"), pairs an amount with the wrong count ("$5,638.71 by pausing 44 checkouts"), or writes a raw field name.
+- **Goal maths:**
+  - Time is in weeks under 3 months, and to one decimal month above that.
+  - An extra monthly amount is only suggested when it reaches the goal at least 2 weeks sooner: the smallest one from $25 up, at most doubling the savings and never more than $500. A $100 that saves less is left out.
+  - A goal answer ends with one card whenever it would help: that monthly amount, or else the Coach's top rule.
+- **Goal questions:** Read-only tools never ask permission; an answer that offers to "look into it" is replaced by the facts. With several goals and none named, TradeOff asks which one and offers them as choices, before any model runs. Each answer has at most one action card.
 - **On-device reliability:**
-  - **Waiting, not falling back:** Gemini Nano waits up to 25 s for other on-device work (Wrapped and the Coach write their sentences on Nano when the dashboard opens) instead of falling back.
+  - **Nano first:** Gemini Nano warms up when Ask TradeOff comes into view, and the agent goes first. While it answers, the Wrapped summary and the Coach reasons wait. The agent itself waits up to 25 s for an on-device prompt already running.
+  - **More time for the first step:** it reads the whole prompt, maybe on a cold model, so it gets 40 s.
+  - **No repeated calls:** the same tool with the same arguments twice reuses the result and asks for the answer.
   - **A flat step format:** the tool's arguments are plain fields; there's no JSON inside a string.
   - **The prompt:** few-shot examples, including a good goal answer, and shorter tool results.
   - **Retries:** each step gets two tries and then a simpler prompt.

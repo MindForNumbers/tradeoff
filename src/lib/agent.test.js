@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { STEP_SCHEMA, buildStepPrompt, checkAnswer, clarifyGoal, parseStep, runAgentLoop } from './agent.js';
-import { cloudView, runTool, validateToolCall } from './agentTools.js';
+import { STEP_SCHEMA, buildStepPrompt, checkAnswer, clarifyGoal, contradictsFacts, parseStep, runAgentLoop, withGoalCard } from './agent.js';
+import { cloudView, formatDuration, goalFacts, runTool, suggestExtra, validateToolCall } from './agentTools.js';
 
 const NOW = new Date(2026, 10, 25, 20, 0); // Wednesday
 const at = (day, hour = 12) => new Date(2026, 10, day, hour, 0);
@@ -107,7 +107,7 @@ describe('the number check: every number must come from a tool result', () => {
     const out = await runAgentLoop({ step, data: data(), route: 'on-device' });
     assert.equal(out.validated, false);
     assert.match(out.reason, /isn't in the stats/);
-    assert.equal(out.text, 'This week: TradeOff paused 3 checkouts. You spent $98.00 on 1 confirmed purchase, snoozed 1 checkout worth $249.99, and $30.00 went to checkout without a confirmed order.');
+    assert.equal(out.text, 'TradeOff paused 3 checkouts this week. You spent $98.00 on 1 confirmed purchase. 1 checkout worth $30.00 went ahead to checkout without a confirmed order. You snoozed 1 checkout worth $249.99.');
   });
 
   it('numbers with no tool call at all are refused; shaming is refused', () => {
@@ -166,11 +166,12 @@ describe('reading Gemini Nano’s steps (structured output)', () => {
   });
 
   it('too many tool calls without an answer: the results are shown plainly', async () => {
-    const forever = async () => ({ calls: [{ name: 'get_goals', args: {} }] });
+    let n = 0;
+    const forever = async () => ({ calls: [{ name: 'list_decisions', args: { limit: (n += 1) } }] });
     const out = await runAgentLoop({ step: forever, data: data(), route: 'on-device', maxCalls: 3 });
     assert.equal(out.calls.length, 3);
     assert.equal(out.validated, false);
-    assert.match(out.text, /Stocks: \$1,200\.00 of \$5,000\.00 saved, \$3,800\.00 still needed, about 7 months at \$600\.00 a month\./);
+    assert.match(out.text, /^TradeOff paused 3 checkouts this month for these filters\./);
   });
 });
 
@@ -221,15 +222,73 @@ describe('clear money facts: checkouts, spent (confirmed only), continued, saved
 });
 
 describe('goal questions get a concrete answer', () => {
-  it('get_goals: still needed, months at current savings, with 100 more, days sooner (all computed in code)', () => {
-    const d = { ...data(), records: [{ decision: 'continued', confirmed: true, amount: 98, store: 's', createdAt: at(24) }] };
-    const g = runTool('get_goals', {}, d);
-    assert.equal(g.monthlySavings, '$600.00');
-    assert.deepEqual(g.thisMonth, { moneySpent: '$98.00', confirmedPurchases: 1, moneySaved: '$0.00', snoozedCheckouts: 0 });
-    assert.deepEqual(g.goals[0], {
-      name: 'Stocks', type: 'investment', target: '$5,000.00', saved: '$1,200.00', stillNeeded: '$3,800.00',
-      monthsToReachAtCurrentSavings: 7, with100MoreAMonth: { extraPerMonth: '$100.00', monthlySavings: '$700.00', monthsToReach: 6 }, daysSoonerIfThisMonthsSpendingHadGoneToIt: 5,
+  it('get_goals returns ready-made fact sentences, written in code with the right meaning', () => {
+    const d = { ...data(), records: [{ decision: 'continued', confirmed: true, amount: 98, store: 's', createdAt: at(24) }, { decision: 'saved', amount: 40, store: 's', createdAt: at(24) }] };
+    const g = runTool('get_goals', {}, d).goals[0];
+    assert.deepEqual(g, {
+      name: 'Stocks',
+      stillNeeded: '$3,800.00',
+      suggestedMonthlySavings: 650,
+      facts: [
+        'Stocks has $1,200.00 of $5,000.00, so it still needs $3,800.00.',
+        "At $600.00 a month, that's about 6.3 months.",
+        'Saving $50.00 more a month ($650.00) would get you there in about 5.8 months, about 2 weeks sooner.',
+        "If this month's $98.00 in purchases had gone to Stocks, you'd reach it 5 days sooner.",
+        'This month you snoozed 1 checkout worth $40.00 instead of buying right away.',
+      ],
     });
+  });
+
+  it('time in weeks under 3 months, one decimal month above; the extra amount must save 2+ weeks ($100 left out when it saves less)', () => {
+    assert.equal(formatDuration(45), 'about 6 weeks');
+    assert.equal(formatDuration(192.8), 'about 6.3 months');
+    assert.equal(formatDuration(3), '3 days');
+    // $1,500 at $600 a month: $100 more saves under 2 weeks, $150 more saves about 2.
+    const lisbon = goalFacts({ goalName: 'Lisbon', goalTarget: 2400, goalCurrent: 900 }, { monthly: 600 });
+    assert.deepEqual(lisbon.facts.slice(1, 3), ["At $600.00 a month, that's about 11 weeks.", 'Saving $150.00 more a month ($750.00) would get you there in about 9 weeks, about 2 weeks sooner.']);
+    assert.equal(lisbon.suggestedMonthlySavings, 750);
+    // Nearly there: no extra amount saves 2 weeks, so none is suggested.
+    const near = goalFacts({ goalName: 'Bike', goalTarget: 1100, goalCurrent: 1000 }, { monthly: 600 });
+    assert.equal(near.suggestedMonthlySavings, null);
+    assert.ok(!near.facts.some((f) => /more a month/.test(f)));
+    assert.equal(suggestExtra(3800, 600).extra, 50);
+    assert.equal(suggestExtra(3800, 20), null, 'capped: never more than doubling the savings');
+  });
+
+  it('an answer that turns a fact around is refused, and the fact sentences are shown instead (with one card)', async () => {
+    const d = { ...data(), records: [{ decision: 'continued', confirmed: true, amount: 1499.94, store: 's', createdAt: at(24) }] };
+    const { step } = script([{ calls: [{ name: 'get_goals', args: {} }] }, { answer: 'You spent $1,499.94 this month, which brought you 39 days closer to your goal.' }]);
+    const out = await runAgentLoop({ step, data: d, route: 'on-device', question: 'Help me reach my Stocks goal sooner.' });
+    assert.equal(out.validated, false);
+    assert.match(out.reason, /contradicts a fact/);
+    assert.match(out.text, /^Stocks has \$1,200\.00 of \$5,000\.00, so it still needs \$3,800\.00\. At \$600\.00 a month/);
+    assert.match(out.text, /If this month's \$1,499\.94 in purchases had gone to Stocks, you'd reach it about 11 weeks sooner\./);
+    assert.deepEqual(out.proposals, [{ kind: 'monthly_savings', amount: 650 }]);
+  });
+
+  it('a faithful goal answer is kept, and ends with one card even if the model proposed none', async () => {
+    const { step } = script([
+      { calls: [{ name: 'get_goals', args: {} }] },
+      { answer: "Stocks still needs $3,800.00, and at $600.00 a month that's about 6.3 months. Saving $50.00 more a month ($650.00) would get you there about 2 weeks sooner. You're making real progress." },
+    ]);
+    const out = await runAgentLoop({ step, data: data(), route: 'on-device', question: 'Help me reach my Stocks goal sooner.' });
+    assert.equal(out.validated, true, out.reason);
+    assert.deepEqual(out.proposals, [{ kind: 'monthly_savings', amount: 650 }]);
+    assert.deepEqual(withGoalCard([], { question: 'Where did my money go?', calls: out.calls, data: data() }), [], 'not a goal question: no card added');
+  });
+
+  it('the same tool with the same arguments twice: the result is reused, and the model is asked to answer', async () => {
+    const lasts = [];
+    const moves = [{ calls: [{ name: 'get_goals', args: {} }] }, { calls: [{ name: 'get_goals', args: {} }] }, { answer: "Stocks still needs $3,800.00." }];
+    const step = async (feedback, { last }) => {
+      lasts.push(last);
+      if (feedback?.[0]?.result?.note) assert.match(feedback[0].result.note, /already have this result/);
+      return moves.shift();
+    };
+    const out = await runAgentLoop({ step, data: data(), route: 'on-device', question: 'Help me reach my Stocks goal sooner.' });
+    assert.equal(out.calls.length, 1, 'get_goals ran once');
+    assert.deepEqual(lasts, [false, false, true]);
+    assert.equal(out.validated, true);
   });
 
   it('several goals, none named: asks which, with the goals as choices (no model); one goal or a named one: no question', () => {
@@ -253,5 +312,42 @@ describe('goal questions get a concrete answer', () => {
     assert.match(prompt, /"tool":"propose_monthly_savings","amount":600/);
     assert.ok(!/Example/.test(buildStepPrompt('x', [], { simple: true })), 'the simpler retry prompt is short');
     assert.equal(STEP_SCHEMA.properties.args, undefined, 'no JSON inside a string any more');
+  });
+});
+
+describe('money answers keep each count with its own amount', () => {
+  const seen = [{ checkoutsPaused: 44, moneySpent: { amount: '$1,499.94', confirmedPurchases: 6 }, moneySaved: { amount: '$5,638.71', snoozedCheckouts: 18 }, continuedNotConfirmed: { amount: '$4,999.80', checkouts: 20 } }];
+
+  it('"saving $5,638.71 by pausing 44 checkouts" is refused: that amount is the 18 snoozed checkouts', () => {
+    assert.match(checkAnswer('You protected $5,638.71 by pausing 44 checkouts.', seen).reason, /count doesn't match its amount/);
+    assert.match(checkAnswer('TradeOff paused 44 checkouts worth $5,638.71.', seen).reason, /count doesn't match/);
+  });
+
+  it('matched pairs are kept', () => {
+    assert.deepEqual(checkAnswer('TradeOff paused 44 checkouts this month. You snoozed 18 checkouts worth $5,638.71 and spent $1,499.94 on 6 confirmed purchases.', seen), { ok: true });
+    assert.deepEqual(checkAnswer('You kept $5,638.71 by snoozing 18 checkouts.', seen), { ok: true });
+  });
+
+  it('turning a fact around is caught; hypotheticals are fine', () => {
+    assert.equal(contradictsFacts('You spent $1,499.94 this month, which brought you 39 days closer to your goal.'), true);
+    assert.equal(contradictsFacts('Your purchases helped you get ahead.'), true);
+    assert.equal(contradictsFacts("If this month's $1,499.94 had gone to Stocks, you'd reach it 39 days sooner."), false);
+    assert.equal(contradictsFacts('Saving $50.00 more a month would get you there about 2 weeks sooner.'), false);
+  });
+});
+
+describe('money facts as sentences written in code', () => {
+  it('get_stats starts with ready-made money sentences, counts matched to their amounts', () => {
+    assert.deepEqual(runTool('get_stats', { period: 'week' }, data()).facts, [
+      'TradeOff paused 3 checkouts this week.',
+      'You spent $98.00 on 1 confirmed purchase.',
+      '1 checkout worth $30.00 went ahead to checkout without a confirmed order.',
+      'You snoozed 1 checkout worth $249.99.',
+    ]);
+  });
+
+  it('an answer that writes a field name is replaced by the sentences', () => {
+    const seen = [{ continuedNotConfirmed: { amount: '$4,999.80', checkouts: 20 } }];
+    assert.match(checkAnswer('You also had $4,999.80 in continuedNotConfirmed across 20 checkouts.', seen).reason, /field name \(continuedNotConfirmed\)/);
   });
 });

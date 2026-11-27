@@ -4,7 +4,7 @@ import { applyProposal } from '../lib/agentApply';
 import { describeProposal } from '../lib/agentTools';
 import { coachSuggestions } from '../lib/coach';
 import { createGoal } from '../lib/goals';
-import { runAgent } from '../lib/opportunityCostEngine';
+import { preloadOnDevice, runAgent } from '../lib/opportunityCostEngine';
 import { saveAgentCloudStores, saveCheckin, saveMonthlySavings, saveRules } from '../lib/userSettings';
 import { MIN_DECISIONS_FOR_SUMMARY } from '../lib/wrappedStats';
 import { SuggestedActions } from './CoachCard';
@@ -63,6 +63,20 @@ export default function AgentPanel({ uid, history, goals, settings, now }) {
     setMessages((m) => [...m, { id, role: 'agent', checkin, result: { ...result, proposals: proposals.slice(0, checkin ? 1 : 2) } }]);
     setBusy(false);
   }
+
+  // Warm Gemini Nano up as soon as Ask TradeOff comes into view, so the first answer is quick.
+  useEffect(() => {
+    const el = sectionRef.current;
+    if (!el || typeof IntersectionObserver !== 'function') return undefined;
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((e) => e.isIntersecting)) {
+        observer.disconnect();
+        preloadOnDevice();
+      }
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
 
   // Opened from the weekly reminder (dashboard#ask): bring the agent into view.
   useEffect(() => {
