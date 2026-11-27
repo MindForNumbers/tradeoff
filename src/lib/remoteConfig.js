@@ -12,6 +12,8 @@ const DEFAULTS = {
   wrapped_template_id: 'tradeoff-wrapped-v1-0-0',
   // TradeOff Coach on the dashboard (I4b): the reason sentence's cloud fallback.
   coach_template_id: 'tradeoff-coach-v1-0-0',
+  // The agent's cloud fallback (I5): a Gemini model called with function calling.
+  agent_cloud_model: 'gemini-3.5-flash-lite',
   // Boss Mechanics (extension overlay): impulse-score thresholds and Ignore & Buy cooldowns.
   boss_medium_threshold: DEFAULT_BOSS_CONFIG.mediumThreshold,
   boss_high_threshold: DEFAULT_BOSS_CONFIG.highThreshold,
@@ -57,12 +59,14 @@ export function getEngineConfig() {
       const templateId = getValue(rc, 'engine_template_id').asString().trim();
       const wrappedTemplateId = getValue(rc, 'wrapped_template_id').asString().trim();
       const coachTemplateId = getValue(rc, 'coach_template_id').asString().trim();
+      const agentModel = getValue(rc, 'agent_cloud_model').asString().trim();
       return {
         tone: ENGINE_TONES.includes(tone) ? tone : DEFAULTS.engine_tone,
         templateId: templateId || DEFAULTS.engine_template_id,
         onDeviceEnabled: getValue(rc, 'engine_on_device_enabled').asBoolean(),
         wrappedTemplateId: wrappedTemplateId || DEFAULTS.wrapped_template_id,
         coachTemplateId: coachTemplateId || DEFAULTS.coach_template_id,
+        agentModel: /^gemini-[a-z0-9.-]{1,60}$/.test(agentModel) ? agentModel : DEFAULTS.agent_cloud_model,
       };
     });
   }

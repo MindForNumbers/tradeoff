@@ -1,4 +1,5 @@
-import { doc, onSnapshot, serverTimestamp, setDoc } from 'firebase/firestore';
+import { deleteField, doc, onSnapshot, serverTimestamp, setDoc } from 'firebase/firestore';
+import { parseCheckin } from './checkin';
 import { MAX_RULES, parseRules } from './coachRules';
 import { db } from './firebase';
 
@@ -9,7 +10,10 @@ import { db } from './firebase';
 
 const userRef = (uid) => doc(db, 'users', uid);
 
-/** Live-subscribe to the user's settings. Calls onData({ monthlySavings: number | null, rules }). */
+/**
+ * Live-subscribe to the user's settings. Calls onData({ monthlySavings: number | null, rules,
+ * agentCloudStores (I5, off by default), checkin (I5: { day, time, enabled } | null) }).
+ */
 export function subscribeToSettings(uid, onData, onError) {
   return onSnapshot(
     userRef(uid),
@@ -18,6 +22,8 @@ export function subscribeToSettings(uid, onData, onError) {
       onData({
         monthlySavings: typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null,
         rules: parseRules(snap.exists() ? snap.get('rules') : undefined),
+        agentCloudStores: snap.exists() && snap.get('agentCloudStores') === true,
+        checkin: parseCheckin(snap.exists() ? snap.get('checkin') : null),
       });
     },
     onError
@@ -38,4 +44,18 @@ export function saveRules(uid, rules) {
     return Promise.reject(Object.assign(new Error('That rule isn’t valid.'), { code: 'invalid-rule' }));
   }
   return setDoc(userRef(uid), { rules: clean, updatedAt: serverTimestamp() }, { merge: true });
+}
+
+/** "Let the cloud coach see store names" (I5): off unless the user turns it on. */
+export function saveAgentCloudStores(uid, on) {
+  if (typeof on !== 'boolean') return Promise.reject(new Error('expected on or off'));
+  return setDoc(userRef(uid), { agentCloudStores: on, updatedAt: serverTimestamp() }, { merge: true });
+}
+
+/** The weekly check-in reminder (I5): a valid { day, time, enabled }, or null to remove it. */
+export function saveCheckin(uid, checkin) {
+  if (checkin === null) return setDoc(userRef(uid), { checkin: deleteField(), updatedAt: serverTimestamp() }, { merge: true });
+  const clean = parseCheckin(checkin);
+  if (!clean) return Promise.reject(Object.assign(new Error('That reminder isn’t valid.'), { code: 'invalid-checkin' }));
+  return setDoc(userRef(uid), { checkin: clean, updatedAt: serverTimestamp() }, { merge: true });
 }

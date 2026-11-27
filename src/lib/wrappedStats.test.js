@@ -84,7 +84,7 @@ describe('stats for a week', () => {
 
   it('old records without intent or impulse level read as null; unknown values are dropped', () => {
     assert.deepEqual(normalizeDecision({ decision: 'continued', amount: 5, intent: 'revenge', impulseLevel: 99, createdAt: 'x' }), {
-      decision: 'continued', confirmed: null, amount: 5, store: '', intent: null, impulseLevel: null, route: 'fallback', createdAt: null,
+      decision: 'continued', confirmed: null, amount: 5, store: '', itemName: '', intent: null, impulseLevel: null, route: 'fallback', createdAt: null,
     });
   });
 });

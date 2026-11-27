@@ -14,7 +14,9 @@
     "storage",
     "offscreen",
     "activeTab",
-    "scripting"
+    "scripting",
+    "alarms",
+    "notifications"
   ],
   "optional_host_permissions": [
     "https://*/*"

@@ -33,7 +33,8 @@ import { app } from '../../src/lib/firebaseCore.js';
 import { DEFAULT_MONTHLY_SAVINGS, sanitizeText } from '../../src/lib/opportunityMath.js';
 import { computeStreak, normalizeDecision } from '../../src/lib/wrappedStats.js';
 import { parseRules } from '../../src/lib/coachRules.js';
-import { TONES } from '../src/messages.js';
+import { parseCheckin } from '../../src/lib/checkin.js';
+import { MSG_CHECKIN_SETTINGS, TONES } from '../src/messages.js';
 import { pickDecisionToConfirm } from '../src/confirmations.js';
 import { writeWithOneRetry } from './retry.js';
 
@@ -128,7 +129,15 @@ export async function loadContext() {
 
 let userTone = null; // 'gentle' | 'direct' | 'tough', or null for the Remote Config default
 let userRules = []; // the Coach rules (users/{uid}.rules), validated by parseRules
+let userCheckin = null; // the weekly check-in reminder (users/{uid}.checkin), or null
 let stopToneWatch = null;
+
+/** Tells the background the weekly check-in changed, so it can set or clear the alarm. */
+function announceCheckin(next) {
+  if (JSON.stringify(next) === JSON.stringify(userCheckin)) return;
+  userCheckin = next;
+  chrome.runtime.sendMessage({ type: MSG_CHECKIN_SETTINGS, checkin: next }).catch(() => {});
+}
 
 // Keep the signed-in user's tone and Coach rules current, so a run or a checkout never waits
 // for a Firestore read.
@@ -137,17 +146,30 @@ onAuthStateChanged(auth, (user) => {
   stopToneWatch = null;
   userTone = null;
   userRules = [];
-  if (!user) return;
+  if (!user) {
+    announceCheckin(null);
+    return;
+  }
   stopToneWatch = onSnapshot(
     doc(db, 'users', user.uid),
     (snap) => {
       const tone = snap.exists() ? snap.get('tone') : null;
       userTone = TONES.includes(tone) ? tone : null;
       userRules = parseRules(snap.exists() ? snap.get('rules') : undefined);
+      announceCheckin(parseCheckin(snap.exists() ? snap.get('checkin') : null));
     },
     (err) => console.info(`${LOG} couldn't watch the user settings (${err?.code ?? err?.message})`)
   );
 });
+
+/** The weekly check-in for the background at startup (read once), or null. */
+export async function getCheckin() {
+  await authReady;
+  const user = auth.currentUser;
+  if (!user) return { checkin: null };
+  const snap = await getDoc(doc(db, 'users', user.uid));
+  return { checkin: parseCheckin(snap.exists() ? snap.get('checkin') : null) };
+}
 
 /** The signed-in user's Coach rules (already validated), or [] when signed out. */
 export function getUserRules() {

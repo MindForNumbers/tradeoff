@@ -227,6 +227,29 @@ Besides the built-in stores (the demo store and Amazon), TradeOff runs on any ht
   - **Before there's data:** with no decisions in the period the card shows an empty state. With fewer than 3, it shows the stats without a written summary.
   - **History:** the dashboard reads the newest 500 decisions for Wrapped and the streak.
 
+**Ask TradeOff: the agent (I5)**
+
+- **The chat:** on the dashboard, "Ask TradeOff" answers questions such as "Where did my money go this month?", "Why do I keep buying at night?" or "Help me reach my Stocks goal sooner." The answers are short, warm and non-judgemental.
+- **Tools:** the agent calls tools that our code runs in the browser on your own data, with every argument validated (`src/lib/agentTools.js`).
+  - **Read-only:** `get_stats(period)`, `list_decisions(store, intent, decision, hourBand, period, limit)`, `get_goals()`, `get_rules()`.
+  - **Actions:** `propose_rule`, `propose_monthly_savings`, `propose_goal`, `propose_checkin`. These are never executed. Each one becomes an action card with Apply / Not now.
+  - **Writes:** only Apply writes anything, through the existing validated paths (`src/lib/agentApply.js`), and Firestore's rules check it again.
+- **On-device first (Gemini Nano):** Nano runs the agent with the full tool results, store and item names included.
+  - Chrome's Prompt API has no stable tool calling yet (it's behind a flag), and Firebase AI Logic's on-device route sends text only (it refuses function-response parts). So the tool loop is ours (`src/lib/agent.js`).
+  - Nano answers each step as JSON constrained by a schema (structured output via `responseConstraint`): call one tool, or answer.
+  - If Nano isn't available, or twice can't follow the format, the question goes to the cloud.
+- **Cloud fallback:** Firebase AI Logic function calling with a Gemini model (Remote Config `agent_cloud_model`, default `gemini-3.5-flash-lite`). The loop is still ours, so each tool result is reduced before it's sent.
+  - **What the cloud gets:** totals, counts and labels only. No store names, item names, dates or days.
+  - **The one exception:** a clearly labelled switch, "Let the cloud coach see store names" (off by default; `users/{uid}.agentCloudStores`), adds store names. Item names and dates never go.
+- **Checked answers:** every number in an answer must come from a tool result the model saw. Otherwise the tool results are shown plainly. Each answer shows its On-device / Cloud badge, the tools it looked up, and what left this device.
+- **Daily check-in:** opening the dashboard posts one short note, once a day, when there's enough history: a win, a pattern, and one suggested action card. If the agent proposes nothing, the Coach's top suggestion is used.
+- **Weekly reminder:** `propose_checkin` (applied from its card) saves `users/{uid}.checkin`.
+  - **The notification:** the extension sets a weekly `chrome.alarms` alarm for it, and a Chrome notification opens the dashboard's agent (`#ask`).
+  - **Off unless applied:** it can be switched off or removed in Your rules. The extension asks for the setting again at browser start, because alarms may not survive a restart.
+- **Suggested actions:** while the chat is empty, the Coach's suggestion cards appear as the agent's "Suggested actions".
+- **Your rules:** now its own section on the dashboard. It includes the weekly check-in.
+- **Firestore rules:** `users/{uid}` now checks `monthlySavings` (a number above 0), `agentCloudStores` (true or false) and `checkin` (`{ day, time, enabled }`).
+
 **TradeOff Coach, your rules and the devil's advocate line (I4b)**
 
 - **Coach suggestions:** on the dashboard below Wrapped, up to 3 rule suggestions picked in code (`src/lib/coach.js`) from your last 30 days (at least 5 decisions). Each comes with a one-line reason drawn from the numbers, such as "3 of your 4 late-night checkouts ended in Ignore & Buy."

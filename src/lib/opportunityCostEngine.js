@@ -13,6 +13,8 @@ import {
   import { buildWrappedPrompt, cleanSummary, cloudVariables, fallbackSummary, validateSummary } from './wrappedSummary';
   import { buildCoachPrompt, cleanReason, coachCloudVariables, validateCoachReason } from './coach';
   import { acceptRephrasing, buildRephrasePrompt } from './devilsAdvocate';
+  import { AGENT_INSTRUCTIONS, STEP_SCHEMA, buildStepPrompt, parseStep, plainResults, runAgentLoop } from './agent';
+  import { TOOL_DECLARATIONS, runTool } from './agentTools';
 
   // Re-exported so existing imports from this module keep working.
   export { computeFacts };
@@ -398,6 +400,116 @@ import {
       return { text, source: text === fact.text ? 'code' : 'on-device' };
     } catch {
       return { text: fact.text, source: 'code' };
+    }
+  }
+
+  /* ---------- the TradeOff agent (dashboard, iteration I5) ---------- */
+
+  const AGENT_STEP_TIMEOUT_MS = 15_000;
+  let agentOnDeviceModel = null;
+
+  /**
+   * Gemini Nano with structured output: every reply must match STEP_SCHEMA (call one tool, or
+   * answer). Firebase AI Logic's on-device route passes promptOptions to Chrome's Prompt API.
+   */
+  function getAgentOnDeviceModel() {
+    agentOnDeviceModel ??= getGenerativeModel(ai, {
+      mode: InferenceMode.ONLY_ON_DEVICE,
+      onDeviceParams: { createOptions: ON_DEVICE_LANGUAGE_OPTIONS, promptOptions: { responseConstraint: STEP_SCHEMA } },
+    });
+    return agentOnDeviceModel;
+  }
+
+  /** Like generateOnDevice, for the agent's model (tracked, so other prompts don't queue behind it). */
+  function generateAgentStep(prompt) {
+    onDeviceGenerationsInFlight += 1;
+    const call = Promise.resolve().then(() => getAgentOnDeviceModel().generateContent(prompt));
+    call.then(
+      () => { onDeviceGenerationsInFlight -= 1; },
+      () => { onDeviceGenerationsInFlight -= 1; }
+    );
+    return call;
+  }
+
+  /**
+   * Answers a question with the agent (agent.js). Never writes anything; proposals come back as
+   * action cards for the dashboard to show.
+   *   data         the dashboard's data: { records, goals, rules, monthlySavings, checkin, now }
+   *   showStores   the user's "Let the cloud coach see store names" setting (off by default)
+   * 1. Gemini Nano on this device, full tool results. If Nano isn't available, or can't follow the
+   *    tool format twice in a row, the question goes to the cloud.
+   * 2. The cloud (Remote Config agent_cloud_model) with Firebase AI Logic function calling; each
+   *    tool result is reduced to totals, counts and labels before it is sent.
+   * 3. Neither: this month's stats in plain words, built in code.
+   * Never throws: { route, text, validated, reason, proposals, calls, sentToCloud, latencyMs }.
+   */
+  export async function runAgent(question, data, { showStores = false } = {}) {
+    const startedAt = performance.now();
+    const config = await getEngineConfig();
+    const finish = (route, out, sentToCloud = null, reason = out.reason ?? null) => ({
+      route,
+      text: out.text,
+      validated: out.validated,
+      reason,
+      proposals: out.proposals ?? [],
+      calls: (out.calls ?? []).map((c) => ({ name: c.name, args: c.args })),
+      sentToCloud,
+      latencyMs: elapsed(startedAt),
+    });
+    let fallbackReason;
+
+    if (await nanoFree(config)) {
+      try {
+        await withTimeout(warmUpOnDevice(), ON_DEVICE_SETUP_TIMEOUT_MS, 'Gemini Nano setup');
+        const history = [];
+        const step = async (feedback, { last }) => {
+          if (feedback) history.push(...feedback);
+          for (let attempt = 0; attempt < 2; attempt += 1) {
+            const result = await withTimeout(generateAgentStep(buildStepPrompt(question, history, { forceAnswer: last })), AGENT_STEP_TIMEOUT_MS, 'Gemini Nano');
+            const parsed = parseStep(result.response.text());
+            if (parsed) return parsed;
+          }
+          throw Object.assign(new Error("Gemini Nano couldn't follow the tool format"), { name: 'NanoToolFormat' });
+        };
+        const out = await runAgentLoop({ step, data, route: 'on-device' });
+        onDeviceWarm = true;
+        return finish('on-device', out);
+      } catch (err) {
+        fallbackReason = isTimeout(err) ? 'Gemini Nano was too slow.' : `${err?.message ?? 'Gemini Nano failed'}.`;
+        console.info('[engine] agent: on-device route failed, trying the cloud:', fallbackReason);
+      }
+    } else {
+      fallbackReason = 'Gemini Nano isn’t available or is busy.';
+    }
+
+    const codeOnly = (reason) => {
+      const stats = runTool('get_stats', { period: 'month' }, data);
+      return finish('code', { text: plainResults([{ name: 'get_stats', result: stats }]), validated: false, proposals: [], calls: [] }, null, reason);
+    };
+    if (!cloudAvailable) return codeOnly(`${fallbackReason} The cloud route needs App Check, which isn't set up on this site.`);
+
+    const sentToCloud = { question, results: [] };
+    try {
+      const model = getGenerativeModel(ai, {
+        model: config.agentModel,
+        systemInstruction: AGENT_INSTRUCTIONS,
+        tools: [{ functionDeclarations: TOOL_DECLARATIONS }],
+      });
+      const chat = model.startChat();
+      const step = async (feedback) => {
+        if (feedback) sentToCloud.results.push(...feedback.map((f) => ({ tool: f.name, result: f.result })));
+        const message = feedback ? feedback.map((f) => ({ functionResponse: { name: f.name, response: f.result } })) : question;
+        const result = await withTimeout(chat.sendMessage(message), CLOUD_TIMEOUT_MS, 'The cloud model');
+        const calls = result.response.functionCalls?.() ?? [];
+        if (calls.length) return { calls: calls.map((c) => ({ name: c.name, args: c.args })) };
+        return { answer: result.response.text() };
+      };
+      const out = await runAgentLoop({ step, data, route: 'cloud', showStores });
+      return finish('cloud', out, sentToCloud, out.reason ?? fallbackReason);
+    } catch (err) {
+      console.info('[engine] agent: the cloud failed:', err?.message ?? err);
+      const failed = codeOnly(friendlyCloudError(err, config.agentModel));
+      return { ...failed, sentToCloud: sentToCloud.results.length || sentToCloud.question ? sentToCloud : null };
     }
   }
 

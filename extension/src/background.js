@@ -35,6 +35,7 @@
  * web-accessible on every https site.
  */
 import { applyRules, matchRules } from '../../src/lib/coachRules.js';
+import { nextCheckinTime } from '../../src/lib/checkin.js';
 import {
   COOLDOWN_WINDOW_MS,
   WAITED_WINDOW_MS,
@@ -54,6 +55,10 @@ import {
   MSG_DEVILS_ADVOCATE,
   MSG_GOAL_PREVIEW,
   MSG_RULES,
+  MSG_CHECKIN_GET,
+  MSG_CHECKIN_SETTINGS,
+  DASHBOARD_URL,
+  checkCheckinSettings,
   MSG_ORDER_CONFIRMED,
   MSG_DISABLE_SITE,
   MSG_IMPULSE,
@@ -181,6 +186,7 @@ const fromContentScript = (sender) => Boolean(sender.tab) && !String(sender.url 
 const fromOverlay = (sender) => String(sender.url ?? '').startsWith(`${overlayUrl}?`) || sender.url === overlayUrl;
 // The toolbar popup: our popup.html, not in a tab.
 const fromPopup = (sender) => !sender.tab && sender.url === popupUrl;
+const fromOffscreen = (sender) => !sender.tab && sender.url === offscreenUrl;
 
 const pageHost = (sender) => {
   try {
@@ -543,6 +549,53 @@ chrome.permissions?.onRemoved?.addListener(({ origins = [] }) => {
 chrome.runtime.onStartup?.addListener(() => reconcileSites().catch(() => {}));
 chrome.runtime.onInstalled?.addListener(() => reconcileSites().catch(() => {}));
 
+/* ---------- the weekly check-in reminder (I5) ---------- */
+
+export const CHECKIN_ALARM = 'tradeoff-checkin';
+const WEEK_MINUTES = 7 * 24 * 60;
+
+/**
+ * Sets the weekly alarm for the check-in (users/{uid}.checkin, applied from the agent's card),
+ * or clears it when there's none or it's switched off. Returns { scheduled, when }.
+ */
+async function scheduleCheckin(checkin) {
+  if (!chrome.alarms) return { scheduled: false };
+  if (!checkin?.enabled) {
+    await chrome.alarms.clear(CHECKIN_ALARM);
+    return { scheduled: false };
+  }
+  const when = nextCheckinTime(checkin, new Date());
+  await chrome.alarms.create(CHECKIN_ALARM, { when, periodInMinutes: WEEK_MINUTES });
+  console.info(`${LOG} weekly check-in set for ${new Date(when).toString()}`);
+  return { scheduled: true, when };
+}
+
+/** Alarms may not survive a browser restart: ask the offscreen document for the setting again. */
+async function syncCheckin() {
+  const reply = await sendToOffscreen({ type: MSG_CHECKIN_GET });
+  const checked = reply?.ok ? checkCheckinSettings({ checkin: reply.result?.checkin ?? null }) : null;
+  if (checked?.ok) await scheduleCheckin(checked.value.checkin);
+}
+chrome.runtime.onStartup?.addListener(() => syncCheckin().catch(() => {}));
+
+chrome.alarms?.onAlarm.addListener((alarm) => {
+  if (alarm.name !== CHECKIN_ALARM) return;
+  chrome.notifications?.create(CHECKIN_ALARM, {
+    type: 'basic',
+    iconUrl: chrome.runtime.getURL('icons/icon-128.png'),
+    title: 'Your weekly TradeOff check-in',
+    message: 'See this week’s win and one idea for next week.',
+    priority: 0,
+  });
+});
+
+// The notification opens the dashboard's agent (Ask TradeOff).
+chrome.notifications?.onClicked.addListener((id) => {
+  if (id !== CHECKIN_ALARM) return;
+  chrome.notifications.clear(id);
+  chrome.tabs.create({ url: `${DASHBOARD_URL.replace(/#.*$/, '')}#ask` });
+});
+
 /** Turns TradeOff off on a site the user enabled (popup "Remove"). */
 async function handleDisableSite({ host }) {
   const origin = `https://${host}`;
@@ -745,6 +798,11 @@ const ROUTES = {
     }
     return orReject(checkDevilsAdvocateForward({ store }), (request) => onSite({ forward: { type: MSG_DEVILS_ADVOCATE, ...request } }));
   },
+  // The offscreen document saw the weekly check-in change (I5): set or clear the alarm.
+  [MSG_CHECKIN_SETTINGS]: (message, sender) =>
+    fromOffscreen(sender)
+      ? orReject(checkCheckinSettings(message), ({ checkin }) => ({ handle: () => scheduleCheckin(checkin) }))
+      : wrongSender('the offscreen document', sender),
   [MSG_SIGNAL]: (message, sender) => {
     if (!fromContentScript(sender)) return wrongSender('a content script', sender);
     const tabId = senderTabId(sender);

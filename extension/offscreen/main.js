@@ -18,6 +18,7 @@
  *   tradeoff:goal-preview -> the hover goal bar's selected goal and monthly savings (read only;
  *                           reuses the last loaded context for a few minutes, so hovering
  *                           doesn't read Firestore again and again)
+ *   tradeoff:checkin-get -> the weekly check-in reminder (I5), for the background at startup
  *   tradeoff:rules       -> the Coach rules (kept current by a watcher) and, if a daily cap is on,
  *                           today's confirmed purchases; read only
  *   tradeoff:devils-advocate -> one line from recent decisions, rephrased by Gemini Nano on this
@@ -51,6 +52,7 @@ import {
   MSG_DEVILS_ADVOCATE,
   MSG_GOAL_PREVIEW,
   MSG_RULES,
+  MSG_CHECKIN_GET,
   MSG_PICK_TOTAL,
   MSG_RUN,
   MSG_SET_TONE,
@@ -72,6 +74,7 @@ import {
 } from '../src/messages.js';
 import {
   confirmDecision,
+  getCheckin,
   getUserRules,
   getUserTone,
   loadRecentDecisions,
@@ -259,6 +262,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     const request = checked(checkGoalPreviewForward(message), message.type, sendResponse);
     if (!request) return false;
     work = goalPreview(request);
+  } else if (message.type === MSG_CHECKIN_GET) {
+    work = getCheckin(); // takes no fields; read only
   } else if (message.type === MSG_RULES) {
     work = rules(); // takes no fields; only the background can send it
   } else if (message.type === MSG_DEVILS_ADVOCATE) {

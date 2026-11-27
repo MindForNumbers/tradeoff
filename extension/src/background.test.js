@@ -19,6 +19,9 @@ const forwarded = [];
 const warnings = [];
 
 before(async () => {
+  globalThis.__alarms = {};
+  globalThis.__notes = [];
+  globalThis.__tabsCreated = [];
   const store = () => {
     const data = {};
     return {
@@ -48,7 +51,17 @@ before(async () => {
     },
     offscreen: { createDocument: async () => {} },
     storage: { session: store(), local: store(), onChanged: { addListener: () => {} } },
-    tabs: { onRemoved: { addListener: () => {} }, query: async () => [], sendMessage: async () => {} },
+    tabs: { onRemoved: { addListener: () => {} }, query: async () => [], sendMessage: async () => {}, create: async (o) => globalThis.__tabsCreated.push(o) },
+    alarms: {
+      create: async (name, info) => { globalThis.__alarms[name] = info; },
+      clear: async (name) => { delete globalThis.__alarms[name]; return true; },
+      onAlarm: { addListener: (fn) => { globalThis.__onAlarm = fn; } },
+    },
+    notifications: {
+      create: (id, options) => globalThis.__notes.push([id, options]),
+      clear: () => {},
+      onClicked: { addListener: (fn) => { globalThis.__onNoteClick = fn; } },
+    },
     // One site the user enabled; a wildcard grant must not count as enabling every site.
     permissions: {
       getAll: async () => ({ origins: ['https://shop.example.com/*', 'https://*/*', 'https://www.amazon.com/*'] }),
@@ -449,5 +462,51 @@ describe('rules enforce their seconds at every impulse level, up to the cap (Rem
     assert.equal((await impulse(rules, { maxCooldownSeconds: 'lots' })).cooldownSeconds, 50);
     globalThis.__rulesReply = undefined;
     globalThis.__bossReply = undefined;
+  });
+});
+
+describe('the weekly check-in reminder (I5)', () => {
+  const offscreen = { id: ID, url: `${ORIGIN}/offscreen.html` };
+  const checkin = { day: 'sunday', time: '18:30', enabled: true };
+
+  it('the offscreen document reports a check-in: a weekly alarm at the next Sunday 18:30', async () => {
+    const { reply } = await send({ type: 'tradeoff:checkin-settings', checkin }, offscreen);
+    assert.equal(reply.ok, true, JSON.stringify(reply));
+    const alarm = globalThis.__alarms['tradeoff-checkin'];
+    assert.equal(alarm.periodInMinutes, 7 * 24 * 60);
+    const when = new Date(alarm.when);
+    assert.equal(when.getDay(), 0);
+    assert.equal(`${when.getHours()}:${when.getMinutes()}`, '18:30');
+    assert.ok(alarm.when > Date.now());
+  });
+
+  it('switched off or removed: the alarm is cleared', async () => {
+    await send({ type: 'tradeoff:checkin-settings', checkin: { ...checkin, enabled: false } }, offscreen);
+    assert.equal(globalThis.__alarms['tradeoff-checkin'], undefined);
+    await send({ type: 'tradeoff:checkin-settings', checkin }, offscreen);
+    await send({ type: 'tradeoff:checkin-settings', checkin: null }, offscreen);
+    assert.equal(globalThis.__alarms['tradeoff-checkin'], undefined);
+  });
+
+  it('only the offscreen document can set it; a malformed check-in is refused', async () => {
+    const page = await send({ type: 'tradeoff:checkin-settings', checkin }, contentSender);
+    assert.match(page.reply.error.message, /expected the offscreen document/);
+    const pop = await send({ type: 'tradeoff:checkin-settings', checkin }, popupSender);
+    assert.match(pop.reply.error.message, /expected the offscreen document/);
+    const bad = await send({ type: 'tradeoff:checkin-settings', checkin: { day: 'sunday', time: '7pm', enabled: true } }, offscreen);
+    assert.match(bad.reply.error.message, /checkin: expected/);
+    const extra = await send({ type: 'tradeoff:checkin-settings', checkin, url: 'https://evil.example' }, offscreen);
+    assert.match(extra.reply.error.message, /url: not a field/);
+    assert.equal(globalThis.__alarms['tradeoff-checkin'], undefined);
+  });
+
+  it('the alarm shows a notification; clicking it opens the dashboard’s agent', () => {
+    globalThis.__onAlarm({ name: 'something-else' });
+    assert.equal(globalThis.__notes.length, 0);
+    globalThis.__onAlarm({ name: 'tradeoff-checkin' });
+    assert.equal(globalThis.__notes.length, 1);
+    assert.equal(globalThis.__notes[0][1].title, 'Your weekly TradeOff check-in');
+    globalThis.__onNoteClick('tradeoff-checkin');
+    assert.match(globalThis.__tabsCreated.at(-1).url, /#ask$/);
   });
 });

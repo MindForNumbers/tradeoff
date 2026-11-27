@@ -102,11 +102,24 @@ service cloud.firestore {
         && (list.size() < 5 || validRule(list[4]));
     }
 
-    // users/{uid}: monthlySavings (dashboard), tone (extension popup) and rules (Coach). Tone
-    // overrides the Remote Config default in the AI prompts; rules are enforced at checkout.
+    // users/{uid}: monthlySavings (dashboard), tone (extension popup), rules (Coach), and the
+    // agent's settings (I5): agentCloudStores and the weekly check-in. Tone overrides the Remote
+    // Config default in the AI prompts; rules are enforced at checkout.
+    // The weekly check-in reminder (I5): { day, time, enabled }, set only from the agent's card.
+    function validCheckin(c) {
+      return c is map
+        && c.keys().hasOnly(['day', 'time', 'enabled']) && c.keys().hasAll(['day', 'time', 'enabled'])
+        && c.day in ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday']
+        && c.time is string && c.time.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$')
+        && c.enabled is bool;
+    }
+
     function validUserDoc(d) {
       return (!('tone' in d) || d.tone in ['gentle', 'direct', 'tough'])
-        && (!('rules' in d) || validRules(d.rules));
+        && (!('rules' in d) || validRules(d.rules))
+        && (!('monthlySavings' in d) || (d.monthlySavings is number && d.monthlySavings > 0 && d.monthlySavings <= 1000000000))
+        && (!('agentCloudStores' in d) || d.agentCloudStores is bool)
+        && (!('checkin' in d) || validCheckin(d.checkin));
     }
 
     match /users/{uid} {

@@ -107,6 +107,18 @@ const cases = [
   tc('rules: a bad 5th rule', 'DENY', { doc: true, method: 'update', before: {}, data: { rules: [...Array.from({ length: 4 }, (_, i) => ({ id: `r${i}`, type: 'ad_pause', enabled: true, seconds: 20 })), { id: 'r9', type: 'ad_pause', enabled: true, seconds: 99 }] } }),
   tc('rules: not a list', 'DENY', { doc: true, method: 'update', before: {}, data: { rules: { id: 'r1' } } }),
   tc('rules: another user', 'DENY', { uid: 'u2', doc: true, method: 'update', before: {}, data: { rules: [] } }),
+  // I5: the agent's settings and the actions Apply can write
+  tc('monthly savings from an agent card', 'ALLOW', { doc: true, method: 'update', before: { monthlySavings: 500 }, data: { monthlySavings: 700 } }),
+  tc('monthly savings: zero or negative', 'DENY', { doc: true, method: 'update', before: {}, data: { monthlySavings: 0 } }),
+  tc('monthly savings: not a number', 'DENY', { doc: true, method: 'update', before: {}, data: { monthlySavings: '700' } }),
+  tc('cloud store names: on', 'ALLOW', { doc: true, method: 'update', before: {}, data: { agentCloudStores: true } }),
+  tc('cloud store names: not a bool', 'DENY', { doc: true, method: 'update', before: {}, data: { agentCloudStores: 'yes' } }),
+  tc('check-in reminder', 'ALLOW', { doc: true, method: 'update', before: {}, data: { checkin: { day: 'sunday', time: '18:30', enabled: true } } }),
+  tc('check-in: bad day', 'DENY', { doc: true, method: 'update', before: {}, data: { checkin: { day: 'someday', time: '18:30', enabled: true } } }),
+  tc('check-in: bad time', 'DENY', { doc: true, method: 'update', before: {}, data: { checkin: { day: 'sunday', time: '25:00', enabled: true } } }),
+  tc('check-in: extra field', 'DENY', { doc: true, method: 'update', before: {}, data: { checkin: { day: 'sunday', time: '18:30', enabled: true, url: 'https://x' } } }),
+  tc('check-in: missing enabled', 'DENY', { doc: true, method: 'update', before: {}, data: { checkin: { day: 'sunday', time: '18:30' } } }),
+  tc('a goal from an agent card', 'ALLOW', { coll: 'goals', data: { goalName: 'Lisbon', goalType: 'trip', goalTarget: 1500, goalCurrent: 0, createdAt: NOW, updatedAt: NOW } }),
   tc('goal create still validated', 'ALLOW', { coll: 'goals', data: { goalName: 'Trip', goalType: 'trip', goalTarget: 3000, goalCurrent: 0, createdAt: NOW, updatedAt: NOW } }),
   tc('bad goal still denied', 'DENY', { coll: 'goals', data: { goalName: '', goalType: 'trip', goalTarget: 3000, goalCurrent: 0 } }),
 ];

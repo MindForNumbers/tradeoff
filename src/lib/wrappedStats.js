@@ -34,7 +34,7 @@ const validDate = (d) => d instanceof Date && !Number.isNaN(d.getTime());
 
 /**
  * A clean record from a Firestore document's data (createdAt already a Date or null):
- * { decision, confirmed, amount, store, intent, impulseLevel, route, createdAt }.
+ * { decision, confirmed, amount, store, itemName, intent, impulseLevel, route, createdAt }.
  * Old records without intent or impulseLevel get null.
  */
 export function normalizeDecision(raw) {
@@ -44,6 +44,7 @@ export function normalizeDecision(raw) {
     confirmed: typeof r.confirmed === 'boolean' ? r.confirmed : null,
     amount: isAmount(r.amount) ? r.amount : 0,
     store: typeof r.store === 'string' ? r.store.trim().slice(0, 120) : '',
+    itemName: typeof r.itemName === 'string' ? r.itemName.trim().slice(0, 200) : '',
     intent: INTENTS.includes(r.intent) ? r.intent : null,
     impulseLevel: IMPULSE_LEVELS.includes(r.impulseLevel) ? r.impulseLevel : null,
     route: typeof r.route === 'string' ? r.route : 'fallback',

@@ -58,6 +58,7 @@
 import { MAX_URGENCY_CANDIDATES, MAX_URGENCY_PHRASE, MAX_URGENCY_TEXT, URGENCY_KINDS } from '../../src/lib/urgencyReview.js';
 import { INTENTS } from '../../src/lib/wrappedStats.js';
 import { MAX_RULES, parseRules } from '../../src/lib/coachRules.js';
+import { parseCheckin } from '../../src/lib/checkin.js';
 
 /* ---------- overlay <-> content script (postMessage) ---------- */
 
@@ -104,6 +105,8 @@ export const MSG_CONFIRM_DECISION = 'tradeoff:confirm-decision'; // background -
 export const MSG_GOAL_PREVIEW = 'tradeoff:goal-preview'; // content script -> background -> offscreen
 export const MSG_DESCRIBE_URGENCY = 'tradeoff:describe-urgency'; // content script -> background -> offscreen
 export const MSG_RULES = 'tradeoff:rules'; // background -> offscreen: the Coach rules for Boss Mechanics
+export const MSG_CHECKIN_SETTINGS = 'tradeoff:checkin-settings'; // offscreen -> background: the weekly check-in changed (I5)
+export const MSG_CHECKIN_GET = 'tradeoff:checkin-get'; // background -> offscreen: the weekly check-in (at startup)
 export const MSG_DEVILS_ADVOCATE = 'tradeoff:devils-advocate'; // overlay -> background -> offscreen
 export const OFFSCREEN_TARGET = 'offscreen';
 export const OFFSCREEN_PATH = 'offscreen.html';
@@ -778,4 +781,16 @@ export function parseDevilsAdvocateReply(reply) {
   if (reply.text === null) return { text: null, source: null };
   if (!isText(reply.text, 200) || reply.text.trim().length === 0 || !['on-device', 'code'].includes(reply.source)) return null;
   return { text: reply.text, source: reply.source };
+}
+
+/* ---------- the weekly check-in reminder (I5) ---------- */
+
+/** Validates the offscreen document's tradeoff:checkin-settings: { checkin: { day, time, enabled } | null }. */
+export function checkCheckinSettings(message) {
+  if (!isObject(message)) return fail('message', needObject(message));
+  const extra = Object.keys(message).find((k) => k !== 'type' && k !== 'checkin');
+  if (extra) return fail(extra, 'not a field this message has');
+  if (message.checkin === null) return pass({ checkin: null });
+  const checkin = parseCheckin(message.checkin);
+  return checkin ? pass({ checkin }) : fail('checkin', 'expected { day, time (HH:MM), enabled } or null');
 }

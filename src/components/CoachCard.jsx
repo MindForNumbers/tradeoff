@@ -2,10 +2,11 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { coachSuggestions, MIN_DECISIONS_FOR_COACH } from '../lib/coach';
 import { MAX_RULES, describeRule, newRuleId, ruleName } from '../lib/coachRules';
 import { runCoachReason } from '../lib/opportunityCostEngine';
-import { saveRules } from '../lib/userSettings';
+import { describeCheckin } from '../lib/checkin';
+import { saveCheckin, saveRules } from '../lib/userSettings';
 
 /*
- * TradeOff Coach (iteration I4b): up to 3 rule suggestions picked in code from the last 30 days,
+ * TradeOff Coach (iteration I4b; in I5 the agent's "Suggested actions" and "Your rules"): up to 3 rule suggestions picked in code from the last 30 days,
  * each with a one-line reason (written by Gemini Nano on this device, or the cloud template with
  * counts and labels only, checked so it uses only the stats' numbers; built in code otherwise).
  * Apply saves the rule on users/{uid}.rules; the extension's Boss Mechanics enforces it.
@@ -34,29 +35,44 @@ function readSession(key) {
   }
 }
 
-export default function CoachCard({ uid, history, rules, rulesLoading, now }) {
-  const [dismissed, setDismissed] = useState(() => readDismissed(uid, Date.now()));
+/** The rules writer with a busy flag and an error message (shared by both parts). */
+function useRulesWriter() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const result = useMemo(
-    () => (history.items ? coachSuggestions(history.items, { rules, dismissed, now: new Date(now) }) : null),
-    [history.items, rules, dismissed, now]
-  );
-
-  async function write(next, failure) {
+  async function write(task, failure) {
     setError('');
     setBusy(true);
     try {
-      await saveRules(uid, next);
+      await task();
     } catch (err) {
-      console.warn('[coach] saving rules failed', err);
+      console.warn('[coach] saving failed', err);
       setError(failure);
     } finally {
       setBusy(false);
     }
   }
+  return { error, busy, write };
+}
 
-  const apply = (s) => write([...rules, { id: newRuleId(), type: s.type, enabled: true, ...s.params }], 'Couldn’t save that rule. Try again.');
+const ErrorLine = ({ error }) =>
+  error ? (
+    <p role="alert" className="mt-4 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-sm text-rose-300">
+      {error}
+    </p>
+  ) : null;
+
+/**
+ * The Coach's rule suggestions, shown as the agent's "Suggested actions" while the chat is empty
+ * (I5). Apply saves the rule (users/{uid}.rules); "Not now" hides it here for 14 days.
+ */
+export function SuggestedActions({ uid, history, rules, rulesLoading, now }) {
+  const [dismissed, setDismissed] = useState(() => readDismissed(uid, Date.now()));
+  const { error, busy, write } = useRulesWriter();
+  const result = useMemo(
+    () => (history.items ? coachSuggestions(history.items, { rules, dismissed, now: new Date(now) }) : null),
+    [history.items, rules, dismissed, now]
+  );
+  const apply = (s) => write(() => saveRules(uid, [...rules, { id: newRuleId(), type: s.type, enabled: true, ...s.params }]), 'Couldn’t save that rule. Try again.');
   const notNow = (s) => {
     try {
       const raw = JSON.parse(localStorage.getItem(dismissedKey(uid)) ?? '{}');
@@ -66,28 +82,18 @@ export default function CoachCard({ uid, history, rules, rulesLoading, now }) {
     }
     setDismissed((d) => [...d, s.key]);
   };
-  const toggle = (id) => write(rules.map((r) => (r.id === id ? { ...r, enabled: !r.enabled } : r)), 'Couldn’t update that rule. Try again.');
-  const remove = (id) => write(rules.filter((r) => r.id !== id), 'Couldn’t remove that rule. Try again.');
 
   return (
-    <section aria-labelledby="coach-title" className="rounded-3xl border border-white/10 bg-zinc-900/60 p-4 backdrop-blur-xl sm:p-6">
-      <h2 id="coach-title" className="text-lg font-semibold tracking-tight text-white">
-        TradeOff Coach
-      </h2>
-      <p className="mt-0.5 text-sm text-zinc-400">Rules you can apply, picked from your last 30 days. They only ever add a pause to Ignore &amp; Buy; Save is never locked.</p>
-
-      {error && (
-        <p role="alert" className="mt-4 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-sm text-rose-300">
-          {error}
-        </p>
-      )}
-
-      <div className="mt-5">
+    <div>
+      <h3 className="text-xs font-medium uppercase tracking-wider text-zinc-500">Suggested actions</h3>
+      <p className="mt-0.5 text-xs text-zinc-500">Rules picked from your last 30 days. They only ever add a pause to Ignore &amp; Buy; Save is never locked.</p>
+      <ErrorLine error={error} />
+      <div className="mt-3">
         {history.loading || !result ? (
           <div aria-hidden="true" className="h-28 rounded-2xl bg-white/5 motion-safe:animate-pulse" />
         ) : !result.enough ? (
           <p className="rounded-2xl border border-dashed border-white/10 px-5 py-6 text-center text-sm text-zinc-400">
-            Coach suggestions appear after {MIN_DECISIONS_FOR_COACH} checkouts in 30 days ({result.recent} so far).
+            Suggested actions appear after {MIN_DECISIONS_FOR_COACH} checkouts in 30 days ({result.recent} so far).
           </p>
         ) : result.suggestions.length === 0 ? (
           <p className="rounded-2xl border border-dashed border-white/10 px-5 py-6 text-center text-sm text-zinc-400">
@@ -101,42 +107,68 @@ export default function CoachCard({ uid, history, rules, rulesLoading, now }) {
           </ul>
         )}
       </div>
+    </div>
+  );
+}
 
-      <h3 className="mt-7 text-xs font-medium uppercase tracking-wider text-zinc-500">Your rules</h3>
-      {rules.length === 0 ? (
-        <p className="mt-2 text-sm text-zinc-500">No rules yet. Apply a suggestion and the extension starts using it at your next checkout.</p>
+const Switch = ({ on, label, disabled, onToggle }) => (
+  <button
+    type="button"
+    role="switch"
+    aria-checked={on}
+    aria-label={label}
+    disabled={disabled}
+    onClick={onToggle}
+    className={`relative h-6 w-11 shrink-0 rounded-full motion-safe:transition-colors ${focusRing} ${on ? 'bg-emerald-500' : 'bg-zinc-700'} disabled:opacity-60`}
+  >
+    <span aria-hidden="true" className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow motion-safe:transition-[left] ${on ? 'left-[1.375rem]' : 'left-0.5'}`} />
+  </button>
+);
+
+/** "Your rules": the Coach rules and the weekly check-in reminder, each with on/off and Remove. */
+export function YourRules({ uid, rules, checkin }) {
+  const { error, busy, write } = useRulesWriter();
+  const toggle = (id) => write(() => saveRules(uid, rules.map((r) => (r.id === id ? { ...r, enabled: !r.enabled } : r))), 'Couldn’t update that rule. Try again.');
+  const remove = (id) => write(() => saveRules(uid, rules.filter((r) => r.id !== id)), 'Couldn’t remove that rule. Try again.');
+  const toggleCheckin = () => write(() => saveCheckin(uid, { ...checkin, enabled: !checkin.enabled }), 'Couldn’t update the reminder. Try again.');
+  const removeCheckin = () => write(() => saveCheckin(uid, null), 'Couldn’t remove the reminder. Try again.');
+  const removeButton = (onClick) => (
+    <button type="button" disabled={busy} onClick={onClick} className={`rounded-lg px-2.5 py-1 text-xs text-zinc-400 hover:bg-white/5 hover:text-rose-300 disabled:opacity-60 ${focusRing}`}>
+      Remove
+    </button>
+  );
+
+  return (
+    <section aria-labelledby="rules-title" className="rounded-3xl border border-white/10 bg-zinc-900/60 p-4 backdrop-blur-xl sm:p-6">
+      <h2 id="rules-title" className="text-lg font-semibold tracking-tight text-white">
+        Your rules
+      </h2>
+      <p className="mt-0.5 text-sm text-zinc-400">The extension uses them at your next checkout. Rules only ever add a pause; Save is never locked.</p>
+      <ErrorLine error={error} />
+      {rules.length === 0 && !checkin ? (
+        <p className="mt-3 text-sm text-zinc-500">No rules yet. Apply a suggested action, or ask TradeOff for one.</p>
       ) : (
-        <ul className="mt-2 divide-y divide-white/5 rounded-2xl border border-white/10 bg-zinc-950/40">
+        <ul className="mt-3 divide-y divide-white/5 rounded-2xl border border-white/10 bg-zinc-950/40">
           {rules.map((r) => (
             <li key={r.id} className="flex flex-wrap items-center gap-3 px-4 py-3">
               <div className="min-w-0 flex-1">
                 <p className={`text-sm font-medium ${r.enabled ? 'text-white' : 'text-zinc-500'}`}>{ruleName(r)}</p>
                 <p className="text-xs text-zinc-500">{describeRule(r)}</p>
               </div>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={r.enabled}
-                aria-label={`${ruleName(r)}: ${r.enabled ? 'on' : 'off'}`}
-                disabled={busy}
-                onClick={() => toggle(r.id)}
-                className={`relative h-6 w-11 shrink-0 rounded-full motion-safe:transition-colors ${focusRing} ${r.enabled ? 'bg-emerald-500' : 'bg-zinc-700'} disabled:opacity-60`}
-              >
-                <span
-                  aria-hidden="true"
-                  className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow motion-safe:transition-[left] ${r.enabled ? 'left-[1.375rem]' : 'left-0.5'}`}
-                />
-              </button>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => remove(r.id)}
-                className={`rounded-lg px-2.5 py-1 text-xs text-zinc-400 hover:bg-white/5 hover:text-rose-300 disabled:opacity-60 ${focusRing}`}
-              >
-                Remove
-              </button>
+              <Switch on={r.enabled} label={`${ruleName(r)}: ${r.enabled ? 'on' : 'off'}`} disabled={busy} onToggle={() => toggle(r.id)} />
+              {removeButton(() => remove(r.id))}
             </li>
           ))}
+          {checkin && (
+            <li className="flex flex-wrap items-center gap-3 px-4 py-3">
+              <div className="min-w-0 flex-1">
+                <p className={`text-sm font-medium ${checkin.enabled ? 'text-white' : 'text-zinc-500'}`}>Weekly check-in</p>
+                <p className="text-xs text-zinc-500">{describeCheckin(checkin)}: a Chrome notification that opens Ask TradeOff</p>
+              </div>
+              <Switch on={checkin.enabled} label={`Weekly check-in: ${checkin.enabled ? 'on' : 'off'}`} disabled={busy} onToggle={toggleCheckin} />
+              {removeButton(removeCheckin)}
+            </li>
+          )}
         </ul>
       )}
     </section>

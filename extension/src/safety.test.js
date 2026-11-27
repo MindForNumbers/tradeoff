@@ -191,3 +191,32 @@ describe('bug fixes: order confirmations', () => {
     assert.ok(!/\$\{location\.host\}\|\$\{orderTotal/.test(content), 'no store|total memory');
   });
 });
+
+describe('safety (I5): the agent proposes; only Apply writes; the cloud gets reduced results', () => {
+  const engine = readFileSync(new URL('../../src/lib/opportunityCostEngine.js', import.meta.url), 'utf8');
+  const panel = readFileSync(new URL('../../src/components/AgentPanel.jsx', import.meta.url), 'utf8');
+
+  it('the cloud route sends the question and the reduced tool results, never the full ones', () => {
+    const start = engine.indexOf('export async function runAgent(');
+    const body = engine.slice(start, engine.indexOf('/* ---------- helpers ---------- */', start));
+    assert.match(body, /functionResponse: \{ name: f\.name, response: f\.result \}/);
+    assert.match(body, /runAgentLoop\(\{ step, data, route: 'cloud', showStores \}\)/);
+    assert.match(body, /runAgentLoop\(\{ step, data, route: 'on-device' \}\)/);
+    assert.ok(!/getTemplateGenerativeModel/.test(body.slice(0, body.indexOf("route: 'on-device'"))), 'the on-device part never calls the cloud');
+  });
+
+  it('the dashboard writes only from Apply (applyProposal) or the cloud-store-names switch', () => {
+    const writes = [...panel.matchAll(/\b(saveRules|saveMonthlySavings|createGoal|saveCheckin|saveAgentCloudStores)\(/g)].map((m) => m[1]);
+    assert.deepEqual(writes, ['saveAgentCloudStores']);
+    assert.match(panel, /await applyProposal\(proposal, \{ uid, rules, writers: WRITERS \}\);/);
+    const apply = panel.slice(panel.indexOf('function ActionCard('));
+    assert.ok(apply.indexOf('applyProposal(') > apply.indexOf('const apply = async () => {'), 'only inside the Apply handler');
+  });
+
+  it('the agent modules have no writer', () => {
+    for (const f of ['agent.js', 'agentTools.js']) {
+      const code = readFileSync(new URL(`../../src/lib/${f}`, import.meta.url), 'utf8');
+      assert.ok(!/firebase\/firestore|setDoc|addDoc|updateDoc|deleteDoc/.test(code), f);
+    }
+  });
+});
