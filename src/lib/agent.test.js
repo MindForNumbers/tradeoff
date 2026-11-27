@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { STEP_SCHEMA, buildStepPrompt, checkAnswer, clarifyGoal, contradictsFacts, parseStep, runAgentLoop, withGoalCard } from './agent.js';
+import { STEP_SCHEMA, buildStepPrompt, checkAnswer, clarifyGoal, contradictsFacts, parseStep, premiseFact, routeQuestion, runAgentLoop, withGoalCard } from './agent.js';
 import { cloudView, formatDuration, goalFacts, runTool, suggestExtra, validateToolCall } from './agentTools.js';
 
 const NOW = new Date(2026, 10, 25, 20, 0); // Wednesday
@@ -349,5 +349,97 @@ describe('money facts as sentences written in code', () => {
   it('an answer that writes a field name is replaced by the sentences', () => {
     const seen = [{ continuedNotConfirmed: { amount: '$4,999.80', checkouts: 20 } }];
     assert.match(checkAnswer('You also had $4,999.80 in continuedNotConfirmed across 20 checkouts.', seen).reason, /field name \(continuedNotConfirmed\)/);
+  });
+});
+
+describe('natural period wording; refusals never loop', () => {
+  it('"this month", "monthly", "last 30 days" are the month; "this week", "weekly", "last 7 days" the week; missing is the month', () => {
+    for (const p of ['this month', 'monthly', 'current month', 'past month', 'last 30 days', 'Month']) assert.deepEqual(validateToolCall('get_stats', { period: p }), { ok: true, args: { period: 'month' } }, p);
+    for (const p of ['this week', 'weekly', 'last 7 days']) assert.deepEqual(validateToolCall('get_stats', { period: p }), { ok: true, args: { period: 'week' } }, p);
+    assert.deepEqual(validateToolCall('get_stats', {}), { ok: true, args: { period: 'month' } });
+    assert.equal(validateToolCall('list_decisions', { period: 'all time' }).args.period, 'all');
+    assert.equal(validateToolCall('get_stats', { period: 'year' }).ok, false);
+  });
+
+  it('after one refusal the model gets the exact allowed values; the same refusal again runs the defaults and asks for the answer', async () => {
+    const told = [];
+    const lasts = [];
+    let calls = 0;
+    const step = async (feedback, { last }) => {
+      lasts.push(last);
+      if (feedback) told.push(...feedback.map((f) => f.result));
+      calls += 1;
+      return calls <= 2 ? { calls: [{ name: 'get_stats', args: { period: 'year' } }] } : { answer: 'TradeOff paused 3 checkouts this month.' };
+    };
+    const out = await runAgentLoop({ step, data: data(), route: 'on-device' });
+    assert.deepEqual(told[0].allowedValues, { period: ['week', 'month'] });
+    assert.match(told[0].error, /period must be "week" or "month"/);
+    assert.equal(told[1].period, 'this month', 'the second time, the defaults ran');
+    assert.deepEqual(lasts, [false, false, true], 'and the model was asked to answer');
+    assert.equal(out.validated, true, out.reason);
+    assert.equal(out.calls.length, 1);
+  });
+});
+
+describe('money questions are routed in code: the model only writes the answer', () => {
+  it('"where did my money go" runs get_stats for the period named (the month by default)', () => {
+    assert.deepEqual(routeQuestion('Where did my money go this month?', data()), { prefetch: [{ name: 'get_stats', args: { period: 'month' } }], answerNow: true, premise: null });
+    assert.deepEqual(routeQuestion('How much did I spend this week?', data()).prefetch, [{ name: 'get_stats', args: { period: 'week' } }]);
+    assert.equal(routeQuestion('Help me reach my Stocks goal sooner.', data()), null);
+  });
+
+  it('the first step already has the facts and is asked to answer', async () => {
+    const seenFirst = [];
+    const step = async (feedback, { last, first }) => {
+      seenFirst.push({ first, last, tools: feedback?.map((f) => f.name) });
+      return { answer: 'TradeOff paused 3 checkouts this month. You spent $98.00 on 1 confirmed purchase.' };
+    };
+    const out = await runAgentLoop({ step, data: data(), route: 'on-device', ...routeQuestion('Where did my money go this month?', data()) });
+    assert.deepEqual(seenFirst, [{ first: true, last: true, tools: ['get_stats'] }]);
+    assert.equal(out.validated, true, out.reason);
+  });
+});
+
+describe('the premise check: the answer says so first when the question doesn’t match the data', () => {
+  const mornings = { ...data(), records: [
+    { decision: 'continued', amount: 20, store: 'Northwind Supply (demo)', intent: 'fomo', createdAt: at(20, 9) },
+    { decision: 'continued', amount: 30, store: 'Northwind Supply (demo)', intent: 'fomo', createdAt: at(21, 10) },
+    { decision: 'saved', amount: 40, store: 'Northwind Supply (demo)', intent: 'boredom', createdAt: at(22, 11) },
+    { decision: 'continued', amount: 50, store: 'allbirds.com', createdAt: at(23, 22) },
+  ] };
+
+  it('time of day: "at night" when most checkouts are in the morning', () => {
+    assert.equal(premiseFact('Why do I keep buying at night?', mornings), 'Most of your checkouts this month happen in the morning (5 am–12 pm), not at night.');
+    assert.equal(premiseFact('Why do I keep buying in the morning?', mornings), null, 'it matches: nothing to correct');
+  });
+
+  it('store and intent', () => {
+    assert.equal(premiseFact('Why do I keep buying at allbirds?', mornings), 'Most of your checkouts this month were at Northwind Supply (demo), not allbirds.com.');
+    assert.equal(premiseFact('Why do I keep shopping out of boredom?', mornings), 'You tagged FOMO most often this month, not Boredom.');
+    assert.equal(premiseFact('Where did my money go?', mornings), null, 'not a "why do I keep" question');
+  });
+
+  it('the premise sentence opens the answer, also when the answer is replaced by the facts', async () => {
+    const routed = routeQuestion('Why do I keep buying at night?', mornings);
+    assert.equal(routed.answerNow, false);
+    let told = '';
+    const ok = async (feedback, { premise }) => {
+      told = premise;
+      return { answer: 'Mornings, between 5 am and 12 pm, are when FOMO shows up most for you, so a short pause then could help.' };
+    };
+    const out = await runAgentLoop({ step: ok, data: mornings, route: 'on-device', question: 'Why do I keep buying at night?', ...routed });
+    assert.equal(told, routed.premise);
+    assert.equal(out.validated, true, out.reason);
+    assert.match(out.text, /^Most of your checkouts this month happen in the morning \(5 am–12 pm\), not at night\. Mornings, between 5 am and 12 pm/);
+    const bad = async () => ({ answer: 'At night you spent $412.' });
+    const replaced = await runAgentLoop({ step: bad, data: mornings, route: 'on-device', question: 'Why do I keep buying at night?', ...routed });
+    assert.equal(replaced.validated, false);
+    assert.match(replaced.text, /^Most of your checkouts this month happen in the morning \(5 am–12 pm\), not at night\. TradeOff paused 4 checkouts this month\./);
+  });
+});
+
+describe('checkouts per time of day are in the facts (nothing for the model to guess)', () => {
+  it('get_stats counts checkouts in each time of day, most first', () => {
+    assert.deepEqual(runTool('get_stats', { period: 'month' }, data()).checkoutsByTimeOfDay, { night: 2, 'late night': 1 });
   });
 });

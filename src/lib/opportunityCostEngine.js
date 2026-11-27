@@ -13,7 +13,7 @@ import {
   import { buildWrappedPrompt, cleanSummary, cloudVariables, fallbackSummary, validateSummary } from './wrappedSummary';
   import { buildCoachPrompt, cleanReason, coachCloudVariables, validateCoachReason } from './coach';
   import { acceptRephrasing, buildRephrasePrompt } from './devilsAdvocate';
-  import { AGENT_INSTRUCTIONS, STEP_SCHEMA, buildStepPrompt, clarifyGoal, parseStep, plainResults, runAgentLoop, withGoalCard } from './agent';
+  import { AGENT_INSTRUCTIONS, STEP_SCHEMA, buildStepPrompt, clarifyGoal, parseStep, plainResults, routeQuestion, runAgentLoop, withGoalCard } from './agent';
   import { TOOL_DECLARATIONS, runTool } from './agentTools';
 
   // Re-exported so existing imports from this module keep working.
@@ -529,6 +529,11 @@ import {
       return finish('code', { text: which.text, validated: true, choices: which.choices });
     }
 
+    // Common questions are routed in code: the tool runs first, and the premise check may add an
+    // opening sentence (written in code) when the question's premise doesn't match the data.
+    const routed = routeQuestion(question, data) ?? { prefetch: [], answerNow: false, premise: null };
+    if (routed.prefetch.length || routed.premise) log('code: routed', { tools: routed.prefetch.map((c) => c.name), premise: routed.premise ?? 'none' });
+
     const config = await getEngineConfig();
     let fallbackCode;
     let fallbackDetail = '';
@@ -539,18 +544,18 @@ import {
       try {
         await withTimeout(warmUpOnDevice(), ON_DEVICE_SETUP_TIMEOUT_MS, 'Gemini Nano setup');
         const history = [];
-        const step = async (feedback, { last }) => {
+        const step = async (feedback, { last, premise }) => {
           if (feedback) history.push(...feedback);
           for (const simple of [false, false, true]) {
             const timeout = history.length === 0 && !simple ? AGENT_FIRST_STEP_TIMEOUT_MS : AGENT_STEP_TIMEOUT_MS;
-            const result = await withTimeout(generateAgentStep(buildStepPrompt(question, history, { forceAnswer: last, simple })), timeout, 'Gemini Nano');
+            const result = await withTimeout(generateAgentStep(buildStepPrompt(question, history, { forceAnswer: last, simple, premise })), timeout, 'Gemini Nano');
             const parsed = parseStep(result.response.text());
             if (parsed) return parsed;
             log('on-device: a step that wasn’t valid JSON', simple ? 'after the simpler prompt too' : 'trying again');
           }
           throw Object.assign(new Error("Gemini Nano's steps weren't valid JSON three times"), { name: 'NanoToolFormat' });
         };
-        const out = await runAgentLoop({ step, data, route: 'on-device', log, question });
+        const out = await runAgentLoop({ step, data, route: 'on-device', log, question, ...routed });
         onDeviceWarm = true;
         return finish('on-device', out);
       } catch (err) {
@@ -580,15 +585,35 @@ import {
         tools: [{ functionDeclarations: TOOL_DECLARATIONS }],
       });
       const chat = model.startChat();
-      const step = async (feedback) => {
+      // The premise sentence goes to the cloud only if it names no store (or store names are allowed).
+      const stores = new Set((data.records ?? []).map((r) => r.store).filter(Boolean));
+      const premiseForCloud = routed.premise && (showStores || ![...stores].some((st) => routed.premise.includes(st))) ? routed.premise : null;
+      const step = async (feedback, { first, last }) => {
         if (feedback) sentToCloud.results.push(...feedback.map((f) => ({ tool: f.name, result: f.result })));
-        const message = feedback ? feedback.map((f) => ({ functionResponse: { name: f.name, response: f.result } })) : question;
+        let message;
+        if (first && feedback) {
+          // Looked up in code before the model: the question, with those results.
+          message = [
+            question,
+            '',
+            `Already looked up for this question: ${JSON.stringify(feedback.map((f) => ({ tool: f.name, result: f.result })))}`,
+            routed.premise
+              ? premiseForCloud
+                ? `The answer already starts with this sentence (don't repeat it; continue from it): "${premiseForCloud}"`
+                : 'The answer already starts with a sentence saying how the data differs from the question: continue from it and explain.'
+              : '',
+            last ? 'Answer now from these results.' : '',
+          ].filter(Boolean).join('\n');
+          sentToCloud.question = message;
+        } else {
+          message = feedback ? feedback.map((f) => ({ functionResponse: { name: f.name, response: f.result } })) : question;
+        }
         const result = await withTimeout(chat.sendMessage(message), CLOUD_TIMEOUT_MS, 'The cloud model');
         const calls = result.response.functionCalls?.() ?? [];
         if (calls.length) return { calls: calls.map((c) => ({ name: c.name, args: c.args })) };
         return { answer: result.response.text() };
       };
-      const out = await runAgentLoop({ step, data, route: 'cloud', showStores, log, question });
+      const out = await runAgentLoop({ step, data, route: 'cloud', showStores, log, question, ...routed });
       return finish('cloud', out, { ...fallback, sentToCloud });
     } catch (err) {
       log('the cloud failed', err?.message ?? String(err));

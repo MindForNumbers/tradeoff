@@ -247,6 +247,9 @@ Besides the built-in stores (the demo store and Amazon), TradeOff runs on any ht
   - **Money:** `get_stats` and `list_decisions` give sentences such as "You snoozed 18 checkouts worth $5,638.68."
   - **Goals:** `get_goals` gives sentences such as "If this month's $1,499.94 in purchases had gone to Stocks, you'd reach it about 11 weeks sooner."
   - **Refused answers:** an answer is replaced by the sentences if it turns a fact around ("spent … brought you closer"), pairs an amount with the wrong count ("$5,638.71 by pausing 44 checkouts"), or writes a raw field name.
+- **Questions routed in code:** money questions ("Where did my money go this month?") run `get_stats` for the period named (the month by default) before the model runs, so the model only writes the answer from the facts.
+- **Premise check:** for "why do I keep…" questions about a time of day, a store or a tag, the answer opens with a code-written sentence when the premise doesn't match the data, such as "Most of your checkouts this month happen in the morning (5 am–12 pm), not at night." `get_stats` also counts checkouts per time of day. A premise sentence that names a store goes to the cloud only with the store-names setting on.
+- **Period wording:** "this month", "monthly", "last 30 days" and similar mean the month; "this week", "weekly", "last 7 days" the week; no period means the month. After one refused call the model is told the exact allowed values. The same refusal a second time runs the tool with its defaults and asks for the answer, so it never loops.
 - **Goal maths:**
   - Time is in weeks under 3 months, and to one decimal month above that.
   - An extra monthly amount is only suggested when it reaches the goal at least 2 weeks sooner: the smallest one from $25 up, at most doubling the savings and never more than $500. A $100 that saves less is left out.

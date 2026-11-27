@@ -100,6 +100,26 @@ const cleanText = (v, max) =>
     .slice(0, max);
 
 /**
+ * A period as the model (or the user) may word it: "this month", "monthly", "current month",
+ * "past month", "last 30 days" are the month; "this week", "weekly", "last 7 days" the week;
+ * "all time" all (list_decisions only). Missing: the month. Returns the value or null.
+ */
+export function normalizePeriod(v, { allowAll = false } = {}) {
+  if (v === undefined || v === null || v === '') return 'month';
+  const t = String(v).toLowerCase().replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (/^(this |current |past |last )?(month|monthly)$|^(last |past )?30 days$|^m$/.test(t)) return 'month';
+  if (/^(this |current |past |last )?(week|weekly)$|^(last |past )?7 days$|^w$/.test(t)) return 'week';
+  if (allowAll && /^(all|all time|ever|everything|any time)$/.test(t)) return 'all';
+  return null;
+}
+
+/** The allowed values for each tool argument with a fixed list (told to the model after a refusal). */
+export function allowedValues(name) {
+  const props = TOOL_DECLARATIONS.find((t) => t.name === name)?.parameters?.properties ?? {};
+  return Object.fromEntries(Object.entries(props).filter(([, p]) => Array.isArray(p.enum)).map(([k, p]) => [k, p.enum]));
+}
+
+/**
  * Validates a tool call from the model. Returns { ok: true, args } (a clean copy) or
  * { ok: false, reason } (the model is told why, and may try again). Never throws.
  */
@@ -111,7 +131,8 @@ export function validateToolCall(name, rawArgs) {
     case 'get_stats': {
       const extra = extraKey(args, ['period']);
       if (extra) return bad(`unknown argument ${extra}`);
-      return ['week', 'month'].includes(args.period) ? ok({ period: args.period }) : bad('period must be week or month');
+      const period = normalizePeriod(args.period);
+      return period ? ok({ period }) : bad('period must be "week" or "month"');
     }
     case 'list_decisions': {
       const extra = extraKey(args, ['store', 'intent', 'decision', 'hourBand', 'period', 'limit']);
@@ -120,14 +141,15 @@ export function validateToolCall(name, rawArgs) {
       if (args.intent !== undefined && !INTENTS.includes(args.intent)) return bad(`intent must be one of ${INTENTS.join(', ')}`);
       if (args.decision !== undefined && !STATUSES.includes(args.decision)) return bad(`decision must be one of ${STATUSES.join(', ')}`);
       if (args.hourBand !== undefined && !HOUR_BAND_IDS.includes(args.hourBand)) return bad(`hourBand must be one of ${HOUR_BAND_IDS.join(', ')}`);
-      if (args.period !== undefined && !LIST_PERIODS.includes(args.period)) return bad('period must be week, month or all');
+      const period = normalizePeriod(args.period, { allowAll: true });
+      if (!period) return bad('period must be "week", "month" or "all"');
       if (args.limit !== undefined && !(Number.isInteger(args.limit) && args.limit >= 1 && args.limit <= 20)) return bad('limit must be a whole number from 1 to 20');
       return ok({
         ...(args.store !== undefined ? { store: args.store.trim() } : {}),
         ...(args.intent !== undefined ? { intent: args.intent } : {}),
         ...(args.decision !== undefined ? { decision: args.decision } : {}),
         ...(args.hourBand !== undefined ? { hourBand: args.hourBand } : {}),
-        period: args.period ?? 'month',
+        period,
         limit: args.limit ?? 10,
       });
     }
@@ -334,6 +356,9 @@ export function runTool(name, args, data, { compact = false } = {}) {
         ...totals,
         byStore,
         whatWasBehindCheckouts: Object.fromEntries(INTENTS.filter((k) => s.intents.counts[k] > 0).map((k) => [INTENT_LABELS[k], s.intents.counts[k]])),
+        checkoutsByTimeOfDay: Object.fromEntries(
+          HOUR_BANDS.map((b) => [b.label, inPeriod.filter((r) => bandOf(r.createdAt).id === b.id).length]).filter(([, n]) => n > 0).sort((x, y) => y[1] - x[1])
+        ),
         riskiestTimeOfDay: HOUR_BANDS.find((b) => b.id === s.risk.band)?.label ?? 'none',
         riskiestDay: s.risk.day ?? 'none',
         averageImpulseLevel: s.impulse.average ?? 'none',

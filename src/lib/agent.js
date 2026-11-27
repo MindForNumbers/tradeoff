@@ -1,5 +1,5 @@
-import { CHECKIN_DAYS, GOAL_TYPES, STATUSES, TOOL_NAMES, cloudView, runTool, validateToolCall } from './agentTools.js';
-import { HOUR_BANDS, INTENTS } from './wrappedStats.js';
+import { CHECKIN_DAYS, GOAL_TYPES, STATUSES, TOOL_NAMES, allowedValues, cloudView, runTool, validateToolCall } from './agentTools.js';
+import { HOUR_BANDS, INTENTS, INTENT_LABELS, bandOf, normalizeDecision, periodRange } from './wrappedStats.js';
 import { coachSuggestions } from './coach.js';
 import { checkNumbers, isShaming } from './wrappedSummary.js';
 
@@ -111,15 +111,16 @@ const EXAMPLES = [
 ].join('\n');
 
 /** The on-device prompt for one step. `simple`: the short retry prompt. */
-export function buildStepPrompt(question, history, { forceAnswer = false, simple = false } = {}) {
+export function buildStepPrompt(question, history, { forceAnswer = false, simple = false, premise = null } = {}) {
   const done = history.map((h, i) => `${i + 1}. ${h.name} returned ${JSON.stringify(h.result)}`).join('\n');
+  const opening = premise ? `The answer already starts with this sentence (don't repeat it; continue from it and explain using the results): "${premise}"` : '';
   const how = forceAnswer
     ? 'Now answer: {"kind":"answer","tool":"none","answer":"..."} using only the results above.'
     : 'Reply with one JSON step: call one tool ({"kind":"tool","tool":"<name>", its arguments as fields, "answer":""}) or answer ({"kind":"answer","tool":"none","answer":"..."}).';
   if (simple) {
-    return [AGENT_INSTRUCTIONS, '', `Tools:\n${TOOL_LINES}`, '', `User: ${question}`, history.length ? `Results:\n${done}` : 'No results yet: call a read-only tool first.', how].join('\n');
+    return [AGENT_INSTRUCTIONS, '', `Tools:\n${TOOL_LINES}`, '', `User: ${question}`, history.length ? `Results:\n${done}` : 'No results yet: call a read-only tool first.', opening, how].filter(Boolean).join('\n');
   }
-  return [AGENT_INSTRUCTIONS, '', `Tools:\n${TOOL_LINES}`, '', EXAMPLES, '', `User: ${question}`, '', history.length ? `Tool results so far:\n${done}` : 'No tool results yet.', '', how].join('\n');
+  return [AGENT_INSTRUCTIONS, '', `Tools:\n${TOOL_LINES}`, '', EXAMPLES, '', `User: ${question}`, '', history.length ? `Tool results so far:\n${done}` : 'No tool results yet.', '', opening, how].filter((l, i, all) => l !== '' || all[i - 1] !== '').join('\n');
 }
 
 /** Reads one Nano step. Returns { calls: [{ name, args }] } | { answer } | null (unreadable). */
@@ -272,19 +273,157 @@ export function plainResults(calls, question = '') {
  *   route           'on-device' (full results) | 'cloud' (cloudView, store names only if showStores)
  * Never writes anything. Resolves with { text, validated, reason, proposals, calls, seen }.
  */
-export async function runAgentLoop({ step, data, route, showStores = false, maxCalls = MAX_TOOL_CALLS, log = () => {}, question = '' }) {
+/* ---------- questions routed in code, and the premise check ---------- */
+
+const PREMISE_TRIGGER_RE = /\b(why|keep|always|so much|so often|a lot|tend to)\b/i;
+const MONEY_QUESTION_RE = /\bwhere did (all )?my money go\b|\bhow much (did|have) i spen[dt]\b|\bwhat (did|have) i (spent|spend|buy|bought)\b|\bmy spending\b|\b(spent|spending) (this|last|so far)\b/i;
+
+/** The period a question names: the week for "this week" / "last 7 days", else the month. */
+export function periodInQuestion(question) {
+  return /\b(this|current|past|last)\s+week\b|\bweekly\b|\b(last|past)\s+7\s+days\b|\btoday\b/i.test(question) ? 'week' : 'month';
+}
+
+const BAND_WORDS = [
+  { ids: ['late-night'], re: /\b(late at night|late night|after midnight|middle of the night|in the night)\b/i, phrase: 'late at night' },
+  { ids: ['night', 'late-night'], re: /\b(at night|nights|night ?time|nightly)\b/i, phrase: 'at night' },
+  { ids: ['evening'], re: /\b(in the evening|evenings?|after work)\b/i, phrase: 'in the evening' },
+  { ids: ['morning'], re: /\b(in the morning|mornings?)\b/i, phrase: 'in the morning' },
+  { ids: ['afternoon'], re: /\b(in the afternoon|afternoons?|at lunch)\b/i, phrase: 'in the afternoon' },
+];
+const BAND_PHRASES = { 'late-night': 'late at night', night: 'at night', evening: 'in the evening', morning: 'in the morning', afternoon: 'in the afternoon' };
+const INTENT_WORDS = [
+  ['boredom', /\b(bored|boredom)\b/i],
+  ['stress', /\b(stress|stressed|stressful)\b/i],
+  ['fomo', /\b(fomo|fear of missing out|missing out)\b/i],
+  ['upgrade', /\bupgrad(e|es|ing)\b/i],
+  ['planned', /\bplanned\b/i],
+];
+
+/** The key with the most items (ties: the first seen), or null. */
+const topOf = (counts) => Object.entries(counts).sort((a, b) => b[1] - a[1])[0] ?? null;
+
+/**
+ * When a "why do I keep…" question's premise doesn't match the data, the sentence that says so,
+ * written in code: time of day, store or intent. Null when it matches (or there's no data).
+ *   "Most of your checkouts this month happen in the morning (5 am–12 pm), not at night."
+ */
+export function premiseFact(question, data) {
+  if (!PREMISE_TRIGGER_RE.test(question)) return null;
+  const now = data.now ?? new Date();
+  const period = periodInQuestion(question);
+  const { start } = periodRange(period, now);
+  const list = (data.records ?? []).map(normalizeDecision).filter((r) => r.createdAt && r.createdAt >= start && r.createdAt <= now);
+  if (list.length < 2) return null;
+  const when = `this ${period}`;
+
+  const band = BAND_WORDS.find((b) => b.re.test(question));
+  if (band) {
+    const counts = {};
+    for (const r of list) counts[bandOf(r.createdAt).id] = (counts[bandOf(r.createdAt).id] ?? 0) + 1;
+    const [topId] = topOf(counts);
+    if (!band.ids.includes(topId)) {
+      const b = HOUR_BANDS.find((x) => x.id === topId);
+      return `Most of your checkouts ${when} happen ${BAND_PHRASES[topId]} (${b.hours}), not ${band.phrase}.`;
+    }
+    return null;
+  }
+
+  const stores = {};
+  for (const r of list) if (r.store) stores[r.store] = (stores[r.store] ?? 0) + 1;
+  const q = question.toLowerCase();
+  const named = Object.keys(stores).find((st) => {
+    const lower = st.toLowerCase();
+    const base = lower.replace(/^www\./, '').split(/[.(]/)[0].trim();
+    return q.includes(lower) || (base.length >= 4 && new RegExp(`\\b${base.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`).test(q));
+  });
+  if (named) {
+    const [top] = topOf(stores);
+    if (top !== named && stores[top] > stores[named]) return `Most of your checkouts ${when} were at ${top}, not ${named}.`;
+    return null;
+  }
+
+  const intent = INTENT_WORDS.find(([, re]) => re.test(question));
+  if (intent) {
+    const tags = {};
+    for (const r of list) if (r.intent) tags[r.intent] = (tags[r.intent] ?? 0) + 1;
+    const top = topOf(tags);
+    if (top && top[0] !== intent[0] && top[1] > (tags[intent[0]] ?? 0)) {
+      return `You tagged ${INTENT_LABELS[top[0]]} most often ${when}, not ${INTENT_LABELS[intent[0]]}.`;
+    }
+  }
+  return null;
+}
+
+/**
+ * Common questions routed in code before the model runs:
+ *   spending ("where did my money go") → get_stats for the period named; the model only writes
+ *   the answer from the facts.
+ *   "why do I keep…" (time of day, store, intent) → get_stats for the period, plus the premise
+ *   fact when the question's premise doesn't match the data.
+ * Returns { prefetch: [{ name, args }], answerNow, premise } or null.
+ */
+export function routeQuestion(question, data) {
+  const period = periodInQuestion(question);
+  if (MONEY_QUESTION_RE.test(question)) return { prefetch: [{ name: 'get_stats', args: { period } }], answerNow: true, premise: null };
+  const premise = premiseFact(question, data);
+  if (PREMISE_TRIGGER_RE.test(question) && (premise || BAND_WORDS.some((b) => b.re.test(question)))) {
+    return { prefetch: [{ name: 'get_stats', args: { period } }], answerNow: false, premise };
+  }
+  return null;
+}
+
+export async function runAgentLoop({ step, data, route, showStores = false, maxCalls = MAX_TOOL_CALLS, log = () => {}, question = '', prefetch = [], answerNow = false, premise = null }) {
   const calls = [];
   const proposals = [];
   const done = new Map(); // "name args" -> the result the model saw (a repeat reuses it)
-  let feedback = null;
+  const refusals = new Map(); // "name reason" -> how many times
   let forceAnswer = false;
-  const finish = (out) => ({ ...out, proposals: withGoalCard(proposals, { question, calls, data }), calls, seen: calls.map((c) => c.seen) });
+  const lead = (text) => (premise ? `${premise} ${text.startsWith(premise) ? text.slice(premise.length).trim() : text}` : text);
+  const finish = (out) => ({ ...out, text: lead(out.text), proposals: withGoalCard(proposals, { question, calls, data }), calls, seen: calls.map((c) => c.seen) });
+
+  /** Runs one requested call; returns what the model is told. */
+  const execute = (c) => {
+    const v = validateToolCall(c.name, c.args);
+    if (!v.ok) {
+      const key = `${c.name} ${v.reason}`;
+      const times = (refusals.get(key) ?? 0) + 1;
+      refusals.set(key, times);
+      log(`${route}: ${c.name}`, `refused (${v.reason})${times > 1 ? ', again: used the defaults' : ''}`);
+      if (times < 2) return { name: c.name, args: c.args, result: { error: `invalid arguments: ${v.reason}`, allowedValues: allowedValues(c.name), tip: 'Call it again with one of the allowed values.' } };
+      // The same refusal twice: run it with the defaults (if it has any), then ask for the answer.
+      forceAnswer = true;
+      const defaults = validateToolCall(c.name, {});
+      if (!defaults.ok) return { name: c.name, args: c.args, result: { error: `invalid arguments: ${v.reason}` } };
+      return execute({ name: c.name, args: {} });
+    }
+    const key = `${c.name} ${JSON.stringify(v.args)}`;
+    if (done.has(key)) {
+      log(`${route}: ${c.name} again`, 'reused the earlier result');
+      forceAnswer = true;
+      return { name: c.name, args: v.args, result: { ...done.get(key), note: 'You already have this result. Use it and answer now.' } };
+    }
+    const result = runTool(c.name, v.args, data, { compact: route === 'on-device' });
+    log(`${route}: ${c.name}`, v.args);
+    const seen = route === 'cloud' ? cloudView(c.name, result, { showStores }) : result;
+    if (result.proposal && proposals.length < MAX_PROPOSALS) proposals.push(result.proposal);
+    done.set(key, seen);
+    calls.push({ name: c.name, args: v.args, result, seen });
+    return { name: c.name, args: v.args, result: seen };
+  };
+
+  let feedback = null;
+  if (prefetch.length) {
+    feedback = prefetch.map((c) => execute(c));
+    log(`${route}: looked up in code before the model`, prefetch.map((c) => c.name));
+    if (answerNow) forceAnswer = true;
+  }
   for (let round = 0; round <= maxCalls + 2; round += 1) {
-    const out = await step(feedback, { last: forceAnswer || calls.length >= maxCalls });
+    const out = await step(feedback, { last: forceAnswer || calls.length >= maxCalls, first: round === 0, premise });
     forceAnswer = false;
     if (out?.answer !== undefined) {
       const text = cleanAnswer(out.answer);
-      const check = checkAnswer(text, calls.map((c) => c.seen));
+      const seen = [...calls.map((c) => c.seen), ...(premise ? [{ premise }] : [])];
+      const check = checkAnswer(text, seen);
       log(`${route}: answer`, check.ok ? 'kept (numbers checked)' : `replaced by the facts (${check.reason})`);
       return finish({
         text: check.ok ? text : plainResults(calls.map((c) => ({ name: c.name, result: c.result })), question),
@@ -294,25 +433,7 @@ export async function runAgentLoop({ step, data, route, showStores = false, maxC
     }
     const requested = Array.isArray(out?.calls) ? out.calls : [];
     if (!requested.length || calls.length >= maxCalls) break;
-    feedback = [];
-    for (const c of requested.slice(0, Math.max(1, maxCalls - calls.length))) {
-      const v = validateToolCall(c.name, c.args);
-      const key = `${c.name} ${JSON.stringify(v.ok ? v.args : c.args)}`;
-      if (v.ok && done.has(key)) {
-        // The same tool with the same arguments: reuse the result, and ask for the answer.
-        log(`${route}: ${c.name} again`, 'reused the earlier result');
-        feedback.push({ name: c.name, args: v.args, result: { ...done.get(key), note: 'You already have this result. Use it and answer now.' } });
-        forceAnswer = true;
-        continue;
-      }
-      const result = v.ok ? runTool(c.name, v.args, data, { compact: route === 'on-device' }) : { error: `invalid arguments: ${v.reason}` };
-      log(`${route}: ${c.name}`, v.ok ? v.args : `refused (${v.reason})`);
-      const seen = route === 'cloud' ? cloudView(c.name, result, { showStores }) : result;
-      if (result.proposal && proposals.length < MAX_PROPOSALS) proposals.push(result.proposal);
-      if (v.ok) done.set(key, seen);
-      calls.push({ name: c.name, args: v.ok ? v.args : c.args, result, seen });
-      feedback.push({ name: c.name, args: v.ok ? v.args : c.args, result: seen });
-    }
+    feedback = requested.slice(0, Math.max(1, maxCalls - calls.length)).map((c) => execute(c));
   }
   return finish({ text: plainResults(calls.map((c) => ({ name: c.name, result: c.result })), question), validated: false, reason: 'no answer after the tool calls' });
 }
