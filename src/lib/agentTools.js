@@ -539,7 +539,8 @@ const roundTo = (n, step) => Math.max(step, Math.round(n / step) * step);
  * Budget facts from the last 8 weeks (or since the first decision, if sooner), written in code:
  * average weekly and monthly confirmed spending, the share of "Ignore & Buy" checkouts that didn't
  * end in a confirmed order, and a suggested weekly cap 20% below the average (rounded to $5, or to
- * $10 above $100), with its daily amount. Returns { facts: [sentences], weeklyAverage, weeklyCap,
+ * $10 above $100), with its daily amount. With under 4 weeks of checkouts it says so and gives no
+ * monthly figure (monthlyAverage is null). Returns { facts: [sentences], weeklyAverage, weeklyCap,
  * dailyCap } (amounts as numbers; null when there's nothing to cap).
  */
 export function budgetFacts(data) {
@@ -556,8 +557,11 @@ export function budgetFacts(data) {
   const continued = inWindow.filter((r) => r.decision === 'continued');
   const notConfirmed = continued.filter((r) => outcomeOf(r, now) !== 'confirmed').length;
   const span = weeks === 1 ? 'Over the last week' : `Over the last ${weeks} weeks`;
+  const short = weeks < 4; // too little data to say anything about a month
   const facts = [];
-  if (weeklyAverage > 0) {
+  if (weeklyAverage > 0 && short) {
+    facts.push(`Based on only ${plural(weeks, 'week')} of checkouts, you spent about ${money.format(weeklyAverage)} a week on confirmed purchases.`);
+  } else if (weeklyAverage > 0) {
     facts.push(`${span}, you spent about ${money.format(weeklyAverage)} a week on confirmed purchases (about ${money.format(monthlyAverage)} a month).`);
   } else {
     facts.push(`${span}, you had no confirmed purchases, so there's nothing to cap yet.`);
@@ -573,5 +577,5 @@ export function budgetFacts(data) {
     facts.push(`A weekly cap of ${money.format(weeklyCap)}, about 20% below your average, would be a gentle place to start.`);
     facts.push(`That's about ${money.format(dailyCap)} a day.`);
   }
-  return { facts, weeklyAverage, monthlyAverage, weeklyCap, dailyCap };
+  return { facts, weeklyAverage, monthlyAverage: short ? null : monthlyAverage, weeklyCap, dailyCap, weeks };
 }

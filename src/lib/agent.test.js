@@ -416,9 +416,63 @@ describe('compose mode: code writes the facts; the model only picks fact IDs and
       { id: 2, text: 'You spent $1,499.94 on 6 confirmed purchases.', required: false },
       { id: 3, text: '9 checkouts worth $2,249.91 went ahead to checkout without a confirmed order.', required: false },
       { id: 4, text: 'You snoozed 35 checkouts worth $5,808.68.', required: false },
+      { id: 5, text: 'At Northwind Supply (demo), you spent $1,499.94 on 6 confirmed purchases.', required: false },
     ]);
     assert.deepEqual(plan.calls, [{ name: 'get_stats', args: { period: 'month' } }]);
     assert.equal(planCompose('How much did I spend this week?', month).calls[0].args.period, 'week');
+  });
+
+  it('spending questions in other words go to compose mode too', () => {
+    for (const q of [
+      'what am i spending my money on',
+      'What am I spending on?',
+      'Give me a spending breakdown',
+      'Where’s my money going?'.replace('’', "'"),
+      'wheres my money going',
+      'Where is my money going this month?',
+      'What do I buy most?',
+      'What do I spend the most on?',
+      'What have I been buying lately?',
+      'Break down my spending',
+      'Show me my purchases',
+    ]) assert.equal(planCompose(q, month)?.kind, 'money', q);
+  });
+
+  it('per-store confirmed spending is a fact on the device; the cloud prompt leaves it out unless store names are allowed', () => {
+    const plan = planCompose('what am i spending my money on', month);
+    const storeFact = plan.facts.find((f) => f.text.startsWith('At Northwind'));
+    assert.ok(storeFact, 'the per-store fact is there');
+    assert.ok(buildComposePrompt('what am i spending my money on', plan).includes('Northwind Supply (demo)'), 'on the device: everything');
+    assert.ok(!buildComposePrompt('what am i spending my money on', plan, { forCloud: true, stores }).includes('Northwind'), 'cloud, by default: no store names');
+    assert.ok(buildComposePrompt('what am i spending my money on', plan, { forCloud: true, showStores: true, stores }).includes('Northwind Supply (demo)'));
+  });
+
+  it('every answer path gets the meaning checks: wrong count for an amount, continued called saved, paused called purchases', () => {
+    const seen = [runTool('get_stats', { period: 'month' }, month, { compact: true })];
+    const bad = [
+      ['This month, TradeOff paused 50 checkouts, saving you $5,808.68.', /count doesn't match/],
+      ['You held back $2,249.91 by not finishing 9 checkouts.', /saved/],
+      ['You saved $2,249.91 this month.', /saved/],
+      ['You made 50 purchases this month.', /paused checkouts purchases/],
+      ['This month you bought 50 things.', /paused checkouts purchases/],
+    ];
+    for (const [text, why] of bad) {
+      const check = checkAnswer(text, seen);
+      assert.equal(check.ok, false, text);
+      assert.match(check.reason, why, text);
+    }
+    for (const text of [
+      'TradeOff paused 50 checkouts this month. You snoozed 35 checkouts worth $5,808.68.',
+      '9 checkouts worth $2,249.91 went ahead to checkout without a confirmed order.',
+      'You spent $1,499.94 on 6 confirmed purchases.',
+    ]) assert.equal(checkAnswer(text, seen).ok, true, text);
+  });
+
+  it('the tool loop refuses the merged sentence and shows the facts instead', async () => {
+    const { step } = script([{ calls: [{ name: 'get_stats', args: { period: 'month' } }] }, { answer: 'This month, TradeOff paused 50 checkouts, saving you $5,808.68.' }]);
+    const out = await runAgentLoop({ step, data: month, route: 'on-device', question: 'How did I do?' });
+    assert.equal(out.validated, false);
+    assert.ok(!/saving you/.test(out.text));
   });
 
   it('the facts are printed verbatim and in their order, whatever order the model gives; then its advice', () => {
@@ -456,7 +510,7 @@ describe('compose mode: code writes the facts; the model only picks fact IDs and
 
   it('no usable reply (or no valid IDs): the first four facts and the code’s line', () => {
     const plan = planCompose('Where did my money go this month?', month);
-    assert.equal(finishCompose(plan, null, { stores }).text, `${plan.facts.map((f) => f.text).join(' ')} ${CODE_ADVICE.money}`);
+    assert.equal(finishCompose(plan, null, { stores }).text, `${plan.facts.slice(0, 4).map((f) => f.text).join(' ')} ${CODE_ADVICE.money}`);
     assert.deepEqual(finishCompose(plan, { factIds: [42], advice: 'Keep going.' }, { stores }).factIds, [1, 2, 3, 4]);
     assert.deepEqual(parseCompose('{"factIds":[2,3],"advice":"Nice."}'), { factIds: [2, 3], advice: 'Nice.' });
     assert.equal(parseCompose('not json'), null);
@@ -523,10 +577,28 @@ describe('the budget route', () => {
 
   it('with a daily cap already: a monthly savings card instead; with no purchases: no cap and no card', () => {
     const withCap = { ...weeks, rules: [{ id: 'r', type: 'daily_cap', enabled: true, seconds: 20, amount: 50 }] };
-    assert.deepEqual(planCompose('Set a budget', withCap).card, { kind: 'monthly_savings', amount: 690 });
+    // At $600 a month, the cap frees about $87 a month: rounded to $50s, +$100 (within +25%).
+    assert.deepEqual(planCompose('Set a budget', withCap).card, { kind: 'monthly_savings', amount: 700 });
     const none = planCompose('Help me spend less', { ...data(), records: [{ decision: 'saved', amount: 10, store: 's', createdAt: at(24) }] });
     assert.equal(none.card, null);
     assert.match(none.facts[0].text, /no confirmed purchases, so there's nothing to cap yet/);
+  });
+
+  // 1 week of data: 3 confirmed orders worth $6,000 in total.
+  const oneWeek = { ...data(), monthlySavings: 1200, records: Array.from({ length: 3 }, (_, i) => ({ decision: 'continued', confirmed: true, amount: 2000, store: 's', createdAt: new Date(NOW.getTime() - (i + 1) * 86_400_000) })) };
+
+  it('under 4 weeks of data: says so, and no monthly figure', () => {
+    const b = budgetFacts(oneWeek);
+    assert.equal(b.facts[0], 'Based on only 1 week of checkouts, you spent about $6,000.00 a week on confirmed purchases.');
+    assert.ok(!b.facts.some((t) => /a month/.test(t)), 'no extrapolation to a month');
+    assert.equal(b.monthlyAverage, null);
+    assert.equal(b.weeks, 1);
+  });
+
+  it('a monthly savings suggestion is at most +25% of the current amount, in $50s', () => {
+    const withCap = { ...oneWeek, rules: [{ id: 'r', type: 'daily_cap', enabled: true, seconds: 20, amount: 50 }] };
+    assert.deepEqual(planCompose('How can I budget my spending?', withCap).card, { kind: 'monthly_savings', amount: 1500 });
+    assert.deepEqual(planCompose('Set a budget', { ...withCap, monthlySavings: 130 }).card, { kind: 'monthly_savings', amount: 180 }, 'never less than +$50');
   });
 });
 

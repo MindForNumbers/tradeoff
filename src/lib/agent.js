@@ -192,6 +192,63 @@ export function pairedMentions(text) {
   return out;
 }
 
+const SAVED_WORDS_RE = /\b(held back|hold back|holding back|saved|saving|saves|kept|protected|didn'?t spend|not spent|avoided)\b/i;
+
+/** Amounts that went ahead to checkout without a confirmed order, paused-checkout counts and confirmed counts. */
+function meaningMarkers(seen) {
+  const continued = [];
+  const paused = [];
+  const visit = (v) => {
+    if (Array.isArray(v)) v.forEach(visit);
+    else if (v && typeof v === 'object') {
+      const c = v.continuedNotConfirmed;
+      if (typeof c === 'string' && c.startsWith('$')) continued.push(num(c.slice(1)));
+      if (c && typeof c.amount === 'string' && c.amount.startsWith('$')) continued.push(num(c.amount.slice(1)));
+      if (Number.isInteger(v.checkoutsPaused)) paused.push(v.checkoutsPaused);
+      Object.values(v).forEach(visit);
+    }
+  };
+  visit(seen);
+  return { continued: continued.filter((n) => n > 0), paused: paused.filter((n) => n > 0) };
+}
+
+const amountsIn = (t) => [...String(t).matchAll(new RegExp(MONEY, 'g'))].map((m) => num(m[1]));
+// Whole numbers that aren't part of a money amount ("3", not the "00" in "$98.00").
+const withoutMoney = (t) => String(t).replace(new RegExp(MONEY, 'g'), ' ');
+const COUNTS_RE = new RegExp(String.raw`(?<![\d.,])(\d[\d,]*)\s+(?:[\w“”"&]+\s+){0,3}?${COUNT_NOUNS}`, 'gi');
+const countsIn = (t) => [...withoutMoney(t).matchAll(COUNTS_RE)].map((m) => num(m[1]));
+const wholeNumbersIn = (t) => [...withoutMoney(t).matchAll(/(?<![\d.,])\d[\d,]*(?![\d.]*\d)/g)].map((m) => num(m[0]));
+
+/**
+ * The meaning checks every answer gets (tool loop, on-device and cloud). In each sentence:
+ *   - an amount that has its own count in the results may only appear with that count
+ *     ("TradeOff paused 50 checkouts, saving you $5,638.71": that amount is 18 snoozed checkouts);
+ *   - money that went ahead to checkout without a confirmed order is never "saved" or "held back";
+ *   - paused checkouts are never purchases, orders or things bought.
+ * Returns null if fine, else the reason.
+ */
+export function checkMeaning(text, seen) {
+  const pairs = validPairs(seen);
+  const pairCounts = new Set(pairs.map((p) => p.count));
+  const { continued, paused } = meaningMarkers(seen);
+  for (const sentence of String(text).split(/(?<=[.!?])\s+/)) {
+    const counts = countsIn(sentence);
+    const whole = wholeNumbersIn(sentence);
+    for (const a of amountsIn(sentence)) {
+      const own = pairs.filter((p) => Math.abs(p.amount - a) < 0.005).map((p) => p.count);
+      // An amount next to some other count, with its own count nowhere in the sentence.
+      if (own.length && counts.length && !whole.some((c) => own.includes(c))) return `a count doesn't match its amount ($${a} with ${counts.join(', ')})`;
+      if (continued.some((c) => Math.abs(c - a) < 0.005) && SAVED_WORDS_RE.test(sentence)) return 'it called money that went ahead to checkout saved';
+    }
+    for (const n of paused) {
+      if (pairCounts.has(n)) continue; // the same number is also a real purchase count
+      const asPurchases = new RegExp(String.raw`\b${n}\s+(?:\w+\s+){0,2}?(purchases?|orders?|things|items)\b|\b(bought|purchased|buying|buy|ordered)\s+(?:\w+\s+){0,2}?${n}\b`, 'i');
+      if (asPurchases.test(sentence)) return 'it called paused checkouts purchases';
+    }
+  }
+  return null;
+}
+
 /** The amount/count pairs the tool results really have (fields side by side, and fact sentences). */
 function validPairs(seen) {
   const pairs = [];
@@ -248,6 +305,8 @@ export function checkAnswer(text, seenResults) {
   const real = validPairs(seenResults);
   const wrong = pairedMentions(text).find((p) => !real.some((r) => Math.abs(r.amount - p.amount) < 0.005 && r.count === p.count));
   if (wrong) return { ok: false, reason: `a count doesn't match its amount ($${wrong.amount} with ${wrong.count})` };
+  const meaning = checkMeaning(text, seenResults);
+  if (meaning) return { ok: false, reason: meaning };
   return { ok: true };
 }
 
@@ -285,7 +344,20 @@ export function plainResults(calls, question = '') {
 /* ---------- questions routed in code, and the premise check ---------- */
 
 const PREMISE_TRIGGER_RE = /\b(why|keep|always|so much|so often|a lot|tend to)\b/i;
-const MONEY_QUESTION_RE = /\bwhere did (all )?my money go\b|\bhow much (did|have) i spen[dt]\b|\bwhat (did|have) i (spent|spend|buy|bought)\b|\bmy spending\b|\b(spent|spending) (this|last|so far)\b/i;
+const MONEY_QUESTION_RE = new RegExp(
+  [
+    String.raw`\bwhere (did|does|do|is|has) (all )?my money (go|going|gone|went)\b`,
+    String.raw`\bwhere'?s (all )?my money (going|gone|go)\b`,
+    String.raw`\bhow much (did|have|do) i (spend|spent)\b`,
+    String.raw`\bwhat (am i|do i|did i|have i been|have i) (spending|spend|spent|buying|buy|bought)\b`,
+    String.raw`\bwhat do i (buy|spend (the )?(most|money) on)\b`,
+    String.raw`\b(spending|spend) (breakdown|summary|report|habits?)\b`,
+    String.raw`\bbreak ?down (of )?my (spending|money)\b`,
+    String.raw`\bmy (spending|purchases)\b`,
+    String.raw`\b(spent|spending) (this|last|so far)\b`,
+  ].join('|'),
+  'i'
+);
 
 /** The period a question names: the week for "this week" / "last 7 days", else the month. */
 export function periodInQuestion(question) {
@@ -496,8 +568,11 @@ export function planCompose(question, data) {
       const hasCap = (data.rules ?? []).some((r) => r.type === 'daily_cap');
       if (!hasCap) card = { kind: 'rule', rule: { type: 'daily_cap', seconds: 20, amount: b.dailyCap } };
       else {
+        // A modest step: what the cap frees up a month, at most +25% of the current amount, in $50s.
         const monthly = Number(data.monthlySavings) > 0 ? Number(data.monthlySavings) : 500;
-        const extra = Math.max(10, Math.round((((b.weeklyAverage - b.weeklyCap) * 52) / 12) / 10) * 10);
+        const freed = ((b.weeklyAverage - b.weeklyCap) * 52) / 12;
+        const maxExtra = Math.max(50, Math.floor((monthly * 0.25) / 50) * 50);
+        const extra = Math.min(maxExtra, Math.max(50, Math.round(freed / 50) * 50));
         card = { kind: 'monthly_savings', amount: Math.min(1_000_000, monthly + extra) };
       }
     }
@@ -518,7 +593,11 @@ export function planCompose(question, data) {
 
   if (MONEY_QUESTION_RE.test(question)) {
     const stats = runTool('get_stats', { period }, data, { compact: true });
-    return { kind: 'money', facts: number(stats.facts.map((t, i) => fact(t, i === 0))), card: null, calls: [{ name: 'get_stats', args: { period } }] };
+    // Where the confirmed spending went, per store (store facts stay on this device unless allowed).
+    const perStore = (stats.byStore ?? [])
+      .filter((st) => st.confirmedPurchases > 0)
+      .map((st) => fact(`At ${st.store}, you spent ${st.moneySpent} on ${plural(st.confirmedPurchases, 'confirmed purchase')}.`));
+    return { kind: 'money', facts: number([...stats.facts.map((t, i) => fact(t, i === 0)), ...perStore]), card: null, calls: [{ name: 'get_stats', args: { period } }] };
   }
 
   if (isTimeQuestion(question)) {
