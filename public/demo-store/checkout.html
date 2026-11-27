@@ -203,8 +203,10 @@
       document.getElementById('place-order').addEventListener('click', function () {
         document.getElementById('notice').classList.add('show');
         var total = document.querySelector('[data-order-total]').textContent.replace(/[$,\s]/g, '');
+        // Each demo order has its own confirmation page, as a real store's thank-you page does.
+        var order = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
         setTimeout(function () {
-          location.href = 'confirmation.html?total=' + encodeURIComponent(total);
+          location.href = 'confirmation.html?total=' + encodeURIComponent(total) + '&order=' + order;
         }, 600);
       });
     })();

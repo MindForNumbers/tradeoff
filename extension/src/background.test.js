@@ -368,3 +368,44 @@ describe('devil’s advocate (I4b): the store comes from the tab; only the overl
     assert.match(popup.reply.error.message, /expected the overlay/);
   });
 });
+
+describe('bug fix: a rule applied after the checkout was first visited still applies', () => {
+  // Tab 41 on the hosted demo store's checkout, as in the report.
+  const DEMO = 'https://opportunity-cost-fe9d6.web.app/demo-store/checkout.html';
+  const content = { id: ID, url: DEMO, tab: { id: 41, url: DEMO }, frameId: 0 };
+  const overlay = { id: ID, url: `${ORIGIN}/overlay.html?total=249.99`, tab: { id: 41, url: DEMO }, frameId: 3 };
+  const rule = { id: 'r1', type: 'site_cooldown', enabled: true, seconds: 20, store: 'Northwind Supply (demo)', weekdaysOnly: false };
+  const impulse = () => send({ type: 'tradeoff:impulse' }, overlay).then(({ reply }) => reply.result);
+
+  it('stored cooldown without the rule → rule applied → the next request scores again with it', async () => {
+    await send({ type: 'tradeoff:signal', signal: 'page', arrival: { ad: false, social: false } }, content);
+    await send({ type: 'tradeoff:signal', signal: 'checkout', total: 249.99, item: 'Aurora Wireless Earbuds' }, content);
+    globalThis.__rulesReply = { ok: true, result: { rules: [], todayConfirmedTotal: null } };
+    const first = await impulse();
+    assert.deepEqual(first.rules, []);
+    globalThis.__rulesReply = { ok: true, result: { rules: [rule], todayConfirmedTotal: null } };
+    const second = await impulse();
+    assert.deepEqual(second.rules, [{ name: 'Your Northwind Supply (demo) pause', seconds: 20 }], 'before the fix the stored cooldown was reused');
+    assert.ok(second.cooldownSeconds >= 20 && second.cooldownEndsAt > Date.now() + 15_000);
+  });
+
+  it('the same rules: the stored cooldown is reused (a refresh never resets it)', async () => {
+    const before = await impulse();
+    const again = await impulse();
+    assert.equal(again.cooldownEndsAt, before.cooldownEndsAt);
+  });
+
+  it('rules unknown (the offscreen document is slow): the stored cooldown is kept, rules included', async () => {
+    const before = await impulse();
+    globalThis.__rulesReply = { ok: false, error: { name: 'Error', message: 'down' } };
+    const kept = await impulse();
+    assert.equal(kept.cooldownEndsAt, before.cooldownEndsAt);
+    assert.deepEqual(kept.rules, before.rules);
+  });
+
+  it('the rule switched off: scored again, without it', async () => {
+    globalThis.__rulesReply = { ok: true, result: { rules: [{ ...rule, enabled: false }], todayConfirmedTotal: null } };
+    assert.deepEqual((await impulse()).rules, []);
+    globalThis.__rulesReply = undefined;
+  });
+});

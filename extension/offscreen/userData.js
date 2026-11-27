@@ -368,7 +368,9 @@ export async function confirmDecision({ store, total }) {
     store: d.get('store'),
     amount: d.get('amount'),
     confirmed: d.get('confirmed'),
-    createdAt: d.get('createdAt')?.toMillis?.() ?? null,
+    // 'estimate': a decision whose server timestamp hasn't come back yet (just made with Ignore &
+    // Buy, moments before the confirmation page opened) still counts, at its local time.
+    createdAt: d.get('createdAt', { serverTimestamps: 'estimate' })?.toMillis?.() ?? null,
   }));
   const pick = pickDecisionToConfirm(records, { store: name, total });
   if (!pick.id) {

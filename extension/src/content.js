@@ -31,6 +31,7 @@ import {
   parsePickTotalReply,
   parseUrgencyReply,
 } from './messages.js';
+import { confirmationPageKey, rememberedPages, shouldReportConfirmation } from './confirmations.js';
 import { readConfirmationTotal } from './orderPage.js';
 import { createOverlay } from './overlay.js';
 import { parsePrice } from './price.js';
@@ -109,8 +110,7 @@ const LAST_CHANCE_WAIT_MS = 15_000; // how long the checkout page may take to sh
 const BACK_TO_CART_DELAY_MS = 1800; // after Save on the checkout page: time to read the confirmation
 const CART_SCAN_MS = 1500; // "cart seen, no checkout button" check: at most this often
 const CONFIRMATION_WAIT_MS = 10_000; // how long an order confirmation page may take to show its total
-const CONFIRMATIONS_KEY = 'orderConfirmations'; // chrome.storage.local: { "<host>|<total>": reportedAt }
-const CONFIRMATION_MEMORY_MS = 24 * 60 * 60 * 1000;
+const CONFIRMATIONS_KEY = 'orderConfirmations'; // chrome.storage.local: { <hash of the page's address>: reportedAt }
 const GOAL_PREVIEW_MAX_AGE_MS = 60_000; // the hover bar's goal: asked again after a minute
 const FOCUS_AFTER_PRESS_MS = 400; // focus that follows a click is not keyboard focus
 const URGENCY_FIRST_SCAN_MS = 600;
@@ -1205,20 +1205,20 @@ function start() {
     });
   }
 
-  /** Sends only the total (or null). Once per store and total a day, so a reload confirms nothing twice. */
+  /**
+   * Sends only the total (or null). Once per confirmation page: a reload, or reopening the page
+   * from history, confirms nothing twice; a new order (a new confirmation page) is reported even
+   * with the same total at the same store. Only a hash of the page's address is remembered.
+   */
   async function reportConfirmation(orderTotal) {
     if (stale || !ownsPage() || paused) return;
     const now = Date.now();
-    const key = `${location.host}|${orderTotal ?? 'none'}`;
-    const raw = await readLocal(CONFIRMATIONS_KEY);
-    const seen = {};
-    if (raw && typeof raw === 'object') {
-      for (const [k, at] of Object.entries(raw)) {
-        if (typeof k === 'string' && k.length <= 300 && Number.isInteger(at) && at <= now && now - at < CONFIRMATION_MEMORY_MS) seen[k] = at;
-      }
-    }
-    if (seen[key]) {
-      console.info(`${LOG} order confirmation page: already reported today`, { store: store.name, total: orderTotal });
+    const key = await confirmationPageKey(location.href);
+    const seen = rememberedPages(await readLocal(CONFIRMATIONS_KEY), now);
+    const navigationType = performance.getEntriesByType?.('navigation')?.[0]?.type ?? 'navigate';
+    const verdict = shouldReportConfirmation({ navigationType, key, seen });
+    if (!verdict.report) {
+      console.info(`${LOG} order confirmation page: not reported (${verdict.reason})`, { store: store.name, total: orderTotal });
       return;
     }
     const reply = await send({ type: MSG_ORDER_CONFIRMED, total: orderTotal });

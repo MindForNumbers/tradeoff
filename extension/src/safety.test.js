@@ -176,8 +176,18 @@ describe('safety (I4b): the devil’s advocate line stays on the device; rules o
   });
 
   it('Boss Mechanics: rules go through applyRules (which only adds) on top of the score’s cooldown', () => {
-    assert.match(background, /applyRules\(cooldownSeconds\(level, config\), matched\)/);
+    assert.match(background, /applyRules\(cooldownSeconds\(level, config\), matched \?\? \[\]\)/);
     const apply = fn(readFileSync(new URL('../../src/lib/coachRules.js', import.meta.url), 'utf8'), 'export function applyRules(');
     assert.ok(!/seconds\s*-=|seconds = Math\.min\(seconds,|seconds = 0/.test(apply), 'never lowers the cooldown');
+  });
+});
+
+describe('bug fixes: order confirmations', () => {
+  it('the offscreen document counts a just-made decision (server time estimated), and the content script remembers pages by hash', () => {
+    const offscreen = readFileSync(new URL('../offscreen/userData.js', import.meta.url), 'utf8');
+    assert.match(offscreen, /createdAt: d\.get\('createdAt', \{ serverTimestamps: 'estimate' \}\)/);
+    const content = files.find(([n]) => n === 'content.js')[1];
+    assert.match(content, /const key = await confirmationPageKey\(location\.href\);/);
+    assert.ok(!/\$\{location\.host\}\|\$\{orderTotal/.test(content), 'no store|total memory');
   });
 });

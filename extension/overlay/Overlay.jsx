@@ -224,6 +224,8 @@ function Decide({ primaryRef, user, goal, onSelectGoal, facts, engine, impulse, 
         </>
       )}
 
+      {/* Its space is there from the start (also while the account loads), so nothing moves. */}
+      {(user.status === 'loading' || user.status === 'ready') && <DevilsAdvocate />}
       {user.status === 'ready' && <IntentRow value={intent} onChange={onIntent} />}
 
       <div className="mt-6 flex flex-col gap-2.5 sm:flex-row-reverse">
@@ -239,7 +241,6 @@ function Decide({ primaryRef, user, goal, onSelectGoal, facts, engine, impulse, 
       </div>
       <Cooldown impulse={impulse} secondsLeft={secondsLeft} />
       <AppliedRules impulse={impulse} />
-      {user.status === 'ready' && <DevilsAdvocate />}
 
       {user.status === 'signed-out' && (
         <p className="mt-4 text-center text-xs text-zinc-500">Sign in to track what you save.</p>
@@ -510,31 +511,55 @@ const DEVILS_ADVOCATE_TIMEOUT_MS = 6000;
 
 /**
  * One line from recent decisions ("This is your 3rd checkout at allbirds.com this week"), built in
- * code in the offscreen document; Gemini Nano may rephrase it there, on this device only. Shown
- * below the buttons, so nothing above them moves when it arrives. Nothing relevant: no line.
+ * code in the offscreen document; Gemini Nano may rephrase it there, on this device only.
+ * A highlighted callout above the buttons. Its box has a fixed minimum height from the first
+ * render (a quiet placeholder while it loads, a neutral note when there's no pattern), so the
+ * buttons never move when the answer arrives.
  */
 function DevilsAdvocate() {
-  const [line, setLine] = useState(null);
+  const [state, setState] = useState({ status: 'loading', text: '' });
   useEffect(() => {
     let cancelled = false;
     const timeout = new Promise((resolve) => setTimeout(() => resolve(null), DEVILS_ADVOCATE_TIMEOUT_MS));
     Promise.race([chrome.runtime.sendMessage({ type: MSG_DEVILS_ADVOCATE }).catch(() => null), timeout]).then((reply) => {
       const result = reply?.ok ? parseDevilsAdvocateReply(reply.result) : null;
-      if (!cancelled && result?.text) setLine(result.text);
+      if (!cancelled) setState(result?.text ? { status: 'line', text: result.text } : { status: 'none', text: '' });
     });
     return () => {
       cancelled = true;
     };
   }, []);
-  if (!line) return null;
+  const line = state.status === 'line';
   return (
-    <p className="mt-3 flex items-start justify-center gap-1.5 text-center text-xs text-zinc-400 motion-safe:animate-dialog-in">
-      <svg viewBox="0 0 16 16" className="mt-0.5 h-3.5 w-3.5 shrink-0 text-zinc-500" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
-        <circle cx="8" cy="8" r="6" />
-        <path d="M8 7.5v3.5M8 5h.01" strokeLinecap="round" />
-      </svg>
-      <span>{line}</span>
-    </p>
+    <section
+      aria-labelledby="tradeoff-history"
+      aria-busy={state.status === 'loading'}
+      className={`mt-4 flex min-h-[5.25rem] items-start gap-3 rounded-2xl border px-4 py-3 ${
+        line ? 'border-sky-400/30 bg-sky-500/10' : 'border-white/10 bg-zinc-950/40'
+      }`}
+    >
+      <span
+        aria-hidden="true"
+        className={`mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-full ${line ? 'bg-sky-400/20 text-sky-200' : 'bg-white/5 text-zinc-500'}`}
+      >
+        <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.6">
+          <path d="M2.5 11.5 6 8l2.5 2.5L13.5 5.5" strokeLinecap="round" strokeLinejoin="round" />
+          <path d="M10.5 5.5h3v3" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      </span>
+      <div className="min-w-0 flex-1">
+        <h2 id="tradeoff-history" className={`text-xs font-medium ${line ? 'text-sky-200' : 'text-zinc-400'}`}>
+          From your recent checkouts
+        </h2>
+        <p aria-live="polite" className={`mt-0.5 line-clamp-2 text-sm ${line ? 'text-white' : 'text-zinc-500'}`}>
+          {state.status === 'loading' && (
+            <span aria-hidden="true" className="mt-1.5 block h-3 w-3/4 rounded bg-white/5 motion-safe:animate-pulse" />
+          )}
+          {line && state.text}
+          {state.status === 'none' && 'No pattern in your recent checkouts here.'}
+        </p>
+      </div>
+    </section>
   );
 }
 

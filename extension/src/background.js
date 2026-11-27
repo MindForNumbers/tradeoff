@@ -356,7 +356,8 @@ async function loadBossConfig() {
 
 /**
  * The user's Coach rules (I4b) from the offscreen document, kept current there by a watcher.
- * Slow or failing: no rules (they only ever add friction, so leaving them out never blocks).
+ * Null when it's slow or failing: a stored cooldown is then kept as it is, and a new one gets no
+ * rules (they only ever add friction, so leaving them out never blocks).
  */
 async function loadRules() {
   let timer;
@@ -365,9 +366,9 @@ async function loadRules() {
   });
   try {
     const reply = await Promise.race([sendToOffscreen({ type: MSG_RULES }), timeout]);
-    return (reply?.ok ? parseRulesReply(reply.result) : null) ?? { rules: [], todayConfirmedTotal: null };
+    return reply?.ok ? parseRulesReply(reply.result) : null;
   } catch {
-    return { rules: [], todayConfirmedTotal: null };
+    return null;
   } finally {
     clearTimeout(timer);
   }
@@ -396,23 +397,39 @@ async function handleImpulse(tabId, tabUrl = '') {
     const checkoutKey = visit?.checkoutKey ?? null;
     const stored = await getOne('session', assessKey(tabId), {});
     let assessment = checkoutKey ? stored[checkoutKey] : null;
-    const reused = Boolean(assessment && now - assessment.assessedAt < ASSESSMENT_TTL_MS && assessment.assessedAt <= now);
+
+    // Coach rules that apply to this checkout right now. Checked on every request, so a rule that
+    // was applied, switched or started to match since the cooldown was stored (the same checkout
+    // visited again within 30 minutes) is never missed.
+    const coach = await loadRules();
+    let store = '';
+    try {
+      store = storeNameFor(new URL(tabUrl)) ?? '';
+    } catch {
+      // no tab URL: store rules don't apply
+    }
+    const matched = coach
+      ? matchRules(coach.rules, { now: new Date(now), arrival: visit?.arrival ?? {}, store, todayConfirmedTotal: coach.todayConfirmedTotal })
+      : null;
+    const rulesKey = matched ? matched.map((m) => `${m.rule.id}:${m.kind}:${m.seconds}`).join(',') : null;
+    // The stored cooldown is reused (a refresh doesn't reset it) only while the matching rules are
+    // the same. When they changed, the checkout is scored again from now. Rules unknown (the
+    // offscreen document is slow): keep the stored cooldown as it is.
+    const reused = Boolean(
+      assessment &&
+        now - assessment.assessedAt < ASSESSMENT_TTL_MS &&
+        assessment.assessedAt <= now &&
+        (rulesKey === null || assessment.rulesKey === rulesKey)
+    );
 
     if (!reused) {
-      const [config, coach] = await Promise.all([loadBossConfig(), loadRules()]);
+      const config = await loadBossConfig();
       const savedAt = checkoutKey ? await savedAtFor(checkoutKey, now) : null;
       const signals = signalsFor(visit, { now, localHour: new Date(now).getHours(), savedAt });
       const { score, reasons, breakdown } = computeImpulseScore(signals);
       const level = impulseLevel(score, config);
       // Coach rules add to the Boss Mechanics cooldown (never lower it; Save is never locked).
-      let store = '';
-      try {
-        store = storeNameFor(new URL(tabUrl)) ?? '';
-      } catch {
-        // no tab URL: store rules don't apply
-      }
-      const matched = matchRules(coach.rules, { now: new Date(now), arrival: signals.arrival ?? {}, store, todayConfirmedTotal: coach.todayConfirmedTotal });
-      const { seconds, applied } = applyRules(cooldownSeconds(level, config), matched);
+      const { seconds, applied } = applyRules(cooldownSeconds(level, config), matched ?? []);
       assessment = {
         score,
         level,
@@ -420,6 +437,7 @@ async function handleImpulse(tabId, tabUrl = '') {
         cooldownSeconds: seconds,
         cooldownEndsAt: seconds > 0 ? now + seconds * 1000 : 0,
         rules: applied,
+        rulesKey: rulesKey ?? '',
         assessedAt: now,
         debug: { signals, breakdown, config, savedWithin24h: savedAt !== null && now - savedAt < COOLDOWN_WINDOW_MS },
       };
@@ -433,7 +451,7 @@ async function handleImpulse(tabId, tabUrl = '') {
       }
     }
 
-    const { debug, assessedAt, ...answer } = assessment;
+    const { debug, assessedAt, rulesKey: _key, ...answer } = assessment; // eslint-disable-line no-unused-vars
     if (dev) {
       console.info(`${LOG} impulse ${answer.score} (${answer.level})${reused ? ', stored earlier' : ''}`, debug);
       return { ...answer, debug: { ...debug, assessedAt, reused } };
