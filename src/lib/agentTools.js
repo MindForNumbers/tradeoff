@@ -528,3 +528,50 @@ export function describeProposal(p) {
       return { title: 'Suggestion', detail: '' };
   }
 }
+
+/* ---------- budget facts (compose mode's budget route) ---------- */
+
+export const BUDGET_WEEKS = 8;
+const DAY_MS = 86_400_000;
+const roundTo = (n, step) => Math.max(step, Math.round(n / step) * step);
+
+/**
+ * Budget facts from the last 8 weeks (or since the first decision, if sooner), written in code:
+ * average weekly and monthly confirmed spending, the share of "Ignore & Buy" checkouts that didn't
+ * end in a confirmed order, and a suggested weekly cap 20% below the average (rounded to $5, or to
+ * $10 above $100), with its daily amount. Returns { facts: [sentences], weeklyAverage, weeklyCap,
+ * dailyCap } (amounts as numbers; null when there's nothing to cap).
+ */
+export function budgetFacts(data) {
+  const now = data.now ?? new Date();
+  const records = (data.records ?? []).map(normalizeDecision).filter((r) => r.createdAt && r.createdAt <= now);
+  const since = now.getTime() - BUDGET_WEEKS * 7 * DAY_MS;
+  const inWindow = records.filter((r) => r.createdAt.getTime() >= since);
+  const first = inWindow.reduce((min, r) => Math.min(min, r.createdAt.getTime()), now.getTime());
+  const weeks = Math.min(BUDGET_WEEKS, Math.max(1, Math.ceil((now.getTime() - first) / (7 * DAY_MS))));
+  const confirmed = inWindow.filter((r) => outcomeOf(r, now) === 'confirmed');
+  const spent = sumAmounts(confirmed);
+  const weeklyAverage = Math.round((spent / weeks) * 100) / 100;
+  const monthlyAverage = Math.round(((weeklyAverage * 52) / 12) * 100) / 100;
+  const continued = inWindow.filter((r) => r.decision === 'continued');
+  const notConfirmed = continued.filter((r) => outcomeOf(r, now) !== 'confirmed').length;
+  const span = weeks === 1 ? 'Over the last week' : `Over the last ${weeks} weeks`;
+  const facts = [];
+  if (weeklyAverage > 0) {
+    facts.push(`${span}, you spent about ${money.format(weeklyAverage)} a week on confirmed purchases (about ${money.format(monthlyAverage)} a month).`);
+  } else {
+    facts.push(`${span}, you had no confirmed purchases, so there's nothing to cap yet.`);
+  }
+  if (continued.length > 0) {
+    facts.push(`Of your ${plural(continued.length, '“Ignore & Buy” checkout')}, ${notConfirmed} (${Math.round((notConfirmed / continued.length) * 100)}%) didn't end in a confirmed order.`);
+  }
+  let weeklyCap = null;
+  let dailyCap = null;
+  if (weeklyAverage > 0) {
+    weeklyCap = roundTo(weeklyAverage * 0.8, weeklyAverage * 0.8 > 100 ? 10 : 5);
+    dailyCap = roundTo(weeklyCap / 7, 5);
+    facts.push(`A weekly cap of ${money.format(weeklyCap)}, about 20% below your average, would be a gentle place to start.`);
+    facts.push(`That's about ${money.format(dailyCap)} a day.`);
+  }
+  return { facts, weeklyAverage, monthlyAverage, weeklyCap, dailyCap };
+}

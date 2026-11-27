@@ -200,11 +200,12 @@ describe('safety (I5): the agent proposes; only Apply writes; the cloud gets red
     const start = engine.indexOf('export async function runAgent(');
     const body = engine.slice(start, engine.indexOf('/* ---------- helpers ---------- */', start));
     assert.match(body, /functionResponse: \{ name: f\.name, response: f\.result \}/);
-    assert.match(body, /runAgentLoop\(\{ step, data, route: 'cloud', showStores, log, question, \.\.\.loopRoute \}\)/);
-    assert.match(body, /runAgentLoop\(\{ step, data, route: 'on-device', log, question, \.\.\.loopRoute \}\)/);
+    assert.match(body, /runAgentLoop\(\{ step, data, route: 'cloud', showStores, log, question \}\)/);
+    assert.match(body, /runAgentLoop\(\{ step, data, route: 'on-device', log, question \}\)/);
     assert.ok(!/getTemplateGenerativeModel/.test(body.slice(0, body.indexOf("route: 'on-device'"))), 'the on-device part never calls the cloud');
-    // A premise sentence that names a store goes to the cloud only with the store-names setting on.
-    assert.match(body, /const premiseForCloud = routed\.premise && \(showStores \|\| !\[\.\.\.stores\]\.some\(\(st\) => routed\.premise\.includes\(st\)\)\) \? routed\.premise : null;/);
+    // Compose mode: the cloud prompt hides facts that name a store (unless store names are allowed).
+    assert.match(body, /const prompt = buildComposePrompt\(question, plan, \{ forCloud: true, showStores, stores \}\);/);
+    assert.match(body, /return done\('cloud', parseCompose\(result\.response\.text\(\)\)/);
   });
 
   it('the dashboard writes only from Apply (applyProposal) or the cloud-store-names switch', () => {

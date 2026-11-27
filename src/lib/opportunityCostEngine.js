@@ -13,7 +13,7 @@ import {
   import { buildWrappedPrompt, cleanSummary, cloudVariables, fallbackSummary, validateSummary } from './wrappedSummary';
   import { buildCoachPrompt, cleanReason, coachCloudVariables, validateCoachReason } from './coach';
   import { acceptRephrasing, buildRephrasePrompt } from './devilsAdvocate';
-  import { AGENT_INSTRUCTIONS, FACT_ONLY_RULE, STEP_SCHEMA, buildStepPrompt, clarifyGoal, parseStep, plainResults, routeQuestion, runAgentLoop, withGoalCard } from './agent';
+  import { AGENT_INSTRUCTIONS, COMPOSE_SCHEMA, STEP_SCHEMA, buildComposePrompt, buildStepPrompt, clarifyGoal, finishCompose, parseCompose, parseStep, planCompose, plainResults, runAgentLoop, storeNamesOf } from './agent';
   import { TOOL_DECLARATIONS, runTool } from './agentTools';
 
   // Re-exported so existing imports from this module keep working.
@@ -529,34 +529,85 @@ import {
       return finish('code', { text: which.text, validated: true, choices: which.choices });
     }
 
-    // Common questions are routed in code: the tool runs first, and the premise check may add an
-    // opening sentence (written in code) when the question's premise doesn't match the data.
-    const routed = routeQuestion(question, data) ?? { prefetch: [], answerNow: false, premise: null, premiseCheck: null };
-    if (routed.prefetch.length || routed.premise) log('code: routed', { tools: routed.prefetch.map((c) => c.name), premise: routed.premise ?? 'none', compared: routed.premiseCheck ?? 'n/a' });
-
     const config = await getEngineConfig();
-    let fallbackCode;
+    /** Whether Gemini Nano can be used now; otherwise why not (a fallback code). */
+    const nanoReady = async () => {
+      if (!config.onDeviceEnabled) return 'disabled';
+      if ((await getOnDeviceStatus()) !== 'available') return 'unavailable';
+      if (!(await waitForNano(NANO_WAIT_MS))) return 'busy';
+      return null;
+    };
+
+    // Compose mode: money, time of day, goals and budget questions are answered in code; the
+    // model only picks fact IDs and writes the advice line.
+    const plan = planCompose(question, data);
+    if (plan) {
+      log(`code: compose (${plan.kind})`, { facts: plan.facts.length, card: plan.card?.kind ?? 'none' });
+      const stores = storeNamesOf(data);
+      const done = (route, reply, extra = {}) => {
+        const composed = finishCompose(plan, reply, { stores });
+        log(`${route}: composed`, { factIds: composed.factIds, advice: composed.adviceFromModel ? 'the model’s' : `the code’s (${composed.reason})` });
+        return finish(route, { text: composed.text, validated: true, reason: composed.adviceFromModel ? null : composed.reason, proposals: plan.card ? [plan.card] : [], calls: plan.calls }, extra);
+      };
+      let code = await nanoReady();
+      if (!code) {
+        try {
+          await withTimeout(warmUpOnDevice(), ON_DEVICE_SETUP_TIMEOUT_MS, 'Gemini Nano setup');
+          const prompt = buildComposePrompt(question, plan);
+          for (let attempt = 0; attempt < 2; attempt += 1) {
+            const result = await withTimeout(generateCompose(prompt), attempt === 0 ? AGENT_FIRST_STEP_TIMEOUT_MS : AGENT_STEP_TIMEOUT_MS, 'Gemini Nano');
+            const reply = parseCompose(result.response.text());
+            if (reply) {
+              onDeviceWarm = true;
+              return done('on-device', reply);
+            }
+            log('on-device: a compose reply that wasn’t valid JSON', attempt ? 'giving up' : 'trying again');
+          }
+          code = 'format';
+        } catch (err) {
+          code = isTimeout(err) ? 'timeout' : 'error';
+        }
+      }
+      log(`compose fell back (${code})`);
+      const fallback = { fallbackCode: code, fallbackNote: AGENT_FALLBACK_NOTES[code] };
+      if (!cloudAvailable) return done('code', null, fallback);
+      const prompt = buildComposePrompt(question, plan, { forCloud: true, showStores, stores });
+      const sentToCloud = { question, results: [{ tool: 'facts', result: prompt.split('\n').filter((l) => /^\d+\. /.test(l)) }] };
+      try {
+        const model = getGenerativeModel(ai, {
+          model: config.agentModel,
+          generationConfig: {
+            responseMimeType: 'application/json',
+            responseSchema: { type: 'object', properties: { factIds: { type: 'array', items: { type: 'integer' } }, advice: { type: 'string' } }, required: ['factIds', 'advice'] },
+          },
+        });
+        const result = await withTimeout(model.generateContent(prompt), CLOUD_TIMEOUT_MS, 'The cloud model');
+        return done('cloud', parseCompose(result.response.text()), { ...fallback, sentToCloud });
+      } catch (err) {
+        log('the cloud failed', err?.message ?? String(err));
+        return done('code', null, { ...fallback, sentToCloud, reason: friendlyCloudError(err, config.agentModel) });
+      }
+    }
+
+    // Open questions: the tool loop.
+    let fallbackCode = await nanoReady();
     let fallbackDetail = '';
-    if (!config.onDeviceEnabled) fallbackCode = 'disabled';
-    else if ((await getOnDeviceStatus()) !== 'available') fallbackCode = 'unavailable';
-    else if (!(await waitForNano(NANO_WAIT_MS))) fallbackCode = 'busy';
-    else {
+    if (!fallbackCode) {
       try {
         await withTimeout(warmUpOnDevice(), ON_DEVICE_SETUP_TIMEOUT_MS, 'Gemini Nano setup');
         const history = [];
-        const step = async (feedback, { last, premise, factOnly }) => {
+        const step = async (feedback, { last }) => {
           if (feedback) history.push(...feedback);
           for (const simple of [false, false, true]) {
             const timeout = history.length === 0 && !simple ? AGENT_FIRST_STEP_TIMEOUT_MS : AGENT_STEP_TIMEOUT_MS;
-            const result = await withTimeout(generateAgentStep(buildStepPrompt(question, history, { forceAnswer: last, simple, premise, factOnly })), timeout, 'Gemini Nano');
+            const result = await withTimeout(generateAgentStep(buildStepPrompt(question, history, { forceAnswer: last, simple })), timeout, 'Gemini Nano');
             const parsed = parseStep(result.response.text());
             if (parsed) return parsed;
             log('on-device: a step that wasn’t valid JSON', simple ? 'after the simpler prompt too' : 'trying again');
           }
           throw Object.assign(new Error("Gemini Nano's steps weren't valid JSON three times"), { name: 'NanoToolFormat' });
         };
-        const { premiseCheck: _c, ...loopRoute } = routed; // eslint-disable-line no-unused-vars
-        const out = await runAgentLoop({ step, data, route: 'on-device', log, question, ...loopRoute });
+        const out = await runAgentLoop({ step, data, route: 'on-device', log, question });
         onDeviceWarm = true;
         return finish('on-device', out);
       } catch (err) {
@@ -568,13 +619,8 @@ import {
     const fallback = { fallbackCode, fallbackNote: AGENT_FALLBACK_NOTES[fallbackCode] };
 
     const codeOnly = (reason) => {
-      if (/\bgoal\b/i.test(question)) {
-        const goals = runTool('get_goals', {}, data);
-        const calls = [{ name: 'get_goals', result: goals }];
-        return finish('code', { text: plainResults(calls, question), validated: false, reason, proposals: withGoalCard([], { question, calls, data }) }, fallback);
-      }
       const stats = runTool('get_stats', { period: 'month' }, data);
-      return finish('code', { text: plainResults([{ name: 'get_stats', result: stats }]), validated: false, reason }, fallback);
+      return finish('code', { text: plainResults([{ name: 'get_stats', result: stats }], question), validated: false, reason }, fallback);
     };
     if (!cloudAvailable) return codeOnly('The cloud route needs App Check, which isn’t set up on this site.');
 
@@ -586,43 +632,37 @@ import {
         tools: [{ functionDeclarations: TOOL_DECLARATIONS }],
       });
       const chat = model.startChat();
-      // The premise sentence goes to the cloud only if it names no store (or store names are allowed).
-      const stores = new Set((data.records ?? []).map((r) => r.store).filter(Boolean));
-      const premiseForCloud = routed.premise && (showStores || ![...stores].some((st) => routed.premise.includes(st))) ? routed.premise : null;
-      const step = async (feedback, { first, last }) => {
+      const step = async (feedback) => {
         if (feedback) sentToCloud.results.push(...feedback.map((f) => ({ tool: f.name, result: f.result })));
-        let message;
-        if (first && feedback) {
-          // Looked up in code before the model: the question, with those results.
-          message = [
-            question,
-            '',
-            `Already looked up for this question: ${JSON.stringify(feedback.map((f) => ({ tool: f.name, result: f.result })))}`,
-            routed.premise
-              ? premiseForCloud
-                ? `The answer already starts with this sentence (don't repeat it; continue from it): "${premiseForCloud}"`
-                : 'The answer already starts with a sentence saying how the data differs from the question: continue from it and explain.'
-              : '',
-            FACT_ONLY_RULE,
-            last ? 'Answer now from these results.' : '',
-          ].filter(Boolean).join('\n');
-          sentToCloud.question = message;
-        } else {
-          message = feedback ? feedback.map((f) => ({ functionResponse: { name: f.name, response: f.result } })) : question;
-        }
+        const message = feedback ? feedback.map((f) => ({ functionResponse: { name: f.name, response: f.result } })) : question;
         const result = await withTimeout(chat.sendMessage(message), CLOUD_TIMEOUT_MS, 'The cloud model');
         const calls = result.response.functionCalls?.() ?? [];
         if (calls.length) return { calls: calls.map((c) => ({ name: c.name, args: c.args })) };
         return { answer: result.response.text() };
       };
-      const { premiseCheck: _c, ...loopRoute } = routed; // eslint-disable-line no-unused-vars
-      const out = await runAgentLoop({ step, data, route: 'cloud', showStores, log, question, ...loopRoute });
+      const out = await runAgentLoop({ step, data, route: 'cloud', showStores, log, question });
       return finish('cloud', out, { ...fallback, sentToCloud });
     } catch (err) {
       log('the cloud failed', err?.message ?? String(err));
       const failed = codeOnly(friendlyCloudError(err, config.agentModel));
       return { ...failed, sentToCloud };
     }
+  }
+
+  let composeOnDeviceModel = null;
+  /** Gemini Nano constrained to the compose reply ({ factIds, advice }). */
+  function generateCompose(prompt) {
+    composeOnDeviceModel ??= getGenerativeModel(ai, {
+      mode: InferenceMode.ONLY_ON_DEVICE,
+      onDeviceParams: { createOptions: ON_DEVICE_LANGUAGE_OPTIONS, promptOptions: { responseConstraint: COMPOSE_SCHEMA } },
+    });
+    onDeviceGenerationsInFlight += 1;
+    const call = Promise.resolve().then(() => composeOnDeviceModel.generateContent(prompt));
+    call.then(
+      () => { onDeviceGenerationsInFlight -= 1; },
+      () => { onDeviceGenerationsInFlight -= 1; }
+    );
+    return call;
   }
 
   /* ---------- helpers ---------- */

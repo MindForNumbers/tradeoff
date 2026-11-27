@@ -1,7 +1,25 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { STEP_SCHEMA, buildStepPrompt, checkAnswer, clarifyGoal, contradictsFacts, parseStep, premiseFact, routeQuestion, runAgentLoop, withGoalCard } from './agent.js';
-import { cloudView, formatDuration, goalFacts, runTool, suggestExtra, validateToolCall } from './agentTools.js';
+import {
+  CODE_ADVICE,
+  STEP_SCHEMA,
+  buildComposePrompt,
+  buildStepPrompt,
+  checkAdvice,
+  checkAnswer,
+  checkPremise,
+  clarifyGoal,
+  contradictsFacts,
+  finishCompose,
+  parseCompose,
+  parseStep,
+  planCompose,
+  premiseFact,
+  runAgentLoop,
+  storeNamesOf,
+  withGoalCard,
+} from './agent.js';
+import { budgetFacts, cloudView, formatDuration, goalFacts, runTool, suggestExtra, validateToolCall } from './agentTools.js';
 
 const NOW = new Date(2026, 10, 25, 20, 0); // Wednesday
 const at = (day, hour = 12) => new Date(2026, 10, day, hour, 0);
@@ -381,26 +399,139 @@ describe('natural period wording; refusals never loop', () => {
   });
 });
 
-describe('money questions are routed in code: the model only writes the answer', () => {
-  it('"where did my money go" runs get_stats for the period named (the month by default)', () => {
-    assert.deepEqual(routeQuestion('Where did my money go this month?', data()), { prefetch: [{ name: 'get_stats', args: { period: 'month' } }], answerNow: true, premise: null, premiseCheck: null });
-    assert.deepEqual(routeQuestion('How much did I spend this week?', data()).prefetch, [{ name: 'get_stats', args: { period: 'week' } }]);
-    assert.equal(routeQuestion('Help me reach my Stocks goal sooner.', data()), null);
+describe('compose mode: code writes the facts; the model only picks fact IDs and writes the advice', () => {
+  const month = { ...data(), records: [
+    ...Array.from({ length: 6 }, (_, i) => ({ decision: 'continued', confirmed: true, amount: 249.99, store: 'Northwind Supply (demo)', intent: 'fomo', createdAt: at(10 + i, 9) })),
+    ...Array.from({ length: 9 }, (_, i) => ({ decision: 'continued', amount: 249.99, store: 'Northwind Supply (demo)', createdAt: at(10 + i, 10) })),
+    ...Array.from({ length: 18 }, (_, i) => ({ decision: 'saved', amount: 313.26, store: 'Northwind Supply (demo)', intent: 'boredom', createdAt: at(1 + i, 22) })),
+    ...Array.from({ length: 17 }, (_, i) => ({ decision: 'saved', amount: 10, store: 'allbirds.com', createdAt: at(1 + i, 8) })),
+  ] };
+  const stores = storeNamesOf(month);
+
+  it('money questions: the money facts, numbered, the first always shown', () => {
+    const plan = planCompose('Where did my money go this month?', month);
+    assert.equal(plan.kind, 'money');
+    assert.deepEqual(plan.facts, [
+      { id: 1, text: 'TradeOff paused 50 checkouts this month.', required: true },
+      { id: 2, text: 'You spent $1,499.94 on 6 confirmed purchases.', required: false },
+      { id: 3, text: '9 checkouts worth $2,249.91 went ahead to checkout without a confirmed order.', required: false },
+      { id: 4, text: 'You snoozed 35 checkouts worth $5,808.68.', required: false },
+    ]);
+    assert.deepEqual(plan.calls, [{ name: 'get_stats', args: { period: 'month' } }]);
+    assert.equal(planCompose('How much did I spend this week?', month).calls[0].args.period, 'week');
   });
 
-  it('the first step already has the facts and is asked to answer', async () => {
-    const seenFirst = [];
-    const step = async (feedback, { last, first }) => {
-      seenFirst.push({ first, last, tools: feedback?.map((f) => f.name) });
-      return { answer: 'TradeOff paused 3 checkouts this month. You spent $98.00 on 1 confirmed purchase.' };
-    };
-    const out = await runAgentLoop({ step, data: data(), route: 'on-device', ...routeQuestion('Where did my money go this month?', data()) });
-    assert.deepEqual(seenFirst, [{ first: true, last: true, tools: ['get_stats'] }]);
-    assert.equal(out.validated, true, out.reason);
+  it('the facts are printed verbatim and in their order, whatever order the model gives; then its advice', () => {
+    const plan = planCompose('Where did my money go this month?', month);
+    const out = finishCompose(plan, { factIds: [4, 2], advice: 'Snoozing gives you room to decide. Keep that habit going.' }, { stores });
+    assert.equal(out.text, 'TradeOff paused 50 checkouts this month. You spent $1,499.94 on 6 confirmed purchases. You snoozed 35 checkouts worth $5,808.68. Snoozing gives you room to decide. Keep that habit going.');
+    assert.equal(out.adviceFromModel, true);
+  });
+
+  it('the model can’t merge or rephrase facts any more: the merged sentence from the test is just advice, and it has a number, so the code’s line is used', () => {
+    const plan = planCompose('Where did my money go this month?', month);
+    const out = finishCompose(plan, { factIds: [1, 4], advice: 'TradeOff paused 50 checkouts this month, saving you $5,638.71.' }, { stores });
+    assert.equal(out.adviceFromModel, false);
+    assert.match(out.reason, /number or an amount/);
+    assert.equal(out.text, `TradeOff paused 50 checkouts this month. You snoozed 35 checkouts worth $5,808.68. ${CODE_ADVICE.money}`);
+  });
+
+  it('advice is checked: no numbers or number words, no store names, no reason a chosen fact doesn’t name, no offers, no shaming, at most 2 sentences', () => {
+    const chosen = [{ text: 'At night (9 pm–12 am), you tagged Boredom 18 times.' }];
+    assert.equal(checkAdvice('A short pause at night could help you decide.', { stores, chosen }), null);
+    assert.equal(checkAdvice('When boredom shows up at night, try saving the link for later.', { stores, chosen }), null, 'a chosen fact names Boredom');
+    for (const [advice, why] of [
+      ['Try to cut back by twenty dollars.', /number/],
+      ['You tagged Boredom 2 times in the morning.', /number/],
+      ['Maybe skip allbirds for a while.', /store \(allbirds\)/],
+      ['FOMO is probably behind it.', /reason no chosen fact names|guessed cause/],
+      ['Would you like me to look at your goals?', /offer/],
+      ['You failed again, but try harder.', /shaming/],
+      ['One. Two. Three.', /more than 2 sentences|number/],
+      ['ok', /no advice/],
+    ]) {
+      assert.match(checkAdvice(advice, { stores, chosen }) ?? 'passed', why, advice);
+    }
+  });
+
+  it('no usable reply (or no valid IDs): the first four facts and the code’s line', () => {
+    const plan = planCompose('Where did my money go this month?', month);
+    assert.equal(finishCompose(plan, null, { stores }).text, `${plan.facts.map((f) => f.text).join(' ')} ${CODE_ADVICE.money}`);
+    assert.deepEqual(finishCompose(plan, { factIds: [42], advice: 'Keep going.' }, { stores }).factIds, [1, 2, 3, 4]);
+    assert.deepEqual(parseCompose('{"factIds":[2,3],"advice":"Nice."}'), { factIds: [2, 3], advice: 'Nice.' });
+    assert.equal(parseCompose('not json'), null);
+  });
+
+  it('time questions: the premise correction is always first, then the time facts the model picks', () => {
+    const plan = planCompose('Why do I keep buying at night?', month);
+    assert.equal(plan.kind, 'time');
+    assert.deepEqual(plan.facts[0], { id: 1, text: 'Most of your checkouts this month happen in the morning (5 am–12 pm); 18 were at night.', required: true });
+    const out = finishCompose(plan, { factIds: [5], advice: 'Knowing your pattern makes it easier to pause.' }, { stores });
+    assert.equal(out.text, 'Most of your checkouts this month happen in the morning (5 am–12 pm); 18 were at night. At night (9 pm–12 am), you tagged Boredom 18 times. Knowing your pattern makes it easier to pause.');
+  });
+
+  it('goal questions: the goal’s facts, the first always shown, with one card', () => {
+    const plan = planCompose('Help me reach my Stocks goal sooner.', data());
+    assert.equal(plan.kind, 'goal');
+    assert.equal(plan.facts[0].text, 'Stocks has $1,200.00 of $5,000.00, so it still needs $3,800.00.');
+    assert.equal(plan.facts[0].required, true);
+    assert.deepEqual(plan.card, { kind: 'monthly_savings', amount: 650 });
+  });
+
+  it('the cloud prompt never shows a fact that names a store (unless store names are allowed)', () => {
+    const plan = planCompose('Why do I keep buying at allbirds?', { ...month, records: month.records });
+    assert.equal(plan, null, 'not a time, money, goal or budget question: the tool loop answers it');
+    const timePlan = { kind: 'time', facts: [{ id: 1, text: '3 of your checkouts this month were at Northwind Supply (demo); 1 was at allbirds.com.', required: true }, { id: 2, text: '18 checkouts this month were at night (9 pm–12 am).', required: false }] };
+    const cloud = buildComposePrompt('Why?', timePlan, { forCloud: true, stores });
+    assert.ok(!/Northwind|allbirds/.test(cloud));
+    assert.match(cloud, /1\. \(a fact about one of their stores\) \(always shown\)/);
+    assert.ok(buildComposePrompt('Why?', timePlan, { forCloud: true, showStores: true, stores }).includes('allbirds.com'));
+    assert.ok(buildComposePrompt('Why?', timePlan).includes('allbirds.com'), 'on the device: everything');
+  });
+
+  it('open questions are not routed (the tool loop answers them)', () => {
+    assert.equal(planCompose('What should I do about my rules?', data()), null);
   });
 });
 
-describe('the premise check: the answer says so first when the question doesn’t match the data', () => {
+describe('the budget route', () => {
+  const weeks = { ...data(), records: [
+    // 8 weeks: confirmed $100 every week, plus 4 Ignore & Buy checkouts with no order.
+    ...Array.from({ length: 8 }, (_, i) => ({ decision: 'continued', confirmed: true, amount: 100, store: 's', createdAt: new Date(NOW.getTime() - (i * 7 + 1) * 86_400_000) })),
+    ...Array.from({ length: 4 }, (_, i) => ({ decision: 'continued', confirmed: false, amount: 40, store: 's', createdAt: new Date(NOW.getTime() - (i * 7 + 2) * 86_400_000) })),
+  ] };
+
+  it('average weekly and monthly confirmed spending, the share not confirmed, a cap 20% below average, written in code', () => {
+    const b = budgetFacts(weeks);
+    assert.deepEqual(b.facts, [
+      'Over the last 8 weeks, you spent about $100.00 a week on confirmed purchases (about $433.33 a month).',
+      'Of your 12 “Ignore & Buy” checkouts, 4 (33%) didn\'t end in a confirmed order.',
+      'A weekly cap of $80.00, about 20% below your average, would be a gentle place to start.',
+      "That's about $10.00 a day.",
+    ]);
+    assert.equal(b.weeklyCap, 80);
+    assert.equal(b.dailyCap, 10);
+  });
+
+  it('"how can I budget my spending?", "help me spend less", "set a budget": the budget plan with a daily cap card', () => {
+    for (const q of ['How can I budget my spending?', 'Help me spend less', 'Set a budget']) {
+      const plan = planCompose(q, weeks);
+      assert.equal(plan.kind, 'budget', q);
+      assert.deepEqual(plan.card, { kind: 'rule', rule: { type: 'daily_cap', seconds: 20, amount: 10 } });
+    }
+  });
+
+  it('with a daily cap already: a monthly savings card instead; with no purchases: no cap and no card', () => {
+    const withCap = { ...weeks, rules: [{ id: 'r', type: 'daily_cap', enabled: true, seconds: 20, amount: 50 }] };
+    assert.deepEqual(planCompose('Set a budget', withCap).card, { kind: 'monthly_savings', amount: 690 });
+    const none = planCompose('Help me spend less', { ...data(), records: [{ decision: 'saved', amount: 10, store: 's', createdAt: at(24) }] });
+    assert.equal(none.card, null);
+    assert.match(none.facts[0].text, /no confirmed purchases, so there's nothing to cap yet/);
+  });
+});
+
+describe('the premise check compares the named one with the busiest', () => {
+  const at9 = (n, h, extra = {}) => Array.from({ length: n }, (_, i) => ({ decision: 'continued', amount: 50, store: 'Northwind Supply (demo)', createdAt: at(1 + (i % 24), h), ...extra }));
   const mornings = { ...data(), records: [
     { decision: 'continued', amount: 20, store: 'Northwind Supply (demo)', intent: 'fomo', createdAt: at(20, 9) },
     { decision: 'continued', amount: 30, store: 'Northwind Supply (demo)', intent: 'fomo', createdAt: at(21, 10) },
@@ -408,113 +539,10 @@ describe('the premise check: the answer says so first when the question doesn’
     { decision: 'continued', amount: 50, store: 'allbirds.com', createdAt: at(23, 22) },
   ] };
 
-  it('time of day: "at night" when most checkouts are in the morning', () => {
-    assert.equal(premiseFact('Why do I keep buying at night?', mornings), 'Most of your checkouts this month happen in the morning (5 am–12 pm); 1 was at night.');
-    assert.equal(premiseFact('Why do I keep buying in the morning?', mornings), null, 'it matches: nothing to correct');
-  });
-
-  it('store and intent', () => {
-    assert.equal(premiseFact('Why do I keep buying at allbirds?', mornings), '3 of your checkouts this month were at Northwind Supply (demo); 1 was at allbirds.com.');
-    assert.equal(premiseFact('Why do I keep shopping out of boredom?', mornings), 'You tagged FOMO most often this month (2 times); Boredom 1 time.');
-    assert.equal(premiseFact('Where did my money go?', mornings), null, 'not a "why do I keep" question');
-  });
-
-  it('the premise sentence opens the answer, also when the answer is replaced by the facts', async () => {
-    const routed = routeQuestion('Why do I keep buying at night?', mornings);
-    assert.equal(routed.answerNow, false);
-    let told = '';
-    const ok = async (feedback, { premise }) => {
-      told = premise;
-      return { answer: 'In the morning (5 am–12 pm), you tagged FOMO 2 times and Boredom 1 time. A short pause then could help.' };
-    };
-    const out = await runAgentLoop({ step: ok, data: mornings, route: 'on-device', question: 'Why do I keep buying at night?', ...routed });
-    assert.equal(told, routed.premise);
-    assert.equal(out.validated, true, out.reason);
-    assert.match(out.text, /^Most of your checkouts this month happen in the morning \(5 am–12 pm\); 1 was at night\. In the morning \(5 am–12 pm\), you tagged FOMO 2 times/);
-    const bad = async () => ({ answer: 'At night you spent $412.' });
-    const replaced = await runAgentLoop({ step: bad, data: mornings, route: 'on-device', question: 'Why do I keep buying at night?', ...routed });
-    assert.equal(replaced.validated, false);
-    assert.match(replaced.text, /^Most of your checkouts this month happen in the morning \(5 am–12 pm\); 1 was at night\. 3 checkouts this month were in the morning \(5 am–12 pm\)\./);
-  });
-});
-
-describe('checkouts per time of day are in the facts (nothing for the model to guess)', () => {
-  it('get_stats counts checkouts in each time of day, most first', () => {
-    assert.deepEqual(runTool('get_stats', { period: 'month' }, data()).checkoutsByTimeOfDay, { night: 2, 'late night': 1 });
-  });
-});
-
-describe('fact sentences for routed money and time answers (the model may only choose, order and connect them)', () => {
-  const month = { ...data(), records: [
-    ...Array.from({ length: 6 }, (_, i) => ({ decision: 'continued', confirmed: true, amount: 249.99, store: 'Northwind Supply (demo)', intent: 'fomo', createdAt: at(10 + i, 9) })),
-    ...Array.from({ length: 9 }, (_, i) => ({ decision: 'continued', amount: 249.99, store: 'Northwind Supply (demo)', createdAt: at(10 + i, 10) })),
-    ...Array.from({ length: 18 }, (_, i) => ({ decision: 'saved', amount: 313.26, store: 'Northwind Supply (demo)', intent: 'boredom', createdAt: at(1 + i, 22) })),
-    ...Array.from({ length: 17 }, (_, i) => ({ decision: 'saved', amount: 10, store: 'Northwind Supply (demo)', createdAt: at(1 + i, 8) })),
-  ] };
-  const stats = runTool('get_stats', { period: 'month' }, month, { compact: true });
-  const seen = [stats];
-
-  it('the money and time facts, written in code', () => {
-    assert.deepEqual(stats.facts, [
-      'TradeOff paused 50 checkouts this month.',
-      'You spent $1,499.94 on 6 confirmed purchases.',
-      '9 checkouts worth $2,249.91 went ahead to checkout without a confirmed order.',
-      'You snoozed 35 checkouts worth $5,808.68.',
-    ]);
-    assert.deepEqual(stats.timeFacts, [
-      '32 checkouts this month were in the morning (5 am–12 pm).',
-      'In the morning (5 am–12 pm), you tagged FOMO 6 times.',
-      '18 checkouts this month were at night (9 pm–12 am).',
-      'At night (9 pm–12 am), you tagged Boredom 18 times.',
-    ]);
-    assert.deepEqual(stats.tagsByTimeOfDay, { morning: { FOMO: 6 }, night: { Boredom: 18 } });
-  });
-
-  it('a faithful answer is kept: whole facts, lightly connected, one encouraging line', () => {
-    const answer = 'TradeOff paused 50 checkouts this month. You spent $1,499.94 on 6 confirmed purchases, and you snoozed 35 checkouts worth $5,808.68. 9 checkouts worth $2,249.91 went ahead to checkout without a confirmed order. That’s a lot of thoughtful pauses.';
-    assert.deepEqual(checkAnswer(answer, seen, { factMode: true }), { ok: true });
-  });
-
-  it('refused: continued checkouts described as held back (the exact sentence from the test)', () => {
-    assert.equal(checkAnswer('$2,249.91 was held back from checkout.', seen, { factMode: true }).ok, false);
-    assert.match(checkAnswer('9 checkouts worth $2,249.91 were held back from checkout.', seen, { factMode: true }).reason, /held back or saved/);
-  });
-
-  it('refused: the wrong count attached to an amount (the exact sentence from the test)', () => {
-    const r = checkAnswer('You paused 50 checkouts this month, totaling $1,499.94 spent on 6 confirmed purchases.', seen, { factMode: true });
-    assert.equal(r.ok, false);
-    assert.match(r.reason, /count doesn't match its amount \(\$1499\.94 with 50\)/);
-  });
-
-  it('refused: paused checkouts called purchases; more than one sentence without facts', () => {
-    assert.match(checkAnswer('You made 50 purchases this month.', seen, { factMode: true }).reason, /paused checkouts purchases|doesn't match/);
-    assert.match(checkAnswer('TradeOff paused 50 checkouts this month. Great job. Keep going!', seen, { factMode: true }).reason, /more than one sentence without facts/);
-  });
-
-  it('refused: a guessed cause (no tag data for that time), anywhere', () => {
-    assert.match(checkAnswer('Your night checkouts are possibly driven by boredom or FOMO.', seen).reason, /guessed cause/);
-    const noTags = runTool('get_stats', { period: 'month' }, { ...data(), records: month.records.map((r) => ({ ...r, intent: null })) });
-    assert.match(checkAnswer('Boredom shows up at night.', [noTags]).reason, /no tool returned that tag/);
-    assert.match(checkAnswer('18 checkouts this month were at night (9 pm–12 am). FOMO is behind them.', seen, { factMode: true }).reason, /guessed cause/);
-    assert.deepEqual(checkAnswer('At night (9 pm–12 am), you tagged Boredom 18 times.', seen, { factMode: true }), { ok: true });
-  });
-
-  it('a refused routed answer falls back to the fact sentences (time questions: the time facts, after the premise)', async () => {
-    const routed = routeQuestion('Why do I keep buying at night?', month);
-    assert.equal(routed.premise, 'Most of your checkouts this month happen in the morning (5 am–12 pm); 18 were at night.');
-    const bad = async () => ({ answer: 'Your night shopping is possibly driven by boredom or FOMO.' });
-    const out = await runAgentLoop({ step: bad, data: month, route: 'on-device', question: 'Why do I keep buying at night?', ...routed });
-    assert.equal(out.validated, false);
-    assert.equal(out.text, 'Most of your checkouts this month happen in the morning (5 am–12 pm); 18 were at night. 32 checkouts this month were in the morning (5 am–12 pm). In the morning (5 am–12 pm), you tagged FOMO 6 times. 18 checkouts this month were at night (9 pm–12 am). At night (9 pm–12 am), you tagged Boredom 18 times.');
-  });
-});
-
-describe('the stricter premise check compares the named one with the busiest', () => {
-  const at9 = (n, h, extra = {}) => Array.from({ length: n }, (_, i) => ({ decision: 'continued', amount: 50, store: 'Northwind Supply (demo)', createdAt: at(1 + (i % 24), h), ...extra }));
-
   it('morning 20, night 17: "Most of your checkouts this month happen in the morning (5 am–12 pm); 17 were at night."', () => {
     const d = { ...data(), records: [...at9(20, 9), ...at9(17, 22)] };
     assert.equal(premiseFact('Why do I keep buying at night?', d), 'Most of your checkouts this month happen in the morning (5 am–12 pm); 17 were at night.');
+    assert.deepEqual(checkPremise('Why do I keep buying at night?', d).check, { named: 'at night', namedCheckouts: 17, busiest: 'in the morning', busiestCheckouts: 20 });
   });
 
   it('night has the most: no correction; none at night: "none were at night"', () => {
@@ -522,8 +550,23 @@ describe('the stricter premise check compares the named one with the busiest', (
     assert.equal(premiseFact('Why do I keep buying at night?', { ...data(), records: at9(5, 9) }), 'Most of your checkouts this month happen in the morning (5 am–12 pm); none were at night.');
   });
 
-  it('the routing log says what it compared', () => {
-    const d = { ...data(), records: [...at9(20, 9), ...at9(17, 22)] };
-    assert.deepEqual(routeQuestion('Why do I keep buying at night?', d).premiseCheck, { named: 'at night', namedCheckouts: 17, busiest: 'in the morning', busiestCheckouts: 20 });
+  it('store and tag', () => {
+    assert.equal(premiseFact('Why do I keep buying at allbirds?', mornings), '3 of your checkouts this month were at Northwind Supply (demo); 1 was at allbirds.com.');
+    assert.equal(premiseFact('Why do I keep shopping out of boredom?', mornings), 'You tagged FOMO most often this month (2 times); Boredom 1 time.');
+    assert.equal(premiseFact('Where did my money go?', mornings), null);
+  });
+});
+
+describe('time facts and the checks that still guard the tool loop', () => {
+  it('get_stats counts checkouts and tags per time of day, written as sentences', () => {
+    const stats = runTool('get_stats', { period: 'month' }, data());
+    assert.deepEqual(stats.checkoutsByTimeOfDay, { night: 2, 'late night': 1 });
+    assert.ok(stats.timeFacts.includes('2 checkouts this month were at night (9 pm–12 am).'));
+  });
+
+  it('the loop still refuses the wrong count attached to an amount, and guessed causes', () => {
+    const seen = [{ checkoutsPaused: 50, moneySpent: { amount: '$1,499.94', confirmedPurchases: 6 } }];
+    assert.match(checkAnswer('You paused 50 checkouts this month, totaling $1,499.94 spent on 6 confirmed purchases.', seen).reason, /count doesn't match its amount \(\$1499\.94 with 50\)/);
+    assert.match(checkAnswer('Your night checkouts are possibly driven by boredom or FOMO.', seen).reason, /guessed cause/);
   });
 });
