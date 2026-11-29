@@ -8,6 +8,8 @@ import {
   warmUpOnDevice,
 } from '../lib/opportunityCostEngine';
 import { fallbackMessage } from '../lib/opportunityMath';
+import { friendlyEngineError, logRawError } from '../lib/friendlyErrors';
+import { configSources } from '../lib/remoteConfig';
 
 const ARRIVAL_SOURCES = [
   { value: 'clicked an ad', label: 'Clicked an ad' },
@@ -121,7 +123,8 @@ export default function EngineLab({ goals, loading, savedMonthlySavings }) {
           setFactsOnly({ message: fallbackMessage(facts) });
           return;
         }
-        setError(err?.message || 'The engine failed. Check the console for details.');
+        logRawError('Engine Lab run', err);
+        setError(friendlyEngineError(err));
       })
       .finally(() => {
         setRunning(false);
@@ -155,6 +158,7 @@ export default function EngineLab({ goals, loading, savedMonthlySavings }) {
       </div>
 
       {!cloudAvailable && <CloudUnavailableNote />}
+      <ConfigSources />
 
       {loading ? (
         <div className="mt-6 h-40 animate-pulse rounded-2xl bg-white/5" />
@@ -293,6 +297,49 @@ export default function EngineLab({ goals, loading, savedMonthlySavings }) {
         </div>
       )}
     </section>
+  );
+}
+
+/** Each Remote Config parameter's value and source ("Remote Config" or "default"). */
+function ConfigSources() {
+  const [rows, setRows] = useState(null);
+  useEffect(() => {
+    let live = true;
+    configSources().then((r) => live && setRows(r), () => live && setRows([]));
+    return () => {
+      live = false;
+    };
+  }, []);
+  const published = rows?.filter((r) => r.source === 'Remote Config').length ?? 0;
+  return (
+    <details className="group mt-4 rounded-2xl border border-white/10 bg-zinc-950/40 px-4 py-3 text-xs text-zinc-400">
+      <summary className="cursor-pointer select-none font-medium text-zinc-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400">
+        Remote Config{' '}
+        <span className="font-normal text-zinc-500">
+          {rows === null ? '· loading…' : `· ${published} of ${rows.length} from Remote Config, the rest are defaults`}
+        </span>
+      </summary>
+      {rows && rows.length > 0 && (
+        <table className="mt-3 w-full text-left">
+          <thead className="text-zinc-500">
+            <tr>
+              <th scope="col" className="py-1 pr-3 font-medium">Parameter</th>
+              <th scope="col" className="py-1 pr-3 font-medium">Value</th>
+              <th scope="col" className="py-1 font-medium">Source</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-white/5">
+            {rows.map((r) => (
+              <tr key={r.key}>
+                <td className="py-1 pr-3 font-mono text-zinc-300">{r.key}</td>
+                <td className="py-1 pr-3 font-mono break-all text-zinc-200">{r.value}</td>
+                <td className={`py-1 ${r.source === 'Remote Config' ? 'text-emerald-300' : 'text-zinc-500'}`}>{r.source}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </details>
   );
 }
 

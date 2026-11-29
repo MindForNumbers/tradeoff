@@ -36,3 +36,24 @@ export function summarizeDidntBuy(records, now = Date.now()) {
   }
   return { count, total: cents / 100 };
 }
+
+/**
+ * Everything the dashboard shows from its one decision listener (newest first):
+ *   saved:     { total, count } of "Save for 24 hours" decisions (summed in cents)
+ *   continued: the "Ignore & Buy" decisions, for summarizeDidntBuy
+ *   recent:    the newest `recentMax`
+ */
+export function deriveDecisionViews(items, recentMax = 10) {
+  let cents = 0;
+  let count = 0;
+  const continued = [];
+  for (const r of items) {
+    if (r.decision === 'saved' && typeof r.amount === 'number' && Number.isFinite(r.amount) && r.amount > 0) {
+      cents += Math.round(r.amount * 100);
+      count += 1;
+    } else if (r.decision === 'continued') {
+      continued.push(r);
+    }
+  }
+  return { saved: { total: cents / 100, count }, continued, recent: items.slice(0, recentMax) };
+}

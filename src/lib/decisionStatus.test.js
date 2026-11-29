@@ -38,3 +38,35 @@ describe('what became of a decision (dashboard)', () => {
     assert.deepEqual(summarizeDidntBuy(records, NOW), { count: 2, total: 0.3 });
   });
 });
+
+describe('one decision listener: everything the dashboard shows is derived from it', async () => {
+  const { deriveDecisionViews } = await import('./decisionStatus.js');
+  const at = (h) => new Date(Date.now() - h * 3600e3);
+  const items = [
+    { id: 'a', decision: 'saved', amount: 10.1, createdAt: at(1) },
+    { id: 'b', decision: 'continued', amount: 50, confirmed: null, createdAt: at(2) },
+    { id: 'c', decision: 'saved', amount: 20.2, createdAt: at(3) },
+    { id: 'd', decision: 'continued', amount: 80, confirmed: false, createdAt: at(30) },
+    { id: 'e', decision: 'bought', amount: 99, createdAt: at(40) },
+    { id: 'f', decision: 'saved', amount: 0, createdAt: at(50) },
+  ];
+
+  it('Total Money Saved (in cents, no drift), the continued ones, and the newest 10', () => {
+    const v = deriveDecisionViews(items);
+    assert.deepEqual(v.saved, { total: 30.3, count: 2 });
+    assert.deepEqual(v.continued.map((r) => r.id), ['b', 'd']);
+    assert.deepEqual(v.recent.map((r) => r.id), ['a', 'b', 'c', 'd', 'e', 'f']);
+    assert.deepEqual(summarizeDidntBuy(v.continued), { count: 1, total: 80 });
+    assert.equal(deriveDecisionViews(Array.from({ length: 30 }, (_, i) => ({ id: String(i), decision: 'saved', amount: 1 }))).recent.length, 10);
+    assert.deepEqual(deriveDecisionViews([]), { saved: { total: 0, count: 0 }, continued: [], recent: [] });
+  });
+
+  it('the dashboard opens one listener on intercepts', async () => {
+    const { readFileSync } = await import('node:fs');
+    const intercepts = readFileSync(new URL('./intercepts.js', import.meta.url), 'utf8');
+    assert.equal((intercepts.match(/onSnapshot\(/g) ?? []).length, 1);
+    const dashboard = readFileSync(new URL('../components/Dashboard.jsx', import.meta.url), 'utf8');
+    assert.equal((dashboard.match(/subscribeToDecisions\(/g) ?? []).length, 1);
+    assert.doesNotMatch(dashboard, /subscribeToSavedTotal|subscribeToContinued|subscribeToRecentDecisions/);
+  });
+});

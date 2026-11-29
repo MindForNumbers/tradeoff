@@ -278,6 +278,12 @@ async function loadSaves(uid) {
   };
 }
 
+/** Whether someone is signed in (no Firestore reads), once Firebase Auth has settled. */
+export async function isSignedIn() {
+  await authReady;
+  return Boolean(auth.currentUser);
+}
+
 /**
  * The account part of the popup's status. `defaultTone` is the Remote Config tone.
  * Saves are null if Firestore is slow or failing; the rest still shows.

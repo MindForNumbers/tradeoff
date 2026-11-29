@@ -101,6 +101,18 @@ import { createUrgencyPill } from './urgencyPill.js';
  */
 
 const LOG = '[TradeOff]';
+
+// Dev builds (npm run watch:extension, or TRADEOFF_DEV=1) log totals and page addresses; other
+// builds log the same lines without them (__TRADEOFF_DEV__ is set by vite.extension.config.js).
+/* global __TRADEOFF_DEV__ */
+const DEV_LOGS = typeof __TRADEOFF_DEV__ !== 'undefined' && __TRADEOFF_DEV__ === true;
+const SENSITIVE_LOG_KEYS = ['total', 'url', 'amount'];
+/** console.info's detail, minus totals, amounts and URLs outside dev builds. */
+function logDetail(detail, dev = DEV_LOGS) {
+  if (dev || !detail || typeof detail !== 'object') return detail;
+  return Object.fromEntries(Object.entries(detail).filter(([k]) => !SENSITIVE_LOG_KEYS.includes(k)));
+}
+const logInfo = (message, detail) => (detail === undefined ? console.info(message) : console.info(message, logDetail(detail)));
 const INSTANCE_ATTR = 'tradeoffInstance'; // data-tradeoff-instance on <html>: the copy in charge
 const DETECT_TIMEOUT_MS = 10_000;
 const RETRY_THROTTLE_MS = 250;
@@ -447,7 +459,7 @@ function createNanoTotals(isActive) {
           if (verified) {
             picked = verified;
             lastReason = 'ok';
-            console.info(`${LOG} total picked on this device by Gemini Nano and found on the page`, { total: verified.total });
+            logInfo(`${LOG} total picked on this device by Gemini Nano and found on the page`, { total: verified.total });
           } else {
             lastReason = "Gemini Nano's answer isn't on the page, so it was ignored";
             console.info(`${LOG} ${lastReason}`);
@@ -514,7 +526,7 @@ function start() {
     onDecision: safe((choice, { goalName }) => {
       decision = choice;
       decisionTotal = total;
-      console.info(`${LOG} decision`, { decision: choice, total, store: store?.name });
+      logInfo(`${LOG} decision`, { decision: choice, total, store: store?.name });
       overlay.close();
       // "Save for 24 hours": the order stays unplaced (place-order reopens the overlay).
       if (choice === 'save') {
@@ -571,13 +583,13 @@ function start() {
     console.warn(
       `${LOG} detection failed: couldn't read the cart total (${DETECTION_REASONS[result.reason] ?? result.reason}). ` +
         'TradeOff stays out of the way and checkout is not blocked.',
-      {
+      logDetail({
         store: store.name,
         when,
         url: location.href,
         ...(result.selector ? { selector: result.selector } : {}),
         ...(result.nano ? { geminiNano: result.nano } : {}),
-      }
+      })
     );
   }
 
@@ -717,7 +729,7 @@ function start() {
     }
     if (!opened) return;
     block(event);
-    console.info(`${LOG} place order (${how}) intercepted`, { total: result.total, store: store.name, source: result.source });
+    logInfo(`${LOG} place order (${how}) intercepted`, { total: result.total, store: store.name, source: result.source });
   }
 
   // Each listener first returns on the checkout (payment) page, before looking at the event,
@@ -851,7 +863,7 @@ function start() {
   function onTotalFound(route, result) {
     if (!active() || routeOf(location.href) !== route) return;
     total = result.total;
-    console.info(`${LOG} checkout detected`, { total, store: store.name, url: location.href, source: result.source });
+    logInfo(`${LOG} checkout detected`, { total, store: store.name, url: location.href, source: result.source });
     if (autoOpened.has(route) || (decision !== null && total === decisionTotal)) return;
     autoOpened.add(route);
     try {
@@ -1164,13 +1176,13 @@ function start() {
       subtotal: summary.subtotal,
     });
     if (!verdict.show) {
-      console.info(`${LOG} last-chance overlay skipped: ${verdict.reason}`, { store: store.name, total: summary.total });
+      logInfo(`${LOG} last-chance overlay skipped: ${verdict.reason}`, { store: store.name, total: summary.total });
       return;
     }
     if (!canShow() || checkoutToken(new URL(location.href)) !== token) return;
     // Recorded as shown for this checkout only once the overlay has loaded and is on screen.
     const onShown = async () => {
-      console.info(`${LOG} last chance: overlay shown on the checkout page (no payment button is held)`, {
+      logInfo(`${LOG} last chance: overlay shown on the checkout page (no payment button is held)`, {
         total: summary.total,
         store: store.name,
         source: 'order summary',
@@ -1218,16 +1230,16 @@ function start() {
     const navigationType = performance.getEntriesByType?.('navigation')?.[0]?.type ?? 'navigate';
     const verdict = shouldReportConfirmation({ navigationType, key, seen });
     if (!verdict.report) {
-      console.info(`${LOG} order confirmation page: not reported (${verdict.reason})`, { store: store.name, total: orderTotal });
+      logInfo(`${LOG} order confirmation page: not reported (${verdict.reason})`, { store: store.name, total: orderTotal });
       return;
     }
     const reply = await send({ type: MSG_ORDER_CONFIRMED, total: orderTotal });
     const result = reply?.ok ? reply.result : null;
     if (result?.confirmed) {
-      console.info(`${LOG} order confirmation page: your "Ignore & Buy" decision is now marked as bought`, { store: store.name, total: orderTotal });
+      logInfo(`${LOG} order confirmation page: your "Ignore & Buy" decision is now marked as bought`, { store: store.name, total: orderTotal });
       await writeLocal(CONFIRMATIONS_KEY, { ...seen, [key]: now });
     } else {
-      console.info(`${LOG} order confirmation page: nothing marked (${result?.reason ?? reply?.error?.message ?? 'no answer'})`, {
+      logInfo(`${LOG} order confirmation page: nothing marked (${result?.reason ?? reply?.error?.message ?? 'no answer'})`, {
         store: store.name,
         total: orderTotal,
       });
@@ -1337,7 +1349,7 @@ function start() {
       warmed.add(route);
       requestWarmUp(pageType);
     }
-    if (pageType === 'product') console.info(`${LOG} product page detected`, { store: store.name, url: url.href });
+    if (pageType === 'product') logInfo(`${LOG} product page detected`, { store: store.name, url: url.href });
     if (realStore()) {
       console.info(`${LOG} ${store.kind === 'shopify' ? 'Shopify store' : 'store'} detected`, { store: store.name, pageType });
       if (store.kind === 'shopify') shopifyCart.refresh();

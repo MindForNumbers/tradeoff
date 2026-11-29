@@ -7,6 +7,7 @@ import {
   } from 'firebase/ai';
   import { app, cloudAvailable } from './firebaseCore';
   import { startTrace } from './perf';
+  import { nanoQueue } from './nanoQueue';
   import { ENGINE_TONES, getEngineConfig } from './remoteConfig';
   import { computeFacts, fallbackMessage, money, sanitizeLabel, sanitizeText } from './opportunityMath';
   import { buildUrgencyPrompt, parseUrgencyAnswer } from './urgencyReview';
@@ -294,27 +295,31 @@ import {
    *   templateId, reason, latencyMs }.
    */
   export async function runWrappedSummary(stats, { forceCloud = false } = {}) {
-    await waitForAgentIdle(); // the agent goes first
     const startedAt = performance.now();
     const done = (fields) => ({ sentToCloud: null, templateId: null, reason: null, aiRoute: null, ...fields, latencyMs: elapsed(startedAt) });
     const config = await getEngineConfig();
     let reason;
     const status = forceCloud ? 'forced' : config.onDeviceEnabled ? await getOnDeviceStatus() : 'disabled';
-    if (status === 'available' && !preloadInProgress && onDeviceGenerationsInFlight === 0) {
-      try {
-        await withTimeout(warmUpOnDevice(), ON_DEVICE_SETUP_TIMEOUT_MS, 'Gemini Nano setup');
-        const result = await withTimeout(generateOnDevice(buildWrappedPrompt(stats)), WRAPPED_ON_DEVICE_TIMEOUT_MS, 'Gemini Nano');
-        onDeviceWarm = true;
-        const text = cleanSummary(result.response.text());
-        const check = validateSummary(text, stats);
-        if (check.ok) return done({ route: 'on-device', aiRoute: 'on-device', text, validated: true });
-        console.info('[engine] Wrapped summary from Gemini Nano failed the check; using the summary built in code.', { reason: check.reason });
-        return done({ route: 'code', aiRoute: 'on-device', text: fallbackSummary(stats), validated: false, reason: `Gemini Nano's text had ${check.reason}.` });
-      } catch (err) {
-        reason = isTimeout(err) ? 'Gemini Nano was too slow.' : `Gemini Nano failed (${err?.message ?? 'unknown error'}).`;
-      }
+    if (status === 'available') {
+      // In the dashboard's Nano queue, after the user's question and the daily check-in.
+      const attempt = await withNano('wrapped', BACKGROUND_NANO_WAIT_MS, async () => {
+        try {
+          await withTimeout(warmUpOnDevice(), ON_DEVICE_SETUP_TIMEOUT_MS, 'Gemini Nano setup');
+          const result = await withTimeout(generateOnDevice(buildWrappedPrompt(stats)), WRAPPED_ON_DEVICE_TIMEOUT_MS, 'Gemini Nano');
+          onDeviceWarm = true;
+          const text = cleanSummary(result.response.text());
+          const check = validateSummary(text, stats);
+          if (check.ok) return { result: done({ route: 'on-device', aiRoute: 'on-device', text, validated: true }) };
+          console.info('[engine] Wrapped summary from Gemini Nano failed the check; using the summary built in code.', { reason: check.reason });
+          return { result: done({ route: 'code', aiRoute: 'on-device', text: fallbackSummary(stats), validated: false, reason: `Gemini Nano's text had ${check.reason}.` }) };
+        } catch (err) {
+          return { reason: isTimeout(err) ? 'Gemini Nano was too slow.' : `Gemini Nano failed (${err?.message ?? 'unknown error'}).` };
+        }
+      });
+      if (attempt.value?.result) return attempt.value.result;
+      reason = attempt.busy ? 'Gemini Nano is busy.' : attempt.value.reason;
     } else {
-      reason = status === 'forced' ? 'Cloud route forced.' : status === 'disabled' ? 'On-device route is switched off in Remote Config.' : status === 'available' ? 'Gemini Nano is busy.' : STATUS_REASON[status] ?? `Gemini Nano is ${status}.`;
+      reason = status === 'forced' ? 'Cloud route forced.' : status === 'disabled' ? 'On-device route is switched off in Remote Config.' : STATUS_REASON[status] ?? `Gemini Nano is ${status}.`;
     }
 
     // Only these values ever leave the device.
@@ -354,24 +359,28 @@ import {
    * Never throws: { route: 'on-device' | 'cloud' | 'code', text, validated, sentToCloud, reason }.
    */
   export async function runCoachReason(suggestion) {
-    await waitForAgentIdle(); // the agent goes first
     const done = (f) => ({ sentToCloud: null, reason: null, ...f });
     const config = await getEngineConfig();
     let reason;
-    if (await nanoFree(config)) {
-      try {
-        await withTimeout(warmUpOnDevice(), ON_DEVICE_SETUP_TIMEOUT_MS, 'Gemini Nano setup');
-        const result = await withTimeout(generateOnDevice(buildCoachPrompt(suggestion)), COACH_ON_DEVICE_TIMEOUT_MS, 'Gemini Nano');
-        onDeviceWarm = true;
-        const text = cleanReason(result.response.text());
-        const check = validateCoachReason(text, suggestion, { onDevice: true });
-        if (check.ok) return done({ route: 'on-device', text, validated: true });
-        return done({ route: 'code', text: suggestion.reason, validated: false, reason: `Gemini Nano's sentence had ${check.reason}.` });
-      } catch (err) {
-        reason = isTimeout(err) ? 'Gemini Nano was too slow.' : `Gemini Nano failed (${err?.message ?? 'unknown error'}).`;
-      }
+    if (config.onDeviceEnabled && (await getOnDeviceStatus()) === 'available') {
+      // Last in the dashboard's Nano queue.
+      const attempt = await withNano('coach', BACKGROUND_NANO_WAIT_MS, async () => {
+        try {
+          await withTimeout(warmUpOnDevice(), ON_DEVICE_SETUP_TIMEOUT_MS, 'Gemini Nano setup');
+          const result = await withTimeout(generateOnDevice(buildCoachPrompt(suggestion)), COACH_ON_DEVICE_TIMEOUT_MS, 'Gemini Nano');
+          onDeviceWarm = true;
+          const text = cleanReason(result.response.text());
+          const check = validateCoachReason(text, suggestion, { onDevice: true });
+          if (check.ok) return { result: done({ route: 'on-device', text, validated: true }) };
+          return { result: done({ route: 'code', text: suggestion.reason, validated: false, reason: `Gemini Nano's sentence had ${check.reason}.` }) };
+        } catch (err) {
+          return { reason: isTimeout(err) ? 'Gemini Nano was too slow.' : `Gemini Nano failed (${err?.message ?? 'unknown error'}).` };
+        }
+      });
+      if (attempt.value?.result) return attempt.value.result;
+      reason = attempt.busy ? 'Gemini Nano is busy.' : attempt.value.reason;
     } else {
-      reason = 'Gemini Nano isn’t available.';
+      reason = config.onDeviceEnabled ? 'Gemini Nano isn’t available.' : 'On-device route is switched off in Remote Config.';
     }
     const sentToCloud = coachCloudVariables(suggestion);
     if (!cloudAvailable) return done({ route: 'code', text: suggestion.reason, validated: false, reason: `${reason} No cloud route on this site.` });
@@ -395,6 +404,8 @@ import {
   export async function rephraseOnDevice(fact) {
     try {
       const config = await getEngineConfig();
+      // The kill switch (engine_on_device_enabled) covers this too: switched off, the code's sentence is used.
+      if (!config.onDeviceEnabled) return { text: fact.text, source: 'code' };
       if (!(await nanoFree(config))) return { text: fact.text, source: 'code' };
       const result = await withTimeout(generateOnDevice(buildRephrasePrompt(fact)), REPHRASE_TIMEOUT_MS, 'Gemini Nano');
       onDeviceWarm = true;
@@ -410,15 +421,6 @@ import {
   const AGENT_STEP_TIMEOUT_MS = 20_000;
   const AGENT_FIRST_STEP_TIMEOUT_MS = 40_000; // the first step reads the whole prompt, maybe on a cold model
 
-  /*
-   * The agent goes first: while the user's question is being answered, the dashboard's
-   * background jobs (the Wrapped summary, the Coach reasons) wait before they use Gemini Nano.
-   */
-  let agentActive = 0;
-  async function waitForAgentIdle(ms = 45_000) {
-    const until = performance.now() + ms;
-    while (agentActive > 0 && performance.now() < until) await new Promise((resolve) => setTimeout(resolve, 250));
-  }
   let agentOnDeviceModel = null;
 
   /**
@@ -445,6 +447,25 @@ import {
   }
 
   const NANO_WAIT_MS = 25_000; // the dashboard may be writing Wrapped or Coach sentences on Nano at the same time
+
+  // How long the Wrapped summary and the Coach reasons wait in the queue before using the cloud.
+  const BACKGROUND_NANO_WAIT_MS = 60_000;
+
+  /**
+   * Runs `fn` while holding the dashboard's Nano queue (nanoQueue.js) for `kind`: the user's
+   * question, then the check-in, then Wrapped, then the Coach. Also waits for any earlier prompt
+   * still running (a timed-out one keeps going). Resolves { value } or { busy: true }.
+   */
+  async function withNano(kind, timeoutMs, fn) {
+    const release = await nanoQueue.acquire(kind, { timeoutMs });
+    if (!release) return { busy: true };
+    try {
+      if (!(await waitForNano(Math.min(timeoutMs, NANO_WAIT_MS)))) return { busy: true };
+      return { value: await fn() };
+    } finally {
+      release();
+    }
+  }
 
   /** Waits (up to `ms`) for Gemini Nano to finish other prompts. True when it's free. */
   async function waitForNano(ms) {
@@ -493,19 +514,12 @@ import {
    * 2. The cloud (Remote Config agent_cloud_model) with Firebase AI Logic function calling; each
    *    tool result is reduced to totals, counts and labels before it is sent.
    * 3. Neither: this month's facts in plain words, built in code.
+   *   kind         'question' (the user asked; first in the Nano queue) or 'checkin' (the daily
+   *                check-in; after the user's question, before Wrapped and the Coach)
    * Never throws: { route, text, validated, reason, proposals, choices, calls, sentToCloud,
    *   fallbackCode, fallbackNote, latencyMs }.
    */
-  export async function runAgent(question, data, options = {}) {
-    agentActive += 1;
-    try {
-      return await answerWithAgent(question, data, options);
-    } finally {
-      agentActive -= 1;
-    }
-  }
-
-  async function answerWithAgent(question, data, { showStores = false } = {}) {
+  export async function runAgent(question, data, { showStores = false, kind = 'question' } = {}) {
     const startedAt = performance.now();
     const log = agentLogger();
     const finish = (route, out, extra = {}) => ({
@@ -530,11 +544,22 @@ import {
     }
 
     const config = await getEngineConfig();
-    /** Whether Gemini Nano can be used now; otherwise why not (a fallback code). */
+    // Holding the dashboard's Nano queue (nanoQueue.js) while Gemini Nano answers.
+    let release = null;
+    const releaseNano = () => {
+      release?.();
+      release = null;
+    };
+    /** Takes Gemini Nano (in the queue, as `kind`); otherwise why not (a fallback code). */
     const nanoReady = async () => {
       if (!config.onDeviceEnabled) return 'disabled';
       if ((await getOnDeviceStatus()) !== 'available') return 'unavailable';
-      if (!(await waitForNano(NANO_WAIT_MS))) return 'busy';
+      release = await nanoQueue.acquire(kind, { timeoutMs: NANO_WAIT_MS });
+      if (!release) return 'busy';
+      if (!(await waitForNano(NANO_WAIT_MS))) {
+        releaseNano();
+        return 'busy';
+      }
       return null;
     };
 
@@ -566,6 +591,8 @@ import {
           code = 'format';
         } catch (err) {
           code = isTimeout(err) ? 'timeout' : 'error';
+        } finally {
+          releaseNano();
         }
       }
       log(`compose fell back (${code})`);
@@ -613,6 +640,8 @@ import {
       } catch (err) {
         fallbackCode = isTimeout(err) ? 'timeout' : err?.name === 'NanoToolFormat' ? 'format' : 'error';
         fallbackDetail = err?.message ?? '';
+      } finally {
+        releaseNano();
       }
     }
     log(`fell back to the cloud (${fallbackCode})`, fallbackDetail);

@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs'
+import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
@@ -20,6 +21,8 @@ import { outputGuard } from './vite.guard.js'
 //   manifest.json            copied from extension/manifest.json
 
 const path = (p) => fileURLToPath(new URL(p, import.meta.url))
+// A dev build (watch mode, or TRADEOFF_DEV=1): the content script logs totals and page addresses.
+const DEV_LOGS = process.argv.includes('--watch') || process.env.TRADEOFF_DEV === '1'
 const TARGET = 'chrome120'
 
 function copyManifest() {
@@ -67,6 +70,7 @@ function contentScript() {
       const result = await build({
         configFile: false,
         logLevel: 'warn',
+        define: { __TRADEOFF_DEV__: JSON.stringify(DEV_LOGS) },
         publicDir: false,
         build: {
           write: false,

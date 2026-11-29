@@ -4,8 +4,8 @@ import { describe, it } from 'node:test';
 import {
   MSG_STATUS,
   TONES,
-  isBareRequest,
-  parsePauseRequest,
+  checkBareRequest,
+  checkPauseRequest,
   parseStatus,
   parseToneRequest,
 } from './messages.js';
@@ -25,11 +25,11 @@ const signedIn = {
 
 describe('tradeoff:status request', () => {
   it('takes no fields', () => {
-    assert.equal(isBareRequest({ type: MSG_STATUS }, MSG_STATUS), true);
-    assert.equal(isBareRequest({ type: MSG_STATUS, tabId: 3 }, MSG_STATUS), false);
-    assert.equal(isBareRequest({ type: 'tradeoff:other' }, MSG_STATUS), false);
-    assert.equal(isBareRequest(null, MSG_STATUS), false);
-    assert.equal(isBareRequest([MSG_STATUS], MSG_STATUS), false);
+    assert.equal(checkBareRequest({ type: MSG_STATUS }, MSG_STATUS).ok, true);
+    assert.equal(checkBareRequest({ type: MSG_STATUS, tabId: 3 }, MSG_STATUS).ok, false);
+    assert.equal(checkBareRequest({ type: 'tradeoff:other' }, MSG_STATUS).ok, false);
+    assert.equal(checkBareRequest(null, MSG_STATUS).ok, false);
+    assert.equal(checkBareRequest([MSG_STATUS], MSG_STATUS).ok, false);
   });
 });
 
@@ -102,8 +102,8 @@ describe('popup requests', () => {
   });
 
   it('accepts only a boolean pause and never a site from the message', () => {
-    assert.deepEqual(parsePauseRequest({ paused: true, host: 'evil.example' }), { paused: true });
-    assert.deepEqual(parsePauseRequest({ paused: false }), { paused: false });
-    for (const paused of ['true', 1, null, undefined]) assert.equal(parsePauseRequest({ paused }), null);
+    assert.deepEqual(checkPauseRequest({ paused: true, host: 'evil.example' }).value, { paused: true });
+    assert.deepEqual(checkPauseRequest({ paused: false }).value, { paused: false });
+    for (const paused of ['true', 1, null, undefined]) assert.equal(checkPauseRequest({ paused }).ok, false);
   });
 });

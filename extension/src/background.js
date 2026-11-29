@@ -71,6 +71,8 @@ import {
   MSG_SIGN_OUT,
   MSG_SITE_DISABLED,
   MSG_STATUS,
+  MSG_ENGINE_STATUS,
+  MSG_AUTH_CHANGED,
   MSG_WARM,
   OFFSCREEN_PATH,
   OFFSCREEN_TARGET,
@@ -113,9 +115,7 @@ const OFFSCREEN_JUSTIFICATION =
   "Runs TradeOff's on-device AI (Gemini Nano) and Firebase (Auth, Firestore, Remote Config, App Check, " +
   'AI Logic) for the Opportunity Cost Engine, kept in one long-lived page so the model stays warm.';
 
-const extensionOrigin = chrome.runtime.getURL('').replace(/\/$/, '');
 const offscreenUrl = chrome.runtime.getURL(OFFSCREEN_PATH);
-const overlayUrl = chrome.runtime.getURL(OVERLAY_PATH);
 const popupUrl = chrome.runtime.getURL(POPUP_PATH);
 
 /* ---------- the offscreen document ---------- */
@@ -182,8 +182,22 @@ async function sendToOffscreen(message) {
 
 const fromOurExtension = (sender) => sender.id === chrome.runtime.id;
 // Content scripts run in a tab and report the page's URL, not an extension URL.
-const fromContentScript = (sender) => Boolean(sender.tab) && !String(sender.url ?? '').startsWith(extensionOrigin);
-const fromOverlay = (sender) => String(sender.url ?? '').startsWith(`${overlayUrl}?`) || sender.url === overlayUrl;
+// The overlay is a web-accessible page with use_dynamic_url (so pages can't probe for TradeOff):
+// in a store's tab it's served from chrome-extension://<a per-session id>/, not the extension's
+// own id. Only this extension's pages and content scripts can send with sender.id === our id
+// (fromOurExtension, checked first), so a chrome-extension: page with either host is ours.
+const SESSION_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function ownExtensionPage(sender) {
+  try {
+    const url = new URL(sender.url);
+    if (url.protocol !== 'chrome-extension:') return null;
+    return url.host === chrome.runtime.id || SESSION_ID_RE.test(url.host) ? url : null;
+  } catch {
+    return null;
+  }
+}
+const fromContentScript = (sender) => Boolean(sender.tab) && !String(sender.url ?? '').startsWith('chrome-extension:');
+const fromOverlay = (sender) => ownExtensionPage(sender)?.pathname === `/${OVERLAY_PATH}`;
 // The toolbar popup: our popup.html, not in a tab.
 const fromPopup = (sender) => !sender.tab && sender.url === popupUrl;
 const fromOffscreen = (sender) => !sender.tab && sender.url === offscreenUrl;
@@ -552,34 +566,51 @@ chrome.runtime.onInstalled?.addListener(() => reconcileSites().catch(() => {}));
 /* ---------- the weekly check-in reminder (I5) ---------- */
 
 export const CHECKIN_ALARM = 'tradeoff-checkin';
-const WEEK_MINUTES = 7 * 24 * 60;
+// The check-in setting last scheduled (chrome.storage.local, this device only): { day, time, enabled }.
+const CHECKIN_KEY = 'checkinSchedule';
 
 /**
- * Sets the weekly alarm for the check-in (users/{uid}.checkin, applied from the agent's card),
- * or clears it when there's none or it's switched off. Returns { scheduled, when }.
+ * Sets a ONE-SHOT alarm for the next check-in (users/{uid}.checkin, applied from the agent's
+ * card), or clears it when there's none or it's switched off. Each time it fires, the next one is
+ * worked out again with nextCheckinTime, in local time, so a daylight saving change never moves
+ * it (a weekly periodInMinutes would drift by an hour). Returns { scheduled, when }.
  */
-async function scheduleCheckin(checkin) {
+async function scheduleCheckin(checkin, after = new Date()) {
   if (!chrome.alarms) return { scheduled: false };
   if (!checkin?.enabled) {
     await chrome.alarms.clear(CHECKIN_ALARM);
+    await chrome.storage.local.remove(CHECKIN_KEY);
     return { scheduled: false };
   }
-  const when = nextCheckinTime(checkin, new Date());
-  await chrome.alarms.create(CHECKIN_ALARM, { when, periodInMinutes: WEEK_MINUTES });
+  const when = nextCheckinTime(checkin, after);
+  await chrome.alarms.create(CHECKIN_ALARM, { when });
+  await chrome.storage.local.set({ [CHECKIN_KEY]: checkin });
   console.info(`${LOG} weekly check-in set for ${new Date(when).toString()}`);
   return { scheduled: true, when };
 }
 
-/** Alarms may not survive a browser restart: ask the offscreen document for the setting again. */
+/**
+ * Alarms may not survive a browser restart or an extension update: ask the offscreen document
+ * for the setting again (at startup and after install or update).
+ */
 async function syncCheckin() {
   const reply = await sendToOffscreen({ type: MSG_CHECKIN_GET });
   const checked = reply?.ok ? checkCheckinSettings({ checkin: reply.result?.checkin ?? null }) : null;
   if (checked?.ok) await scheduleCheckin(checked.value.checkin);
 }
 chrome.runtime.onStartup?.addListener(() => syncCheckin().catch(() => {}));
+chrome.runtime.onInstalled?.addListener(() => syncCheckin().catch(() => {}));
 
 chrome.alarms?.onAlarm.addListener((alarm) => {
   if (alarm.name !== CHECKIN_ALARM) return;
+  // The next one, from the setting it was scheduled with (a minute on, so it's never this one again).
+  getOne('local', CHECKIN_KEY, null)
+    .then((stored) => {
+      const checked = checkCheckinSettings({ checkin: stored });
+      if (!checked.ok || !checked.value.checkin) return null;
+      return scheduleCheckin(checked.value.checkin, new Date(Math.max(Date.now(), alarm.scheduledTime ?? 0) + 60_000));
+    })
+    .catch(() => {});
   chrome.notifications?.create(CHECKIN_ALARM, {
     type: 'basic',
     iconUrl: chrome.runtime.getURL('icons/icon-128.png'),
@@ -652,26 +683,65 @@ async function enabledSiteList() {
   });
 }
 
-/** Sign-in, engine, saves and tone from the offscreen document, plus this tab's site. */
-async function handleStatus() {
+/*
+ * The popup's account part (saves, streak, goals count, tone) costs Firestore reads, so it's
+ * kept for 5 minutes in chrome.storage.session (this browser session only, never on disk).
+ * While it's fresh, the offscreen document is asked only for the engine state and whether
+ * someone is signed in. Cleared on sign-in or sign-out, a tone change, and every new decision
+ * or order confirmation.
+ */
+const POPUP_CACHE_KEY = 'popupAccount';
+export const POPUP_CACHE_MS = 5 * 60 * 1000;
+const clearPopupCache = () => chrome.storage.session.remove(POPUP_CACHE_KEY).catch(() => {});
+
+/** Asks the offscreen document, with the status timeout. null if it didn't answer. */
+async function askOffscreenForStatus(type) {
   let timer;
   const timeout = new Promise((resolve) => {
     timer = setTimeout(() => resolve(null), STATUS_TIMEOUT_MS);
   });
-  const [site, sites, reply] = await Promise.all([
-    activeSite(),
-    enabledSiteList(),
-    Promise.race([sendToOffscreen({ type: MSG_STATUS }), timeout])
-      .catch((err) => {
-        console.warn(`${LOG} status: the offscreen document didn't answer`, err?.message ?? err);
-        return null;
-      })
-      .finally(() => clearTimeout(timer)),
-  ]);
+  return Promise.race([sendToOffscreen({ type }), timeout])
+    .catch((err) => {
+      console.warn(`${LOG} status: the offscreen document didn't answer`, err?.message ?? err);
+      return null;
+    })
+    .finally(() => clearTimeout(timer));
+}
+
+/** The engine and account parts: from the cache plus the engine, or read in full (then cached). */
+async function engineAndAccount() {
+  const cached = await getOne('session', POPUP_CACHE_KEY, null);
+  const fresh = cached && typeof cached.at === 'number' && Date.now() - cached.at < POPUP_CACHE_MS && cached.account?.signedIn === true;
+  if (fresh) {
+    const reply = await askOffscreenForStatus(MSG_ENGINE_STATUS);
+    // { engine, account: { signedIn, defaultTone } }: checked as a signed-out reply, plus the flag.
+    const signedIn = reply?.ok ? reply.result?.account?.signedIn : undefined;
+    const quick =
+      typeof signedIn === 'boolean'
+        ? parseEngineAccountStatus({ engine: reply.result.engine, account: { signedIn: false, defaultTone: reply.result.account.defaultTone } })
+        : null;
+    if (quick && !signedIn) {
+      await clearPopupCache(); // signed out since: nothing to keep
+      return quick;
+    }
+    if (quick) return { engine: quick.engine, account: { ...cached.account, defaultTone: quick.account.defaultTone } };
+    // No usable answer: fall through and ask in full.
+  }
+  const reply = await askOffscreenForStatus(MSG_STATUS);
   const rest = reply?.ok ? parseEngineAccountStatus(reply.result) : null;
   if (!rest && reply) console.warn(`${LOG} status: unexpected reply from the offscreen document`, reply?.error);
+  if (rest?.account.signedIn) await chrome.storage.session.set({ [POPUP_CACHE_KEY]: { at: Date.now(), account: rest.account } });
+  return rest;
+}
+
+/** Sign-in, engine, saves and tone from the offscreen document (or the cache), plus this tab's site. */
+async function handleStatus() {
+  const [site, sites, rest] = await Promise.all([activeSite(), enabledSiteList(), engineAndAccount()]);
   return { site, sites, ...(rest ?? { engine: null, account: null }) };
 }
+
+// What changes the popup's account part: the cache is cleared when one of these is accepted.
+const CLEARS_POPUP_CACHE = new Set([MSG_DECISION, MSG_ORDER_CONFIRMED, MSG_SET_TONE, MSG_SIGN_OUT]);
 
 /** Pauses or resumes TradeOff on the active tab's site (built-in or enabled sites only). */
 async function handlePauseSite({ paused }) {
@@ -697,7 +767,7 @@ export function describeSender(sender) {
   if (fromPopup(sender)) return 'the popup';
   if (!sender.tab && sender.url === offscreenUrl) return 'the offscreen document';
   if (fromContentScript(sender)) return 'a content script';
-  if (sender.tab && String(sender.url ?? '').startsWith(extensionOrigin)) return 'an extension page in a tab';
+  if (sender.tab && String(sender.url ?? '').startsWith('chrome-extension:')) return 'an extension page in a tab';
   return 'an unknown context';
 }
 
@@ -864,6 +934,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (!fromOurExtension(sender)) return false;
   if (message === null || typeof message !== 'object' || Array.isArray(message)) return false;
   if (message.target === OFFSCREEN_TARGET) return false; // meant for the offscreen document
+  // The offscreen document's sign-in / sign-out broadcast: the popup's cached account is stale.
+  if (message.type === MSG_AUTH_CHANGED && fromOffscreen(sender)) {
+    clearPopupCache();
+    return false;
+  }
   // Broadcasts between other extension pages (e.g. auth-changed) aren't for the background.
   if (typeof message.type !== 'string' || !Object.hasOwn(ROUTES, message.type)) return false;
 
@@ -874,6 +949,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     sendResponse({ ok: false, error: { name: 'InvalidMessage', message: `Rejected ${message.type} (${field}: ${reason})` } });
     return false;
   }
+  if (CLEARS_POPUP_CACHE.has(message.type)) clearPopupCache();
 
   const run = () =>
     action.handle

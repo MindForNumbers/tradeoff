@@ -21,7 +21,6 @@ import { normalizeDecision } from './wrappedStats.js';
 export const COACH_WINDOW_DAYS = 30;
 export const MIN_DECISIONS_FOR_COACH = 5;
 export const MAX_SUGGESTIONS = 3;
-export const COACH_TEMPLATE_ID = 'tradeoff-coach-v1-0-0';
 const DAY_MS = 86_400_000;
 
 /** Labels the cloud template gets (no store names). */

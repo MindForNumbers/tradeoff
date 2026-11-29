@@ -40,7 +40,15 @@
       "matches": [
         "http://localhost:5173/demo-store/*",
         "https://opportunity-cost-fe9d6.web.app/demo-store/*",
-        "https://www.amazon.com/*"
+        "https://www.amazon.com/dp/*",
+        "https://www.amazon.com/*/dp/*",
+        "https://www.amazon.com/gp/product/*",
+        "https://www.amazon.com/gp/aw/d/*",
+        "https://www.amazon.com/gp/cart/*",
+        "https://www.amazon.com/cart*",
+        "https://www.amazon.com/gp/aw/c*",
+        "https://www.amazon.com/gp/buy/*",
+        "https://www.amazon.com/checkout/*"
       ],
       "js": [
         "content.js"
@@ -64,7 +72,8 @@
         "https://opportunity-cost-fe9d6.web.app/*",
         "https://www.amazon.com/*",
         "https://*/*"
-      ]
+      ],
+      "use_dynamic_url": true
     }
   ]
 }

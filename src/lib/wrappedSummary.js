@@ -12,7 +12,6 @@ import { HOUR_BANDS, INTENT_LABELS } from './wrappedStats.js';
  * numbers. Otherwise the summary is built in code (fallbackSummary).
  */
 
-export const WRAPPED_TEMPLATE_ID = 'tradeoff-wrapped-v1-0-0';
 const MAX_SUMMARY_CHARS = 480;
 
 const bandLabel = (id) => HOUR_BANDS.find((b) => b.id === id)?.label ?? null;

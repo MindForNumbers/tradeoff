@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { coachSuggestions, MIN_DECISIONS_FOR_COACH } from '../lib/coach';
 import { MAX_RULES, describeRule, newRuleId, ruleName } from '../lib/coachRules';
-import { runCoachReason } from '../lib/opportunityCostEngine';
+import { nanoQueue } from '../lib/nanoQueue';
+
+// The engine (with firebase/ai) loads on demand, after the first paint.
+const loadEngine = () => import('../lib/opportunityCostEngine');
 import { describeCheckin } from '../lib/checkin';
 import { saveCheckin, saveRules } from '../lib/userSettings';
 
@@ -186,14 +189,22 @@ function Suggestion({ uid, suggestion, full, busy, onApply, onNotNow }) {
   useEffect(() => {
     if (reason || inFlight.current) return;
     inFlight.current = true;
-    runCoachReason(suggestion).then((r) => {
-      try {
-        sessionStorage.setItem(key, JSON.stringify(r));
-      } catch {
-        // storage full: written again next time
-      }
-      setWritten(r);
-    });
+    // Tracked from now, so the daily check-in waits for it (nanoQueue.js).
+    const done = nanoQueue.track('coach');
+    loadEngine()
+      .then((engine) => engine.runCoachReason(suggestion))
+      .then(
+        (r) => {
+          try {
+            sessionStorage.setItem(key, JSON.stringify(r));
+          } catch {
+            // storage full: written again next time
+          }
+          setWritten(r);
+        },
+        () => setWritten({ route: 'code', text: suggestion.reason, validated: false, sentToCloud: null, reason: 'The AI part of the page didn’t load.' })
+      )
+      .finally(done);
   }, [key, reason, suggestion]);
 
   return (

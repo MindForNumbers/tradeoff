@@ -27,7 +27,7 @@ before(async () => {
     return {
       get: async (k) => (typeof k === 'string' ? { [k]: data[k] } : { ...data }),
       set: async (o) => Object.assign(data, o),
-      remove: async () => {},
+      remove: async (k) => { delete data[k]; },
     };
   };
   globalThis.chrome = {
@@ -38,12 +38,20 @@ before(async () => {
       onMessage: { addListener: (fn) => { listener = fn; } },
       onMessageExternal: { addListener: () => {} },
       onStartup: { addListener: () => {} },
-      onInstalled: { addListener: () => {} },
+      onInstalled: { addListener: (fn) => (globalThis.__onInstalled ??= []).push(fn) },
       // The offscreen document: re-checks the run exactly as offscreen/main.js does.
       sendMessage: async (message) => {
         forwarded.push(message);
         if (message.type === 'tradeoff:rules') return globalThis.__rulesReply ?? { ok: true, result: { rules: [], todayConfirmedTotal: null } };
         if (message.type === 'tradeoff:boss-config') return globalThis.__bossReply ?? { ok: true, result: null };
+        if (message.type === 'tradeoff:checkin-get') return { ok: true, result: { checkin: globalThis.__storedCheckin ?? null } };
+        if (message.type === 'tradeoff:status' || message.type === 'tradeoff:engine-status') {
+          (globalThis.__statusAsks ??= []).push(message.type);
+          const signedIn = globalThis.__signedIn ?? true;
+          const engine = { nano: 'ready', nanoDetail: 'ready', cloud: 'available' };
+          if (message.type === 'tradeoff:engine-status' || !signedIn) return { ok: true, result: { engine, account: { signedIn, defaultTone: 'direct' } } };
+          return { ok: true, result: { engine, account: { signedIn: true, displayName: 'Ana', goalsCount: 2, defaultTone: 'direct', tone: 'gentle', streak: null, saves: { today: { count: 1, amount: 10 }, total: { count: globalThis.__saves ?? 3, amount: 30 } } } } };
+        }
         if (message.type !== 'tradeoff:run') return { ok: true, result: {} };
         const again = checkRunPayload(message.payload);
         return again.ok ? { ok: true, result: { route: 'cloud' } } : { ok: false, error: { name: 'InvalidMessage', message: again.field } };
@@ -51,7 +59,7 @@ before(async () => {
     },
     offscreen: { createDocument: async () => {} },
     storage: { session: store(), local: store(), onChanged: { addListener: () => {} } },
-    tabs: { onRemoved: { addListener: () => {} }, query: async () => [], sendMessage: async () => {}, create: async (o) => globalThis.__tabsCreated.push(o) },
+    tabs: { onRemoved: { addListener: () => {} }, query: async ({ active } = {}) => (active && globalThis.__activeTab ? [globalThis.__activeTab] : []), sendMessage: async () => {}, create: async (o) => globalThis.__tabsCreated.push(o) },
     alarms: {
       create: async (name, info) => { globalThis.__alarms[name] = info; },
       clear: async (name) => { delete globalThis.__alarms[name]; return true; },
@@ -469,11 +477,11 @@ describe('the weekly check-in reminder (I5)', () => {
   const offscreen = { id: ID, url: `${ORIGIN}/offscreen.html` };
   const checkin = { day: 'sunday', time: '18:30', enabled: true };
 
-  it('the offscreen document reports a check-in: a weekly alarm at the next Sunday 18:30', async () => {
+  it('the offscreen document reports a check-in: a one-shot alarm at the next Sunday 18:30', async () => {
     const { reply } = await send({ type: 'tradeoff:checkin-settings', checkin }, offscreen);
     assert.equal(reply.ok, true, JSON.stringify(reply));
     const alarm = globalThis.__alarms['tradeoff-checkin'];
-    assert.equal(alarm.periodInMinutes, 7 * 24 * 60);
+    assert.equal(alarm.periodInMinutes, undefined, 'no weekly period: it would drift by an hour at a DST change');
     const when = new Date(alarm.when);
     assert.equal(when.getDay(), 0);
     assert.equal(`${when.getHours()}:${when.getMinutes()}`, '18:30');
@@ -508,5 +516,132 @@ describe('the weekly check-in reminder (I5)', () => {
     assert.equal(globalThis.__notes[0][1].title, 'Your weekly TradeOff check-in');
     globalThis.__onNoteClick('tradeoff-checkin');
     assert.match(globalThis.__tabsCreated.at(-1).url, /#ask$/);
+  });
+
+  it('when it fires, the next one is scheduled a week on, at 18:30 local time (also across a DST change)', async () => {
+    await send({ type: 'tradeoff:checkin-settings', checkin }, offscreen);
+    const first = globalThis.__alarms['tradeoff-checkin'].when;
+    globalThis.__onAlarm({ name: 'tradeoff-checkin', scheduledTime: first });
+    await new Promise((r) => setTimeout(r, 20));
+    const next = new Date(globalThis.__alarms['tradeoff-checkin'].when);
+    assert.equal(next.getDay(), 0);
+    assert.equal(`${next.getHours()}:${next.getMinutes()}`, '18:30', 'local wall-clock time, whatever the UTC offset');
+    const days = Math.round((next.getTime() - first) / 86_400_000);
+    assert.equal(days, 7);
+  });
+
+  it('switched off, a firing alarm schedules nothing more', async () => {
+    await send({ type: 'tradeoff:checkin-settings', checkin: null }, offscreen);
+    globalThis.__onAlarm({ name: 'tradeoff-checkin', scheduledTime: Date.now() });
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(globalThis.__alarms['tradeoff-checkin'], undefined);
+  });
+
+  it('after an install or update, the setting is read again and the alarm set', async () => {
+    assert.ok(globalThis.__onInstalled?.length >= 2, 'onInstalled also syncs the check-in');
+    globalThis.__storedCheckin = checkin;
+    for (const fn of globalThis.__onInstalled) fn({ reason: 'update' });
+    await new Promise((r) => setTimeout(r, 30));
+    assert.ok(globalThis.__alarms['tradeoff-checkin']?.when > Date.now());
+    globalThis.__storedCheckin = null;
+    await send({ type: 'tradeoff:checkin-settings', checkin: null }, offscreen);
+  });
+});
+
+describe('the popup: status cache (5 minutes) and pausing the active tab’s site', () => {
+  const DEMO = 'http://localhost:5173/demo-store/checkout.html';
+  const offscreen = { id: ID, url: `${ORIGIN}/offscreen.html` };
+  const status = async () => (await send({ type: 'tradeoff:status' }, popupSender)).reply;
+  const asks = () => globalThis.__statusAsks.splice(0);
+
+  before(async () => {
+    globalThis.__activeTab = { id: 9, url: DEMO, active: true };
+    globalThis.__statusAsks = [];
+    await chrome.storage.session.remove('popupAccount');
+  });
+
+  it('the first open reads the account in full; opening again within 5 minutes reads only the engine', async () => {
+    const first = await status();
+    assert.equal(first.ok, true, JSON.stringify(first));
+    assert.equal(first.result.account.saves.total.count, 3);
+    assert.deepEqual(asks(), ['tradeoff:status']);
+    globalThis.__saves = 99; // Firestore changed, but the cache is fresh
+    const second = await status();
+    assert.deepEqual(asks(), ['tradeoff:engine-status'], 'no Firestore reads');
+    assert.equal(second.result.account.saves.total.count, 3);
+    assert.equal(second.result.account.displayName, 'Ana');
+    assert.equal(second.result.engine.nano, 'ready', 'the engine part is always live');
+  });
+
+  it('after 5 minutes, the account is read in full again', async () => {
+    const { popupAccount } = await chrome.storage.session.get('popupAccount');
+    await chrome.storage.session.set({ popupAccount: { ...popupAccount, at: Date.now() - 5 * 60 * 1000 - 1 } });
+    const reply = await status();
+    assert.deepEqual(asks(), ['tradeoff:status']);
+    assert.equal(reply.result.account.saves.total.count, 99);
+  });
+
+  it('a new decision, a tone change or a sign-in/out clears it', async () => {
+    await status();
+    asks();
+    await send({ type: 'tradeoff:set-tone', tone: 'tough' }, popupSender);
+    await status();
+    assert.deepEqual(asks(), ['tradeoff:status'], 'after a tone change');
+    await send({ type: 'tradeoff:auth-changed' }, offscreen);
+    await status();
+    assert.deepEqual(asks(), ['tradeoff:status'], 'after the sign-in broadcast');
+    await send({ type: 'tradeoff:auth-changed' }, contentSender); // only the offscreen document's broadcast counts
+    await status();
+    assert.deepEqual(asks(), ['tradeoff:engine-status']);
+  });
+
+  it('signed out since it was cached: the popup shows signed out, and nothing is kept', async () => {
+    await status();
+    asks();
+    globalThis.__signedIn = false;
+    const reply = await status();
+    assert.equal(reply.result.account.signedIn, false);
+    assert.equal((await chrome.storage.session.get('popupAccount')).popupAccount, undefined);
+    globalThis.__signedIn = true;
+  });
+
+  it('pause from the popup: stored by the active tab’s host, shown as paused, then resumed', async () => {
+    const paused = await send({ type: 'tradeoff:pause-site', paused: true }, popupSender);
+    assert.equal(paused.reply.ok, true, JSON.stringify(paused.reply));
+    assert.deepEqual((await chrome.storage.local.get('pausedSites')).pausedSites, { 'localhost:5173': true });
+    assert.equal((await status()).result.site.paused, true);
+    const fromPage = await send({ type: 'tradeoff:pause-site', paused: false }, contentSender);
+    assert.equal(fromPage.reply.ok, false, 'only the popup can pause');
+    await send({ type: 'tradeoff:pause-site', paused: false }, popupSender);
+    assert.deepEqual((await chrome.storage.local.get('pausedSites')).pausedSites, {});
+    globalThis.__activeTab = { id: 9, url: 'https://news.example.com/', active: true };
+    const unsupported = await send({ type: 'tradeoff:pause-site', paused: true }, popupSender);
+    assert.equal(unsupported.reply.ok, false);
+    globalThis.__activeTab = null;
+  });
+});
+
+describe('the overlay from its per-session URL (use_dynamic_url)', () => {
+  const SESSION = 'chrome-extension://8e70d0f0-2a83-460d-ae37-795f648f2811';
+  const DEMO = 'https://opportunity-cost-fe9d6.web.app/demo-store/checkout.html';
+  const tab = { id: 51, url: DEMO };
+
+  it('is accepted as the overlay (its tab still has to be on an allowed site)', async () => {
+    const { reply } = await send({ type: 'tradeoff:context' }, { id: ID, url: `${SESSION}/overlay.html?total=249.99`, tab, frameId: 4 });
+    assert.equal(reply.ok, true, JSON.stringify(reply));
+    const elsewhere = await send({ type: 'tradeoff:context' }, { id: ID, url: `${SESSION}/overlay.html?total=1`, tab: { id: 52, url: 'https://news.example.com/' }, frameId: 4 });
+    assert.equal(elsewhere.reply.ok, false);
+    assert.match(elsewhere.reply.error.message, /not on a built-in or enabled site/);
+  });
+
+  it('is never mistaken for a content script, and nothing else passes as the overlay', async () => {
+    const asContent = await send({ type: 'tradeoff:signal', signal: 'tab-hidden' }, { id: ID, url: `${SESSION}/overlay.html?total=1`, tab, frameId: 4 });
+    assert.equal(asContent.reply.ok, false, 'content-script messages from the overlay frame are refused');
+    for (const url of [`${DEMO}?overlay.html`, `${SESSION}/popup.html`, 'chrome-extension://abcdefghijklmnop/overlay.html', `https://8e70d0f0-2a83-460d-ae37-795f648f2811/overlay.html`]) {
+      const { reply } = await send({ type: 'tradeoff:context' }, { id: ID, url, tab, frameId: 4 });
+      assert.equal(reply.ok, false, url);
+    }
+    const otherExtension = await send({ type: 'tradeoff:context' }, { id: 'someotherextensionid', url: `${SESSION}/overlay.html`, tab, frameId: 4 });
+    assert.equal(otherExtension.reply, undefined, 'another extension is ignored outright');
   });
 });

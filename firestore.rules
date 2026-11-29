@@ -6,8 +6,20 @@ service cloud.firestore {
       return request.auth != null && request.auth.uid == uid;
     }
 
+    // createdAt and updatedAt are server timestamps: both the write's time on create; on an update,
+    // createdAt stays and updatedAt is the write's time (validGoalCreate / validGoalUpdate).
+    function validGoalCreate(d) {
+      return validGoal(d) && d.createdAt == request.time && d.updatedAt == request.time;
+    }
+
+    function validGoalUpdate(before, d) {
+      return validGoal(d) && d.createdAt == before.createdAt && d.updatedAt == request.time;
+    }
+
     function validGoal(d) {
       return d.keys().hasOnly(['goalName', 'goalType', 'goalTarget', 'goalCurrent', 'createdAt', 'updatedAt'])
+        && d.keys().hasAll(['goalName', 'goalType', 'goalTarget', 'goalCurrent', 'createdAt', 'updatedAt'])
+        && d.createdAt is timestamp && d.updatedAt is timestamp
         && d.goalName is string && d.goalName.size() > 0 && d.goalName.size() <= 80
         && d.goalType in ['savings', 'trip', 'investment']
         && d.goalTarget is number && d.goalTarget > 0 && d.goalTarget <= 1000000000
@@ -114,8 +126,12 @@ service cloud.firestore {
         && c.enabled is bool;
     }
 
+    // Only the fields the code writes (dashboard: monthlySavings, rules, agentCloudStores, checkin;
+    // extension: tone; every write: updatedAt, the server time of that write).
     function validUserDoc(d) {
-      return (!('tone' in d) || d.tone in ['gentle', 'direct', 'tough'])
+      return d.keys().hasOnly(['tone', 'rules', 'monthlySavings', 'agentCloudStores', 'checkin', 'updatedAt'])
+        && (!('updatedAt' in d) || d.updatedAt == request.time)
+        && (!('tone' in d) || d.tone in ['gentle', 'direct', 'tough'])
         && (!('rules' in d) || validRules(d.rules))
         && (!('monthlySavings' in d) || (d.monthlySavings is number && d.monthlySavings > 0 && d.monthlySavings <= 1000000000))
         && (!('agentCloudStores' in d) || d.agentCloudStores is bool)
@@ -128,7 +144,8 @@ service cloud.firestore {
 
       match /goals/{goalId} {
         allow read, delete: if isOwner(uid);
-        allow create, update: if isOwner(uid) && validGoal(request.resource.data);
+        allow create: if isOwner(uid) && validGoalCreate(request.resource.data);
+        allow update: if isOwner(uid) && validGoalUpdate(resource.data, request.resource.data);
       }
 
       // Decisions are a log: created and deleted, and updated only once, to record whether

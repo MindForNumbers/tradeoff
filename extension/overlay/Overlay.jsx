@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { computeFacts, fallbackMessage, money } from '../../src/lib/opportunityMath.js';
+import { PRIVACY_COPY } from '../../src/lib/privacyCopy.js';
 import { INTENTS, INTENT_LABELS } from '../../src/lib/wrappedStats.js';
 import { NANO_HELP_URL, cloudReason } from '../src/engineStatus.js';
 import { DASHBOARD_URL, MSG_CLOSE, MSG_DECISION, MSG_DEVILS_ADVOCATE, MSG_READY, parseDevilsAdvocateReply } from '../src/messages.js';
@@ -243,8 +244,9 @@ function Decide({ primaryRef, user, goal, onSelectGoal, facts, engine, impulse, 
       <AppliedRules impulse={impulse} secondsLeft={secondsLeft} />
 
       {user.status === 'signed-out' && (
-        <p className="mt-4 text-center text-xs text-zinc-500">Sign in to track what you save.</p>
+        <p className="mt-4 text-center text-xs text-zinc-500">Sign in to track what you save. Signed out, nothing is saved.</p>
       )}
+      <PrivacyLine signedIn={user.status === 'ready'} />
       {user.status === 'ready' && (
         <p className="mt-4 text-center text-xs text-zinc-500">
           Signed in as <span className="text-zinc-400">{user.context.user.displayName}</span> ·{' '}
@@ -258,6 +260,16 @@ function Decide({ primaryRef, user, goal, onSelectGoal, facts, engine, impulse, 
         </p>
       )}
     </>
+  );
+}
+
+/** What's saved to the account, and what never leaves the device (privacyCopy.js). */
+function PrivacyLine({ signedIn }) {
+  return (
+    <p className="mt-2 text-center text-[11px] leading-snug text-zinc-500">
+      {signedIn ? `${PRIVACY_COPY.saved} ` : ''}
+      {PRIVACY_COPY.neverLeaves}
+    </p>
   );
 }
 
@@ -822,26 +834,37 @@ function CloudReason({ code }) {
   );
 }
 
+// What each value sent to the cloud template is, in plain words (the goal's name included).
+const CLOUD_FIELD_LABELS = {
+  cartTotal: 'Cart total',
+  goalName: 'Goal name',
+  goalRemaining: 'Still needed for the goal',
+  daysDelayed: 'Days delayed',
+  percentOfRemaining: 'Share of what’s left (%)',
+  tone: 'Tone',
+};
+
 function CloudPrivacyNote({ sentToCloud }) {
   const entries = Object.entries(sentToCloud ?? {});
+  const hasGoalName = entries.some(([key]) => key === 'goalName');
   return (
     <details className="group mt-3 text-xs text-zinc-500">
       <summary
         className={`cursor-pointer list-none rounded-md marker:hidden hover:text-zinc-300 [&::-webkit-details-marker]:hidden ${focusRing}`}
       >
-        Only {entries.length} sanitized values were sent to the cloud.{' '}
+        Only these {entries.length} values were sent to the cloud{hasGoalName ? ', including your goal’s name' : ''}.{' '}
         <span className="text-zinc-400 underline decoration-dotted underline-offset-2 group-open:hidden">Show</span>
         <span className="hidden text-zinc-400 underline decoration-dotted underline-offset-2 group-open:inline">Hide</span>
       </summary>
       <ul className="mt-2 space-y-1">
         {entries.map(([key, value]) => (
           <li key={key} className="flex justify-between gap-4">
-            <span className="font-mono text-zinc-500">{key}</span>
+            <span className="text-zinc-500">{CLOUD_FIELD_LABELS[key] ?? key}</span>
             <span className="truncate text-zinc-300">{String(value)}</span>
           </li>
         ))}
       </ul>
-      <p className="mt-2">Kept on this device: impulse score, item, store, time and how you arrived.</p>
+      <p className="mt-2">Not sent to the cloud: the item, the store, your impulse score and how you arrived.</p>
     </details>
   );
 }

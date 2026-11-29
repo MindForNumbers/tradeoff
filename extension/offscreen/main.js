@@ -58,6 +58,7 @@ import {
   MSG_SET_TONE,
   MSG_SIGN_OUT,
   MSG_STATUS,
+  MSG_ENGINE_STATUS,
   MSG_WARM,
   OFFSCREEN_TARGET,
   checkConfirmDecision,
@@ -86,6 +87,7 @@ import {
   saveUserTone,
   signInWithGoogleIdToken,
   signOutUser,
+  isSignedIn,
 } from './userData.js';
 
 const LOG = '[TradeOff engine]';
@@ -151,7 +153,7 @@ async function run(payload) {
 
 /* ---------- tradeoff:status (popup) ---------- */
 
-async function status() {
+async function status({ engineOnly = false } = {}) {
   const config = await getEngineConfig();
   const nanoState = await getOnDeviceState();
   const nano = describeNano({ ...nanoState, enabled: config.onDeviceEnabled });
@@ -161,7 +163,8 @@ async function status() {
   }
   return {
     engine: { nano: nano.state, nanoDetail: nano.detail, cloud: navigator.onLine ? 'available' : 'offline' },
-    account: await loadAccountStatus(config.tone),
+    // engineOnly: the background has the rest cached; say only whether someone is signed in.
+    account: engineOnly ? { signedIn: await isSignedIn(), defaultTone: config.tone } : await loadAccountStatus(config.tone),
   };
 }
 
@@ -292,6 +295,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     work = confirmDecision(request);
   } else if (message.type === MSG_STATUS) {
     work = status(); // takes no fields; the background checked the popup's request
+  } else if (message.type === MSG_ENGINE_STATUS) {
+    work = status({ engineOnly: true }); // takes no fields; only the background sends it
   } else if (message.type === MSG_SET_TONE) {
     const request = checked(checkToneRequest(message), message.type, sendResponse);
     if (!request) return false;

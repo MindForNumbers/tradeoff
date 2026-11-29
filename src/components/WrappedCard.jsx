@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { runWrappedSummary } from '../lib/opportunityCostEngine';
+import { nanoQueue } from '../lib/nanoQueue';
 import { HOUR_BANDS, INTENTS, INTENT_LABELS, MIN_DECISIONS_FOR_SUMMARY, computeStats, streakCopy } from '../lib/wrappedStats';
-import { cloudVariables } from '../lib/wrappedSummary';
+import { cloudVariables, fallbackSummary } from '../lib/wrappedSummary';
+
+// The engine (with firebase/ai) loads on demand, after the first paint.
+const loadEngine = () => import('../lib/opportunityCostEngine');
 
 /*
  * Wrapped (iteration I4a): this week's or this month's checkout stats as a card, with a short
@@ -276,11 +279,17 @@ function Summary({ uid, stats }) {
   useEffect(() => {
     if (result || inFlight.current.has(key)) return;
     inFlight.current.add(key);
-    runWrappedSummary(stats).then((r) => {
-      inFlight.current.delete(key);
-      writeCache(key, r);
-      setResults((all) => ({ ...all, [key]: r }));
-    });
+    // Tracked from now, so the daily check-in waits for it (nanoQueue.js).
+    const done = nanoQueue.track('wrapped');
+    loadEngine()
+      .then((engine) => engine.runWrappedSummary(stats))
+      .catch(() => ({ route: 'code', aiRoute: null, text: fallbackSummary(stats), validated: false, sentToCloud: null, templateId: null, reason: 'The AI part of the page didn’t load.' }))
+      .then((r) => {
+        inFlight.current.delete(key);
+        if (r.aiRoute) writeCache(key, r);
+        setResults((all) => ({ ...all, [key]: r }));
+      })
+      .finally(done);
   }, [key, result, stats]);
 
   if (!result) {

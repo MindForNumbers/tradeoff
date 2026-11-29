@@ -37,7 +37,7 @@ The demo store needs the Chrome extension (below) to show the overlay.
 - **Build checks:** the extension build fails if the reCAPTCHA key gets into it. Hosted builds fail if the debug token gets in, or if the dashboard lacks the reCAPTCHA key.
 - **Without a key:** if the key isn't set, the hosted Engine Lab shows a note and skips the cloud route instead of erroring.
 
-## Chrome extension (in progress)
+## Chrome extension
 
 The TradeOff Chrome extension lives in `extension/` and is built separately from the dashboard. On checkout pages it reads the cart total and shows a "Before you buy…" overlay that compares the purchase with one of your goals from the dashboard, and it pauses clicks on the place-order button until you choose "Save for 24 hours" or "Ignore & Buy".
 
@@ -45,8 +45,11 @@ The TradeOff Chrome extension lives in `extension/` and is built separately from
 
 ```sh
 npm run build:extension   # one-off build into extension-dist/
-npm run watch:extension   # rebuild on every change
+npm run watch:extension   # rebuild on every change (a dev build: see below)
+npm run build:extension:dev   # one-off dev build
 ```
+
+**Dev builds and logs:** in a dev build (`watch:extension`, `build:extension:dev`, or `TRADEOFF_DEV=1`), the store page's console lines include totals and page addresses. Other builds log the same lines without totals, amounts or URLs.
 
 **Load it in Chrome**
 
@@ -65,7 +68,7 @@ Use the hosted demo store (see **Live** above), or start the dev server with `np
 
 The product page has **Add to cart** and **Buy now** buttons, plus made-up urgency messaging, labelled as such on the page: a "Deal ends in" countdown, "Only 3 left in stock", "14 people have this in their cart" and a ticked "Subscribe & save" box. The checkout page has a reservation timer and a ticked box. See **Product pages** below.
 
-On the checkout page, the overlay opens and the page's DevTools console logs `[TradeOff] checkout detected { total, store, url }`. After "Ignore & Buy", "Place your order" goes through; until then, clicking it reopens the overlay. The extension also runs on Amazon carts and checkouts; see **Checking Amazon** below.
+On the checkout page, the overlay opens and the page's DevTools console logs `[TradeOff] checkout detected { store, source }` (plus `total` and `url` in a dev build). After "Ignore & Buy", "Place your order" goes through; until then, clicking it reopens the overlay. The extension also runs on Amazon product pages, carts, checkouts and order confirmations (only those paths: `/dp/`, `/gp/product/`, `/gp/cart/`, `/cart`, `/gp/buy/`, `/checkout/` and the mobile `/gp/aw/` ones); see **Checking Amazon** below.
 
 **Checkout detection**
 
@@ -82,6 +85,7 @@ Click the TradeOff icon in Chrome's toolbar:
 - **Tone:** Gentle, Direct or Tough. Your choice is saved to `users/{uid}.tone` and overrides the Remote Config `engine_tone` default in both the on-device and cloud prompts.
 - **Enable TradeOff on this site:** on any https store that isn't built in. Chrome asks for that one site. **Sites you enabled** lists them, with Remove (see **Testing on real stores**).
 - **Pause TradeOff on this site:** turns TradeOff off for the current store until you turn it back on. Kept on this device (`chrome.storage.local`); it takes effect at once, without a reload.
+- **Fewer reads:** the account part (saves, streak, goals count, tone) is kept for 5 minutes in `chrome.storage.session`, so opening the popup again only asks for the engine state. A sign-in or sign-out, a tone change, a new decision or an order confirmation clears it.
 - **Open dashboard:** opens `VITE_DASHBOARD_URL` (set it in `.env.local`), or the hosted dashboard, https://opportunity-cost-fe9d6.web.app/, if that isn't set. Set it to http://localhost:5173/ to open your dev server instead.
 
 The popup reads the current tab's address through the `activeTab` permission, which Chrome grants only when you click the icon.
@@ -99,7 +103,7 @@ The cloud route uses Firebase AI Logic Server Prompt Templates. The Firebase con
 | `tradeoff-wrapped-v1-0-0` | the dashboard's Wrapped summary | current default (`wrapped_template_id`) | `docs/prompt-template-wrapped-v1-0-0.md` |
 | `tradeoff-coach-v1-0-0` | the Coach's reason sentence | current default (`coach_template_id`) | `docs/prompt-template-coach-v1-0-0.md` |
 
-Remote Config has neither parameter yet, so the code defaults in `src/lib/remoteConfig.js` apply. Set `engine_template_id` to `tradeoff-reality-check-v1-0-0` to roll back without a release.
+Until a parameter is published in Remote Config, its code default in `src/lib/remoteConfig.js` applies. The Engine Lab's **Remote Config** row lists every parameter with its value and its source ("Remote Config" or "default"). Set `engine_template_id` to `tradeoff-reality-check-v1-0-0` to roll back without a release.
 
 **Where the engine runs, and its logs**
 
@@ -148,13 +152,15 @@ When you're signed in, each choice in the overlay is saved to Firestore as `user
 
 The buttons never wait for the save. The offscreen document retries once and logs a failure. When you're signed out, nothing is saved.
 
-The dashboard's **Total Money Saved** is the live sum of your `saved` decisions, and **Recent decisions** lists the last 10, each marked:
+The dashboard keeps one live listener on your decisions (the newest 500). **Total Money Saved** is the sum of the `saved` ones among them, and **Recent decisions** lists the last 10, each marked:
 - **Saved**.
 - **Bought**: confirmed by an order confirmation page, or an old `bought` record.
 - **Continued to checkout**: "Ignore & Buy", waiting up to 24 hours for an order confirmation.
 - **Didn't buy**, with a **Changed your mind** pill: "Ignore & Buy", but no order confirmation within 24 hours.
 
 "Didn't buy" is counted separately (a **Didn't buy** tile and a line under the total), never in Total Money Saved.
+
+**Dashboard errors and loading:** each data source (decisions, settings, goals) has its own error line, so one recovering never hides another's. Errors are shown as plain sentences (`src/lib/friendlyErrors.js`); the raw error is logged only with `npm run dev`. Ask TradeOff, the Engine Lab and the AI engine (`firebase/ai`) load on demand, after the first paint.
 
 **Impulse score and Boss Mechanics**
 
@@ -166,7 +172,7 @@ The overlay shows an impulse score from 0 to 100, its level (low, medium or high
 - **Tuning:** Remote Config parameters `boss_medium_threshold` (40), `boss_high_threshold` (70), `boss_medium_cooldown_seconds` (10) and `boss_high_cooldown_seconds` (30). The defaults in brackets apply until you add them in the Firebase console, and invalid values fall back to them. `boss_max_cooldown_seconds` (60) caps the total wait once Coach rules add to it.
 - **Signal breakdown (development only):** with the unpacked extension, the store page's console shows a collapsed group, `[TradeOff overlay] impulse score … signal breakdown`, with every line of the formula. The service worker's console logs the same. Store installs don't include it.
 
-**Tests:** `npm test` runs the unit tests (Node's built-in test runner): the score formula, the visit signals, arrival detection, decision routes, the popup's messages, engine status copy, total detection, Amazon page types, enabled sites, the Shopify and generic adapters, checkout-button matching on real markup (Allbirds' cart drawer, in `extension/src/fixtures/`, loaded with jsdom), reading a sample Shopify checkout page and the last-chance rules, the check on Gemini Nano's picked total, the safety rules, and the product-page layer (I2): the goal bar's numbers and placement, Add to cart and Buy now detection, product grid cards (an Allbirds-like grid with sale and full prices), Shopify's product JSON, the urgency patterns on the real demo pages, how Gemini Nano's answer is read, and the message checks.
+**Tests:** `npm test` runs the unit tests (Node's built-in test runner; `.jsx` components are compiled with Vite's transform and rendered in jsdom). They include the toolbar popup rendered against the real background listener (`extension/popup/popup.dom.test.js`: the pause switch, Open dashboard, unsupported pages), the content script's hold-and-release of the checkout click on the real demo checkout page (`extension/src/content.dom.test.js`: held until a choice, released after Ignore & Buy, held again after Save, ignored when paused or without a total, and no totals or URLs in production logs), and the score formula, the visit signals, arrival detection, decision routes, the popup's messages, engine status copy, total detection, Amazon page types, enabled sites, the Shopify and generic adapters, checkout-button matching on real markup (Allbirds' cart drawer, in `extension/src/fixtures/`, loaded with jsdom), reading a sample Shopify checkout page and the last-chance rules, the check on Gemini Nano's picked total, the safety rules, and the product-page layer (I2): the goal bar's numbers and placement, Add to cart and Buy now detection, product grid cards (an Allbirds-like grid with sale and full prices), Shopify's product JSON, the urgency patterns on the real demo pages, how Gemini Nano's answer is read, and the message checks.
 
 **Checking Amazon**
 
@@ -225,7 +231,7 @@ Besides the built-in stores (the demo store and Amazon), TradeOff runs on any ht
   - **What the card shows:** the On-device, Cloud or "Written from your stats" badge, and what left this device.
   - **Caching:** the summary is cached for the browser session, so the cloud isn't asked again on every visit.
   - **Before there's data:** with no decisions in the period the card shows an empty state. With fewer than 3, it shows the stats without a written summary.
-  - **History:** the dashboard reads the newest 500 decisions for Wrapped and the streak.
+  - **History:** the dashboard's one decision listener (the newest 500) feeds Wrapped, the streak, the totals, Recent decisions and the agent.
 
 **Ask TradeOff: the agent (I5)**
 
@@ -268,7 +274,8 @@ Besides the built-in stores (the demo store and Amazon), TradeOff runs on any ht
   - A goal answer ends with one card whenever it would help: that monthly amount, or else the Coach's top rule.
 - **Goal questions:** Read-only tools never ask permission; an answer that offers to "look into it" is replaced by the facts. With several goals and none named, TradeOff asks which one and offers them as choices, before any model runs. Each answer has at most one action card.
 - **On-device reliability:**
-  - **Nano first:** Gemini Nano warms up when Ask TradeOff comes into view, and the agent goes first. While it answers, the Wrapped summary and the Coach reasons wait. The agent itself waits up to 25 s for an on-device prompt already running.
+  - **One Nano queue** (`src/lib/nanoQueue.js`): one on-device prompt at a time, in this order: your question, then the daily check-in, then the Wrapped summary, then the Coach reasons. A running prompt is never cut off, but whatever waits with a higher priority goes next. Your question waits up to 25 s; Wrapped and the Coach wait up to 60 s, then use the cloud. Gemini Nano warms up when Ask TradeOff comes into view.
+  - **The daily check-in starts last:** only after the Wrapped summary and the Coach reasons have settled, and not at all if you've already asked something.
   - **More time for the first step:** it reads the whole prompt, maybe on a cold model, so it gets 40 s.
   - **No repeated calls:** the same tool with the same arguments twice reuses the result and asks for the answer.
   - **A flat step format:** the tool's arguments are plain fields; there's no JSON inside a string.
@@ -279,10 +286,11 @@ Besides the built-in stores (the demo store and Amazon), TradeOff runs on any ht
 - **Daily check-in:** opening the dashboard posts one short note, once a day, when there's enough history: a win, a pattern, and one suggested action card. If the agent proposes nothing, the Coach's top suggestion is used.
 - **Weekly reminder:** `propose_checkin` (applied from its card) saves `users/{uid}.checkin`.
   - **The notification:** the extension sets a weekly `chrome.alarms` alarm for it, and a Chrome notification opens the dashboard's agent (`#ask`).
-  - **Off unless applied:** it can be switched off or removed in Your rules. The extension asks for the setting again at browser start, because alarms may not survive a restart.
+  - **Off unless applied:** it can be switched off or removed in Your rules.
+  - **Scheduling:** a one-shot alarm, worked out again in local time each time it fires, so a daylight saving change never moves it. The extension asks for the setting again at browser start and after an install or update, because alarms may not survive either.
 - **Suggested actions:** while the chat is empty, the Coach's suggestion cards appear as the agent's "Suggested actions".
 - **Your rules:** now its own section on the dashboard. It includes the weekly check-in.
-- **Firestore rules:** `users/{uid}` now checks `monthlySavings` (a number above 0), `agentCloudStores` (true or false) and `checkin` (`{ day, time, enabled }`).
+- **Firestore rules:** `users/{uid}` accepts only the fields the code writes (`tone`, `rules`, `monthlySavings`, `agentCloudStores`, `checkin`, and `updatedAt` as the write's server time), and checks `monthlySavings` (a number above 0), `agentCloudStores` (true or false) and `checkin` (`{ day, time, enabled }`). A goal's `createdAt` and `updatedAt` must be server timestamps: both the write's time when it's created; on an update, `createdAt` stays the same.
 
 **TradeOff Coach, your rules and the devil's advocate line (I4b)**
 
@@ -351,8 +359,9 @@ Everything here is computed on this device. Nothing is written to Firestore, and
 - TradeOff never clicks, submits or posts anything for the shopper. The only requests it makes to a store are `GET /cart.js` and, on Shopify product pages and grid cards without a readable price, `GET /products/<handle>.js`. Its only navigation is back to the cart after **Save** on Shopify's checkout page.
 - A checkout click is held only after the overlay has really opened. With no total, on any error, on a payment page or when the site is paused, the click goes through untouched.
 - On Shopify's checkout page, no click, key or form event is intercepted or read: every listener returns there before looking at the event. Only the order summary's text is read, never the payment form.
-- The longest a checkout is held is the Boss Mechanics cooldown (at most 30 s by default). Save for 24 hours is always available at once. If the overlay doesn't load within 8 seconds, it's removed and checkout continues.
-- The overlay page can be framed on any https site, which it needs in order to open on enabled stores. So the background serves goals, runs and decisions only to an overlay whose tab is on a built-in store or a site you enabled.
+- The longest a checkout is held is the Boss Mechanics cooldown: 30 s from the score alone, and at most 60 s with Coach rules (`boss_max_cooldown_seconds`). Save for 24 hours is always available at once. If the overlay doesn't load within 8 seconds, it's removed and checkout continues.
+- The overlay page can be framed on any https site, which it needs in order to open on enabled stores. It's served only from a per-session address (`use_dynamic_url`), so a page can't load it or probe for TradeOff by the extension's fixed ID. The background serves goals, runs and decisions only to an overlay whose tab is on a built-in store or a site you enabled.
+- **What's saved, what stays:** the overlay (signed in) and the dashboard's Recent decisions say it plainly: your choice is saved to your account with the item, store, amount and goal, plus the optional tag and the impulse level (low, medium or high). The impulse score and the browsing signals behind it never leave the device. When the cloud writes the reality check, **Show** lists every value it got, the goal's name included.
 
 **What to check on a real Shopify store**
 1. The total in the overlay matches the cart, also right after you change a quantity in the drawer.

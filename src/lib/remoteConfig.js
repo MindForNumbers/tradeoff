@@ -95,3 +95,20 @@ export function getBossConfig() {
     })
   );
 }
+
+/** Display order and labels for configSources(). */
+export const CONFIG_KEYS = Object.keys(DEFAULTS);
+
+/**
+ * Every parameter's current value and where it came from, for the Engine Lab:
+ * [{ key, value, source: 'Remote Config' | 'default' }]. 'default' covers both the in-app
+ * default (nothing published for that key) and the SDK's static value. Always resolves.
+ */
+export function configSources() {
+  return loadRemoteConfig().then((rc) =>
+    CONFIG_KEYS.map((key) => {
+      const v = getValue(rc, key);
+      return { key, value: v.asString(), source: v.getSource() === 'remote' ? 'Remote Config' : 'default' };
+    })
+  );
+}

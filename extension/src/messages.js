@@ -95,6 +95,9 @@ export const MSG_SIGNAL = 'tradeoff:signal';
 export const MSG_IMPULSE = 'tradeoff:impulse';
 export const MSG_BOSS_CONFIG = 'tradeoff:boss-config';
 export const MSG_STATUS = 'tradeoff:status';
+// background -> offscreen: only the engine part and whether someone is signed in (no Firestore
+// reads), used while the popup's account part is cached (5 minutes, chrome.storage.session).
+export const MSG_ENGINE_STATUS = 'tradeoff:engine-status';
 export const MSG_SET_TONE = 'tradeoff:set-tone';
 export const MSG_PAUSE_SITE = 'tradeoff:pause-site';
 export const MSG_DISABLE_SITE = 'tradeoff:disable-site';
@@ -252,11 +255,6 @@ export function checkRunPayload(payload) {
       arrivedVia: ctx.arrivedVia,
     },
   });
-}
-
-/** Validates a tradeoff:credential message. Returns { idToken } or null. */
-export function parseCredential(message) {
-  return unwrap(checkCredential(message));
 }
 
 export function checkCredential(message) {
@@ -500,11 +498,7 @@ export const NANO_STATES = ['ready', 'warming-up', 'unavailable'];
 export const NANO_DETAILS = ['ready', 'warming-up', 'downloading', 'not-downloaded', 'unavailable', 'unsupported', 'disabled'];
 export const CLOUD_STATES = ['available', 'offline'];
 
-/** True if `message` is { type } and nothing else (tradeoff:status takes no fields). */
-export function isBareRequest(message, type) {
-  return checkBareRequest(message, type).ok;
-}
-
+/** Checks that `message` is { type } and nothing else (e.g. tradeoff:status takes no fields). */
 export function checkBareRequest(message, type) {
   if (!isObject(message)) return fail('message', needObject(message));
   if (message.type !== type) return fail('type', `expected ${type}`);
@@ -523,11 +517,7 @@ export function checkToneRequest(message) {
   return bad ? fail('tone', bad) : pass({ tone: message.tone });
 }
 
-/** Validates a tradeoff:pause-site message. Returns { paused } or null. */
-export function parsePauseRequest(message) {
-  return unwrap(checkPauseRequest(message));
-}
-
+/** Validates a tradeoff:pause-site message: { paused }. */
 export function checkPauseRequest(message) {
   if (!isObject(message)) return fail('message', needObject(message));
   const bad = needBoolean(message.paused);

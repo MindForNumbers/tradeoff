@@ -1,17 +1,21 @@
-import { useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { signInWithPopup, signOut } from 'firebase/auth';
 import { auth, googleProvider } from '../lib/firebase';
 import { useAuth } from '../hooks/useAuth';
 import { GOAL_TYPES, createGoal, deleteGoal, subscribeToGoals } from '../lib/goals';
-import { decisionStatus, summarizeDidntBuy } from '../lib/decisionStatus';
-import { subscribeToContinued, subscribeToDecisionHistory, subscribeToRecentDecisions, subscribeToSavedTotal } from '../lib/intercepts';
+import { decisionStatus, deriveDecisionViews, summarizeDidntBuy } from '../lib/decisionStatus';
+import { friendlyAuthError, friendlyFirestoreError, logRawError } from '../lib/friendlyErrors';
+import { subscribeToDecisions } from '../lib/intercepts';
 import { computeStreak } from '../lib/wrappedStats';
 import { DEFAULT_MONTHLY_SAVINGS } from '../lib/opportunityMath';
+import { PRIVACY_COPY } from '../lib/privacyCopy';
 import { saveMonthlySavings, subscribeToSettings } from '../lib/userSettings';
-import EngineLab from './EngineLab';
 import WrappedCard, { StreakChip } from './WrappedCard';
-import AgentPanel from './AgentPanel';
 import { YourRules } from './CoachCard';
+
+// Loaded on demand (with firebase/ai): the first paint doesn't wait for them.
+const AgentPanel = lazy(() => import('./AgentPanel'));
+const EngineLab = lazy(() => import('./EngineLab'));
 
 /* ---------- helpers ---------- */
 
@@ -30,36 +34,6 @@ function toMoney(raw) {
   if (cleaned === '') return NaN;
   const n = Number(cleaned);
   return Number.isFinite(n) ? Math.round(n * 100) / 100 : NaN;
-}
-
-function friendlyAuthError(err) {
-  switch (err?.code) {
-    case 'auth/popup-blocked':
-      return 'Your browser blocked the sign-in popup. Allow popups for this site and try again.';
-    case 'auth/unauthorized-domain':
-      return 'This domain is not authorized. Add it under Firebase Auth → Settings → Authorized domains.';
-    case 'auth/network-request-failed':
-      return 'Network error. Check your connection and try again.';
-    case 'auth/operation-not-allowed':
-      return 'Google sign-in is not enabled. Turn it on under Firebase Auth → Sign-in method.';
-    case 'auth/firebase-app-check-token-is-invalid':
-      return 'App Check rejected this request. Register your debug token in the Firebase console.';
-    default:
-      return err?.message || 'Sign-in failed. Please try again.';
-  }
-}
-
-function friendlyFirestoreError(err) {
-  switch (err?.code) {
-    case 'permission-denied':
-      return 'Permission denied. Check your Firestore rules and that your App Check debug token is registered.';
-    case 'unavailable':
-      return "Can't reach Firestore right now. Check your connection.";
-    case 'failed-precondition':
-      return 'Firestore is not ready. Make sure a database exists for this project.';
-    default:
-      return err?.message || 'Something went wrong.';
-  }
 }
 
 /* ---------- root ---------- */
@@ -148,7 +122,10 @@ function SignInScreen() {
       await signInWithPopup(auth, googleProvider);
     } catch (err) {
       const silent = ['auth/popup-closed-by-user', 'auth/cancelled-popup-request'];
-      if (!silent.includes(err?.code)) setError(friendlyAuthError(err));
+      if (!silent.includes(err?.code)) {
+        logRawError('sign-in', err);
+        setError(friendlyAuthError(err));
+      }
     } finally {
       setPending(false);
     }
@@ -208,81 +185,63 @@ function SignInScreen() {
 function DashboardView({ user }) {
   const [goals, setGoals] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+  // One error per source, so one listener recovering never hides another's error.
+  const [errors, setErrors] = useState({});
+  const setSourceError = useCallback((source, err) => {
+    if (err) logRawError(source, err);
+    setErrors((e) => {
+      const message = err ? friendlyFirestoreError(err) : null;
+      if ((e[source] ?? null) === message) return e;
+      const next = { ...e };
+      if (message) next[source] = message;
+      else delete next[source];
+      return next;
+    });
+  }, []);
   const [settings, setSettings] = useState({ loading: true, monthlySavings: null, rules: [], agentCloudStores: false, checkin: null });
-  const [savings, setSavings] = useState({ loading: true, total: 0, count: 0 });
-  const [recent, setRecent] = useState({ loading: true, items: [] });
-  const [continued, setContinued] = useState({ loading: true, items: [] });
   const [history, setHistory] = useState({ loading: true, items: null });
   const now = useNow();
   // Calm-day streak (no confirmed purchase at a high impulse level), for the header chip.
   const streak = useMemo(() => (history.items ? computeStreak(history.items, new Date(now)) : null), [history.items, now]);
+  // Total Money Saved, the "Ignore & Buy" decisions and Recent decisions, all from the one listener.
+  const views = useMemo(() => deriveDecisionViews(history.items ?? []), [history.items]);
+  const savings = { loading: history.loading, ...views.saved };
+  const recent = { loading: history.loading, items: views.recent };
   // "Didn't buy": continued to checkout, but no order confirmation within 24 hours.
   // Shown on its own; not part of Total Money Saved.
-  const didntBuy = useMemo(() => ({ loading: continued.loading, ...summarizeDidntBuy(continued.items, now) }), [continued, now]);
+  const didntBuy = useMemo(() => ({ loading: history.loading, ...summarizeDidntBuy(views.continued, now) }), [history.loading, views, now]);
 
-  // Decisions saved by the Chrome extension (users/{uid}/intercepts), live.
+  // Decisions saved by the Chrome extension (users/{uid}/intercepts), live: the newest 500.
   useEffect(
     () =>
-      subscribeToSavedTotal(
+      subscribeToDecisions(
         user.uid,
-        (data) => setSavings({ loading: false, ...data }),
+        (items) => {
+          setHistory({ loading: false, items });
+          setSourceError('decisions', null);
+        },
         (err) => {
-          setError(friendlyFirestoreError(err));
-          setSavings((s) => ({ ...s, loading: false }));
-        }
-      ),
-    [user.uid]
-  );
-  useEffect(
-    () =>
-      subscribeToContinued(
-        user.uid,
-        (items) => setContinued({ loading: false, items }),
-        (err) => {
-          setError(friendlyFirestoreError(err));
-          setContinued((c) => ({ ...c, loading: false }));
-        }
-      ),
-    [user.uid]
-  );
-  // The decision history behind Wrapped and the streak (newest 500).
-  useEffect(
-    () =>
-      subscribeToDecisionHistory(
-        user.uid,
-        (items) => setHistory({ loading: false, items }),
-        (err) => {
-          setError(friendlyFirestoreError(err));
+          setSourceError('decisions', err);
           setHistory({ loading: false, items: [] });
         }
       ),
-    [user.uid]
-  );
-  useEffect(
-    () =>
-      subscribeToRecentDecisions(
-        user.uid,
-        (items) => setRecent({ loading: false, items }),
-        (err) => {
-          setError(friendlyFirestoreError(err));
-          setRecent((r) => ({ ...r, loading: false }));
-        }
-      ),
-    [user.uid]
+    [user.uid, setSourceError]
   );
 
   useEffect(
     () =>
       subscribeToSettings(
         user.uid,
-        (data) => setSettings({ loading: false, ...data }),
+        (data) => {
+          setSettings({ loading: false, ...data });
+          setSourceError('settings', null);
+        },
         (err) => {
-          setError(friendlyFirestoreError(err));
+          setSourceError('settings', err);
           setSettings((s) => ({ ...s, loading: false }));
         }
       ),
-    [user.uid]
+    [user.uid, setSourceError]
   );
 
   useEffect(() => {
@@ -290,16 +249,16 @@ function DashboardView({ user }) {
       user.uid,
       (data) => {
         setGoals(data);
-        setError('');
+        setSourceError('goals', null);
         setLoading(false);
       },
       (err) => {
-        setError(friendlyFirestoreError(err));
+        setSourceError('goals', err);
         setLoading(false);
       }
     );
     return unsubscribe;
-  }, [user.uid]);
+  }, [user.uid, setSourceError]);
 
   const stats = useMemo(() => {
     const saved = goals.reduce((sum, g) => sum + (Number(g.goalCurrent) || 0), 0);
@@ -327,9 +286,11 @@ function DashboardView({ user }) {
           <StreakChip streak={streak} className="mt-3 sm:hidden" />
         </section>
 
-        {error && (
-          <div role="alert" className="mb-6 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-300">
-            {error}
+        {Object.keys(errors).length > 0 && (
+          <div role="alert" className="mb-6 space-y-1 rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-300">
+            {[...new Set(Object.values(errors))].map((message) => (
+              <p key={message}>{message}</p>
+            ))}
           </div>
         )}
 
@@ -340,7 +301,9 @@ function DashboardView({ user }) {
         </div>
 
         <div className="mt-6">
-          <AgentPanel uid={user.uid} history={history} goals={goals} settings={settings} now={now} />
+          <Suspense fallback={<SectionLoading label="Loading Ask TradeOff…" />}>
+            <AgentPanel uid={user.uid} history={history} goals={goals} settings={settings} now={now} />
+          </Suspense>
         </div>
 
         <div className="mt-6">
@@ -353,7 +316,7 @@ function DashboardView({ user }) {
             <MonthlySavingsCard key={settings.loading ? 'loading' : 'loaded'} uid={user.uid} settings={settings} />
           </div>
           <div className="lg:col-span-3">
-            <GoalList uid={user.uid} goals={goals} loading={loading} onError={setError} />
+            <GoalList uid={user.uid} goals={goals} loading={loading} onError={(err) => setSourceError('goal-delete', err)} />
           </div>
         </div>
 
@@ -362,10 +325,21 @@ function DashboardView({ user }) {
         </div>
 
         <div className="mt-6">
-          <EngineLab goals={goals} loading={loading} savedMonthlySavings={settings.monthlySavings} />
+          <Suspense fallback={<SectionLoading label="Loading the Engine Lab…" />}>
+            <EngineLab goals={goals} loading={loading} savedMonthlySavings={settings.monthlySavings} />
+          </Suspense>
         </div>
       </main>
     </Backdrop>
+  );
+}
+
+function SectionLoading({ label }) {
+  return (
+    <div role="status" className="flex h-40 items-center justify-center gap-2 rounded-3xl border border-white/10 bg-zinc-900/60 text-sm text-zinc-500">
+      <Spinner className="h-4 w-4" />
+      {label}
+    </div>
   );
 }
 
@@ -540,6 +514,9 @@ function RecentDecisions({ recent, now }) {
         <h2 id="recent-decisions" className="text-lg font-semibold text-white">Recent decisions</h2>
         <p className="text-xs text-zinc-500">From the TradeOff extension</p>
       </div>
+      <p className="mt-2 text-xs leading-relaxed text-zinc-500">
+        {PRIVACY_COPY.saved} {PRIVACY_COPY.neverLeaves}
+      </p>
 
       {recent.loading ? (
         <ul className="mt-5 space-y-2" aria-hidden="true">
@@ -659,6 +636,7 @@ function GoalForm({ uid }) {
       setForm({ ...EMPTY_FORM, goalType: form.goalType });
       setStatus({ state: 'success', message: `"${goalName}" added to your goals.` });
     } catch (err) {
+      logRawError('create goal', err);
       fail(friendlyFirestoreError(err));
     }
   }
@@ -758,6 +736,7 @@ function MonthlySavingsCard({ uid, settings }) {
       await saveMonthlySavings(uid, amount);
       setStatus({ state: 'success', message: 'Saved. The extension uses it from your next checkout.' });
     } catch (err) {
+      logRawError('save monthly savings', err);
       setStatus({ state: 'error', message: friendlyFirestoreError(err) });
     }
   }
@@ -821,10 +800,11 @@ function GoalList({ uid, goals, loading, onError }) {
   async function handleDelete(goal) {
     if (!window.confirm(`Delete "${goal.goalName}"? This can't be undone.`)) return;
     setDeletingId(goal.id);
+    onError(null);
     try {
       await deleteGoal(uid, goal.id);
     } catch (err) {
-      onError(friendlyFirestoreError(err));
+      onError(err);
     } finally {
       setDeletingId(null);
     }

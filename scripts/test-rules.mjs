@@ -121,6 +121,24 @@ const cases = [
   tc('a goal from an agent card', 'ALLOW', { coll: 'goals', data: { goalName: 'Lisbon', goalType: 'trip', goalTarget: 1500, goalCurrent: 0, createdAt: NOW, updatedAt: NOW } }),
   tc('goal create still validated', 'ALLOW', { coll: 'goals', data: { goalName: 'Trip', goalType: 'trip', goalTarget: 3000, goalCurrent: 0, createdAt: NOW, updatedAt: NOW } }),
   tc('bad goal still denied', 'DENY', { coll: 'goals', data: { goalName: '', goalType: 'trip', goalTarget: 3000, goalCurrent: 0 } }),
+  // Review fixes: only the fields the code writes on users/{uid}; goal timestamps are server times
+  tc('user doc: every field the code writes', 'ALLOW', { doc: true, method: 'update', before: {}, data: {
+    tone: 'gentle', monthlySavings: 600, agentCloudStores: false, checkin: { day: 'monday', time: '08:00', enabled: true }, rules: [], updatedAt: NOW,
+  } }),
+  tc('user doc: created with updatedAt (server time)', 'ALLOW', { doc: true, method: 'create', data: { monthlySavings: 500, updatedAt: NOW } }),
+  tc('user doc: an unknown field', 'DENY', { doc: true, method: 'update', before: {}, data: { tone: 'direct', isAdmin: true } }),
+  tc('user doc: a large blob field', 'DENY', { doc: true, method: 'update', before: {}, data: { notes: 'x'.repeat(5000) } }),
+  tc('user doc: updatedAt not server time', 'DENY', { doc: true, method: 'update', before: {}, data: { tone: 'direct', updatedAt: at(-H) } }),
+  tc('user doc: updatedAt not a timestamp', 'DENY', { doc: true, method: 'update', before: {}, data: { tone: 'direct', updatedAt: 'yesterday' } }),
+  tc('goal: createdAt not server time', 'DENY', { coll: 'goals', data: { goalName: 'Trip', goalType: 'trip', goalTarget: 3000, goalCurrent: 0, createdAt: at(-24 * H), updatedAt: NOW } }),
+  tc('goal: timestamps as text', 'DENY', { coll: 'goals', data: { goalName: 'Trip', goalType: 'trip', goalTarget: 3000, goalCurrent: 0, createdAt: 'now', updatedAt: 'now' } }),
+  tc('goal: missing timestamps', 'DENY', { coll: 'goals', data: { goalName: 'Trip', goalType: 'trip', goalTarget: 3000, goalCurrent: 0 } }),
+  tc('goal: update keeps createdAt, new updatedAt', 'ALLOW', { coll: 'goals', method: 'update',
+    before: { goalName: 'Trip', goalType: 'trip', goalTarget: 3000, goalCurrent: 0, createdAt: at(-24 * H), updatedAt: at(-24 * H) },
+    data: { goalName: 'Trip', goalType: 'trip', goalTarget: 3000, goalCurrent: 100, createdAt: at(-24 * H), updatedAt: NOW } }),
+  tc('goal: update that moves createdAt', 'DENY', { coll: 'goals', method: 'update',
+    before: { goalName: 'Trip', goalType: 'trip', goalTarget: 3000, goalCurrent: 0, createdAt: at(-24 * H), updatedAt: at(-24 * H) },
+    data: { goalName: 'Trip', goalType: 'trip', goalTarget: 3000, goalCurrent: 100, createdAt: NOW, updatedAt: NOW } }),
 ];
 
 const res = await fetch(`https://firebaserules.googleapis.com/v1/projects/${PROJECT}:test`, {

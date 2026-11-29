@@ -4,6 +4,7 @@ import { applyProposal } from '../lib/agentApply';
 import { describeProposal } from '../lib/agentTools';
 import { coachSuggestions } from '../lib/coach';
 import { createGoal } from '../lib/goals';
+import { nanoQueue } from '../lib/nanoQueue';
 import { preloadOnDevice, runAgent } from '../lib/opportunityCostEngine';
 import { saveAgentCloudStores, saveCheckin, saveMonthlySavings, saveRules } from '../lib/userSettings';
 import { MIN_DECISIONS_FOR_SUMMARY } from '../lib/wrappedStats';
@@ -36,6 +37,7 @@ export default function AgentPanel({ uid, history, goals, settings, now }) {
   const inputRef = useRef(null);
   const sectionRef = useRef(null);
   const started = useRef(false);
+  const userAsked = useRef(false); // the user asked something before the check-in started: skip it
 
   const data = useMemo(
     () => ({
@@ -52,8 +54,11 @@ export default function AgentPanel({ uid, history, goals, settings, now }) {
   async function ask(question, { checkin = false } = {}) {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     setBusy(true);
-    if (!checkin) setMessages((m) => [...m, { id: `${id}-q`, role: 'user', text: question }]);
-    const result = await runAgent(question, data, { showStores: settings.agentCloudStores === true });
+    if (!checkin) {
+      userAsked.current = true;
+      setMessages((m) => [...m, { id: `${id}-q`, role: 'user', text: question }]);
+    }
+    const result = await runAgent(question, data, { showStores: settings.agentCloudStores === true, kind: checkin ? 'checkin' : 'question' });
     let proposals = result.proposals;
     if (checkin && proposals.length === 0) {
       // The check-in always ends with one action: the Coach's top suggestion, picked in code.
@@ -102,7 +107,11 @@ export default function AgentPanel({ uid, history, goals, settings, now }) {
     } catch {
       // see above
     }
-    Promise.resolve().then(() => ask(CHECKIN_QUESTION, { checkin: true }));
+    // After the Wrapped summary and the Coach reasons have settled (they start in the same render;
+    // the grace lets them register). A question asked meanwhile still goes first in the Nano queue.
+    nanoQueue.settled(['wrapped', 'coach'], { graceMs: 300, timeoutMs: 90_000 }).then(() => {
+      if (!userAsked.current) ask(CHECKIN_QUESTION, { checkin: true });
+    });
   }, [history.loading, history.items, settings.loading, uid, now]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function submit(e) {

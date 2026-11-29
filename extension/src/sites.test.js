@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
+import { STORES } from './stores.js';
 import { canEnableUrl, enabledOriginsFrom, isBuiltInUrl, originFromPattern, originPattern, scriptIdFor } from './sites.js';
 
 const manifest = JSON.parse(readFileSync(new URL('../manifest.json', import.meta.url), 'utf8'));
@@ -36,10 +37,37 @@ describe('enabled sites', () => {
     assert.deepEqual(manifest.optional_host_permissions, ['https://*/*']);
     assert.equal(manifest.host_permissions, undefined, 'no broad host permissions');
     assert.ok(manifest.permissions.includes('scripting'));
-    assert.deepEqual(manifest.content_scripts[0].matches, [
-      'http://localhost:5173/demo-store/*',
-      'https://opportunity-cost-fe9d6.web.app/demo-store/*',
-      'https://www.amazon.com/*',
-    ], 'built-in stores stay built in');
+    const matches = manifest.content_scripts[0].matches;
+    assert.deepEqual(matches.slice(0, 2), ['http://localhost:5173/demo-store/*', 'https://opportunity-cost-fe9d6.web.app/demo-store/*'], 'built-in stores stay built in');
+    assert.ok(!matches.includes('https://www.amazon.com/*'), 'not every Amazon page');
+  });
+
+  // A Chrome match pattern's path: * is any run of characters (the query isn't matched).
+  const matchesPattern = (pattern, href) => {
+    const u = new URL(href);
+    const [, scheme, host, path] = /^(\w+):\/\/([^/]+)(\/.*)$/.exec(pattern);
+    const re = new RegExp(`^${path.split('*').map((p) => p.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`);
+    return u.protocol === `${scheme}:` && u.host === host && re.test(u.pathname);
+  };
+  const runsOn = (href) => manifest.content_scripts[0].matches.some((p) => matchesPattern(p, href));
+
+  it('Amazon: the content script runs on product, cart, checkout and confirmation pages only', () => {
+    const amazon = STORES.find((s) => s.id === 'amazon');
+    for (const path of [
+      '/dp/B0TEST', '/Aurora-Earbuds/dp/B0TEST', '/gp/product/B0TEST', '/gp/aw/d/B0TEST',
+      '/gp/cart/view.html?ref_=nav_cart', '/cart', '/cart/smart-wagon?newItems=1', '/gp/aw/c',
+      '/gp/buy/spc/handlers/display.html', '/checkout/p/p-106-1234/spc',
+      '/gp/buy/thankyou/handlers/display.html?purchaseId=1', '/checkout/p/p-123/thankyou',
+    ]) {
+      const href = `https://www.amazon.com${path}`;
+      assert.ok(runsOn(href), `runs on ${path}`);
+      assert.notEqual(amazon.pageType(new URL(href)), 'unknown', `${path} is a page TradeOff handles`);
+    }
+    for (const path of ['/', '/s?k=earbuds', '/gp/help/customer', '/gp/video/storefront', '/ap/signin', '/your-orders'])
+      assert.ok(!runsOn(`https://www.amazon.com${path}`), `not on ${path}`);
+  });
+
+  it('the overlay can only be loaded through a per-session URL (use_dynamic_url), so pages can’t probe for TradeOff', () => {
+    assert.equal(manifest.web_accessible_resources[0].use_dynamic_url, true);
   });
 });
