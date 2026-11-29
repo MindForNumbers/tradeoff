@@ -1,0 +1,79 @@
+import FirebaseRemoteConfig
+import Foundation
+import Observation
+
+/// The Director's dial, the same Remote Config parameters and defaults as the web app
+/// (src/lib/remoteConfig.js): the cloud template, the tone, the on-device switch and the
+/// Boss Mechanics cooldowns. Fetched once per launch; until then (or if it can't be reached),
+/// the defaults apply.
+@Observable
+final class RemoteSettings {
+    struct Engine: Equatable, Sendable {
+        var templateId = "tradeoff-reality-check-v1-1-0"
+        var tone: Tone = .direct
+        var onDeviceEnabled = true
+    }
+
+    private(set) var engine = Engine()
+    private(set) var boss = BossConfig.defaults
+    @ObservationIgnored private var loading: Task<Void, Never>?
+
+    static let defaults: [String: NSObject] = [
+        "engine_template_id": "tradeoff-reality-check-v1-1-0" as NSString,
+        "engine_tone": "direct" as NSString,
+        "engine_on_device_enabled": true as NSNumber,
+        "boss_medium_threshold": 40 as NSNumber,
+        "boss_high_threshold": 70 as NSNumber,
+        "boss_medium_cooldown_seconds": 10 as NSNumber,
+        "boss_high_cooldown_seconds": 30 as NSNumber,
+        "boss_max_cooldown_seconds": 60 as NSNumber,
+    ]
+
+    /// Fetches and activates once; later calls wait for the same fetch. Never throws.
+    func load() async {
+        if loading == nil {
+            loading = Task {
+                let rc = RemoteConfig.remoteConfig()
+                let settings = RemoteConfigSettings()
+                #if DEBUG
+                settings.minimumFetchInterval = 60
+                #else
+                settings.minimumFetchInterval = 3600
+                #endif
+                settings.fetchTimeout = 5
+                rc.configSettings = settings
+                rc.setDefaults(Self.defaults)
+                do {
+                    _ = try await rc.fetchAndActivate()
+                } catch {
+                    #if DEBUG
+                    print("[TradeOff] Remote Config: using the defaults (\(error.localizedDescription))")
+                    #endif
+                }
+                apply(rc)
+            }
+        }
+        await loading?.value
+    }
+
+    private func apply(_ rc: RemoteConfig) {
+        let template = (rc.configValue(forKey: "engine_template_id").stringValue).trimmingCharacters(in: .whitespaces)
+        let tone = rc.configValue(forKey: "engine_tone").stringValue.trimmingCharacters(in: .whitespaces).lowercased()
+        engine = Engine(
+            templateId: template.isEmpty ? Engine().templateId : template,
+            tone: Tone(rawValue: tone) ?? .direct,
+            onDeviceEnabled: rc.configValue(forKey: "engine_on_device_enabled").boolValue
+        )
+        func int(_ key: String) -> Int? {
+            let raw = rc.configValue(forKey: key).stringValue.trimmingCharacters(in: .whitespaces)
+            return raw.range(of: "^-?\\d+$", options: .regularExpression) != nil ? Int(raw) : nil
+        }
+        boss = BossConfig.parse(
+            medium: int("boss_medium_threshold"),
+            high: int("boss_high_threshold"),
+            mediumSeconds: int("boss_medium_cooldown_seconds"),
+            highSeconds: int("boss_high_cooldown_seconds"),
+            maxSeconds: int("boss_max_cooldown_seconds")
+        )
+    }
+}

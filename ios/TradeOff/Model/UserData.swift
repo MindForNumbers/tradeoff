@@ -3,14 +3,19 @@ import Foundation
 import Observation
 
 /// The signed-in user's data, live from Firestore, in the same structure as the web app:
-///   users/{uid}             monthlySavings, theme ('system' | 'light' | 'dark')
+///   users/{uid}             monthlySavings, theme ('system' | 'light' | 'dark'), tone, rules
 ///   users/{uid}/goals       goalName, goalType, goalTarget, goalCurrent, createdAt
 ///   users/{uid}/intercepts  the newest 500 checkout decisions (for the calm streak, as on the web)
-/// Read only, except the theme (the same field the dashboard and the extension popup set).
+/// Writes only the theme (the same field the dashboard and the extension popup set) and new
+/// checkout decisions (recordDecision, exactly like the extension).
 @Observable
 final class UserData {
     private(set) var monthlySavings: Double?
     private(set) var theme: ThemePreference?
+    /// The user's own tone (set in the extension popup), or nil for the Remote Config default.
+    private(set) var tone: Tone?
+    /// The Coach rules (users/{uid}.rules), validated like the extension's parseRules.
+    private(set) var rules: [CoachRule] = []
     private(set) var goals: [Goal] = []
     private(set) var goalsLoaded = false
     private(set) var decisions: [Decision] = []
@@ -36,11 +41,15 @@ final class UserData {
             let data = snap?.data() ?? [:]
             let monthly = Self.positiveNumber(data["monthlySavings"])
             let theme = (data["theme"] as? String).flatMap(ThemePreference.init(rawValue:))
+            let tone = (data["tone"] as? String).flatMap(Tone.init(rawValue:))
+            let rules = CoachRule.parseList(data["rules"])
             Task { @MainActor in
                 guard let self else { return }
                 if let message { self.errorMessage = message; return }
                 self.monthlySavings = monthly
                 self.theme = theme
+                self.tone = tone
+                self.rules = rules
             }
         })
 
@@ -73,6 +82,8 @@ final class UserData {
         uid = nil
         monthlySavings = nil
         theme = nil
+        tone = nil
+        rules = []
         goals = []
         goalsLoaded = false
         decisions = []
@@ -93,12 +104,74 @@ final class UserData {
         }
     }
 
+    enum WriteOutcome: Equatable {
+        /// Firestore has it.
+        case saved
+        /// No answer yet (offline): Firestore keeps it and sends it when the connection is back.
+        case queued
+        case signedOut
+        case failed(String)
+    }
+
+    /// Saves one decision to users/{uid}/intercepts/{new id}: the extension's fields
+    /// (DecisionRecord) with createdAt in server time and, for "Wait 24 hours", revisitAfter.
+    /// One document id for both attempts, so a retry never makes a second record. Rejected:
+    /// retried once after a second. No answer in 15 s: queued (as the extension's writeWithOneRetry).
+    func recordDecision(_ record: DecisionRecord, now: Date = Date()) async -> WriteOutcome {
+        guard let uid else { return .signedOut }
+        #if DEBUG
+        if uid == Self.demoUID { return .saved }
+        #endif
+        var data = record.fields
+        data["createdAt"] = FieldValue.serverTimestamp()
+        if let revisit = record.revisitAfter(now: now) { data["revisitAfter"] = Timestamp(date: revisit) }
+        let ref = Firestore.firestore().collection("users").document(uid).collection("intercepts").document()
+        for attempt in 1...2 {
+            switch await Self.write(ref, data, timeout: 15) {
+            case .none:
+                return .queued
+            case .some(nil):
+                return .saved
+            case .some(let error?):
+                #if DEBUG
+                print("[TradeOff] saving the decision failed (attempt \(attempt)):", error)
+                #endif
+                if attempt == 2 { return .failed(Self.friendly(error)) }
+                try? await Task.sleep(for: .seconds(1))
+            }
+        }
+        return .failed("Couldn’t save the decision.")
+    }
+
+    /// setData with a time limit: nil if Firestore hasn't answered in time (the write stays
+    /// queued), else the error or nil. Firestore calls back on the main queue.
+    private static func write(_ ref: DocumentReference, _ data: [String: Any], timeout: TimeInterval) async -> Error?? {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Error??, Never>) in
+            var finished = false
+            ref.setData(data) { error in
+                MainActor.assumeIsolated {
+                    guard !finished else { return }
+                    finished = true
+                    continuation.resume(returning: .some(error))
+                }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + timeout) {
+                guard !finished else { return }
+                finished = true
+                continuation.resume(returning: .none)
+            }
+        }
+    }
+
     #if DEBUG
+    static let demoUID = "demo"
+
     /// Made-up data for screenshots and previews (launch argument -TradeOffDemo). Never in release.
     static let demoData = demo()
 
     static func demo() -> UserData {
         let data = UserData()
+        data.uid = demoUID
         let day: TimeInterval = 86_400
         let now = Date()
         data.monthlySavings = 600
@@ -114,7 +187,13 @@ final class UserData {
             let ago = Double(i) * day
             let kind = i % 3 == 0 ? "continued" : "saved"
             let breaksStreak = i == 15 // a confirmed high-impulse purchase 15 days ago
-            decisions.append(Decision(decision: kind, confirmed: breaksStreak ? true : nil, impulseLevel: breaksStreak ? "high" : "low", createdAt: now.addingTimeInterval(-ago)))
+            let items = [("Aurora Wireless Earbuds", "Northwind Supply (demo)", 249.99), ("Linen overshirt", "everlane.com", 88), ("Trail runners", "allbirds.com", 135), ("Desk lamp", "amazon.com", 42.5)]
+            let (item, store, amount) = items[i % items.count]
+            decisions.append(Decision(
+                decision: kind, confirmed: breaksStreak ? true : nil, impulseLevel: breaksStreak ? "high" : "low",
+                createdAt: now.addingTimeInterval(-ago - 3600), id: "d\(i)", amount: amount, store: store, itemName: item,
+                goalName: i % 2 == 0 ? "Lisbon trip" : "Emergency fund", route: ["on-device", "cloud", "pending", "fallback"][i % 4]
+            ))
         }
         data.decisions = decisions
         data.decisionsLoaded = true
@@ -150,11 +229,18 @@ final class UserData {
         let data = doc.data(with: .estimate)
         let raw = data["decision"] as? String
         let level = data["impulseLevel"] as? String
+        let route = data["route"] as? String
         return Decision(
             decision: raw == "saved" || raw == "continued" ? raw! : "bought",
             confirmed: data["confirmed"] as? Bool,
             impulseLevel: ["low", "medium", "high"].contains(level ?? "") ? level : nil,
-            createdAt: (data["createdAt"] as? Timestamp)?.dateValue()
+            createdAt: (data["createdAt"] as? Timestamp)?.dateValue(),
+            id: doc.documentID,
+            amount: number(data["amount"]),
+            store: (data["store"] as? String) ?? "",
+            itemName: (data["itemName"] as? String) ?? "",
+            goalName: data["goalName"] as? String,
+            route: ["on-device", "cloud", "pending", "fallback"].contains(route ?? "") ? route! : "fallback"
         )
     }
 

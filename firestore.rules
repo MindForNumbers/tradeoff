@@ -38,7 +38,7 @@ service cloud.firestore {
                               'validated', 'daysDelayed', 'percentOfRemaining', 'createdAt'])
         && d.keys().hasOnly(['decision', 'amount', 'goalId', 'goalName', 'store', 'itemName', 'route',
                              'validated', 'daysDelayed', 'percentOfRemaining', 'createdAt', 'revisitAfter',
-                             'intent', 'impulseLevel'])
+                             'intent', 'impulseLevel', 'source'])
         && d.decision in ['saved', 'continued']
         && d.amount is number && d.amount > 0 && d.amount <= 1000000000
         // goalId and goalName are both set, or both null (no goal yet)
@@ -57,6 +57,8 @@ service cloud.firestore {
         && (!('intent' in d) || d.intent == null
             || d.intent in ['planned', 'upgrade', 'stress', 'boredom', 'fomo'])
         && (!('impulseLevel' in d) || d.impulseLevel == null || d.impulseLevel in ['low', 'medium', 'high'])
+        // Where the decision was made: absent for the Chrome extension, 'ios' for the iPhone app.
+        && (!('source' in d) || d.source in ['ios'])
         && d.createdAt == request.time
         // "Save for 24 hours": revisitAfter is about 24 h from now (an hour either way for clock skew).
         // "Ignore & Buy" ('continued') has no revisitAfter.
@@ -167,6 +169,8 @@ service cloud.firestore {
         && (d.percentOfRemaining == null || (d.percentOfRemaining is number && d.percentOfRemaining >= 0 && d.percentOfRemaining <= 1000000))
         && (!('intent' in d) || d.intent == null || d.intent in ['planned', 'upgrade', 'stress', 'boredom', 'fomo'])
         && (!('impulseLevel' in d) || d.impulseLevel == null || d.impulseLevel in ['low', 'medium', 'high'])
+        // Where the decision was made: absent for the Chrome extension, 'ios' for the iPhone app.
+        && (!('source' in d) || d.source in ['ios'])
         && pastTime(d.createdAt)
         && (!('revisitAfter' in d) || (d.decision == 'saved' && d.revisitAfter is timestamp))
         && (!('confirmed' in d) || (d.decision == 'continued' && d.confirmed is bool));

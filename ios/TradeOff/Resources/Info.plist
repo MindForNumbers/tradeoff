@@ -15,6 +15,15 @@
 				<string>com.googleusercontent.apps.662598723620-01qjiqeel535dg40krf8l3th4l5onn85</string>
 			</array>
 		</dict>
+		<!-- "Share to TradeOff" opens the Check tab with tradeoff://check?url=… (Shared/CheckLink.swift). -->
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>check-link</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>tradeoff</string>
+			</array>
+		</dict>
 	</array>
 </dict>
 </plist>

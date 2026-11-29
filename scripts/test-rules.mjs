@@ -61,6 +61,16 @@ const cases = [
   tc('create with an unknown impulse level', 'DENY', { data: { ...continued, impulseLevel: 'extreme' } }),
   tc('create with raw signals', 'DENY', { data: { ...continued, impulseLevel: 'high', impulseScore: 78 } }),
   tc('the intent can’t be changed later', 'DENY', { method: 'update', before: earlier, data: { ...earlier, intent: 'stress' } }),
+  // M2: the iPhone app writes the same record with source 'ios' (ios/TradeOff/Model/DecisionRecord.swift)
+  tc('iOS: Wait 24 hours, decided before the AI answered', 'ALLOW', { data: { ...saved, route: 'pending', validated: false, intent: null, impulseLevel: 'medium', source: 'ios' } }),
+  tc('iOS: Buy anyway, verified on-device answer', 'ALLOW', { data: { ...continued, route: 'on-device', validated: true, intent: null, impulseLevel: 'low', source: 'ios' } }),
+  tc('iOS: no goal to compare with', 'ALLOW', { data: { ...continued, goalId: null, goalName: null, daysDelayed: null, percentOfRemaining: null, route: 'pending', validated: false, intent: null, impulseLevel: null, source: 'ios' } }),
+  tc('iOS: both routes failed (fallback)', 'ALLOW', { data: { ...saved, route: 'fallback', validated: false, intent: null, impulseLevel: 'high', source: 'ios' } }),
+  tc('iOS: fallback can’t claim validated', 'DENY', { data: { ...saved, route: 'fallback', validated: true, source: 'ios' } }),
+  tc('an unknown source', 'DENY', { data: { ...continued, source: 'android' } }),
+  tc('a source that is not text', 'DENY', { data: { ...continued, source: true } }),
+  tc('the source can’t be added later', 'DENY', { method: 'update', before: earlier, data: { ...earlier, confirmed: true, confirmedAt: NOW, source: 'ios' } }),
+  tc('an iOS decision is confirmed like any other', 'ALLOW', { method: 'update', before: { ...earlier, source: 'ios' }, data: { ...earlier, source: 'ios', confirmed: true, confirmedAt: NOW } }),
   // the one update: confirmed + confirmedAt, once
   tc('confirm a continued decision (true)', 'ALLOW', { method: 'update', before: earlier, data: { ...earlier, confirmed: true, confirmedAt: NOW } }),
   tc('confirm a continued decision (false)', 'ALLOW', { method: 'update', before: earlier, data: { ...earlier, confirmed: false, confirmedAt: NOW } }),

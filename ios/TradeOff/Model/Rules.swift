@@ -72,14 +72,21 @@ nonisolated func goalRunway(goals: [Goal], monthlySavings: Double?) -> String {
     return "\(yourGoal(nearest.goal.name)) is \(formatDuration(days: nearest.days)) away at \(Money.short(monthly)) a month\(suffix)."
 }
 
-/// A checkout decision, as much of it as the streak needs (users/{uid}/intercepts).
-nonisolated struct Decision: Equatable, Sendable {
+/// A checkout decision (users/{uid}/intercepts): what the streak and the Activity list need.
+nonisolated struct Decision: Equatable, Sendable, Identifiable {
     /// 'saved', 'continued', or 'bought' (records from before R2)
     var decision: String
     var confirmed: Bool?
     /// 'low', 'medium', 'high', or nil
     var impulseLevel: String?
     var createdAt: Date?
+    var id: String = UUID().uuidString
+    var amount: Double = 0
+    var store: String = ""
+    var itemName: String = ""
+    var goalName: String?
+    /// 'on-device' | 'cloud' | 'pending' | 'fallback' (anything unknown reads as 'fallback', as on the web)
+    var route: String = "fallback"
 }
 
 nonisolated enum DecisionStatus: Equatable, Sendable {

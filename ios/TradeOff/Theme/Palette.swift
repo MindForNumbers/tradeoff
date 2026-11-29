@@ -42,6 +42,17 @@ enum Palette {
     static let buttonText = dynamic(light: 0xFFFFFF, dark: 0x18181B)
     static let danger = dynamic(light: 0x9F1239, dark: 0xFDA4AF)
 
+    // Status pills and route badges, as the dashboard's (src/lib/format.js; light values from
+    // src/theme.css): Waiting emerald, Bought amber, Went ahead sky, Changed your mind teal, Cloud indigo.
+    static let amberText = dynamic(light: 0x92400E, dark: 0xFCD34D)
+    static let amberSoft = dynamic(light: 0xD97706, lightAlpha: 0.15, dark: 0xF59E0B, darkAlpha: 0.15)
+    static let skyText = dynamic(light: 0x075985, dark: 0x7DD3FC)
+    static let skySoft = dynamic(light: 0x0284C7, lightAlpha: 0.10, dark: 0x0EA5E9, darkAlpha: 0.10)
+    static let tealText = dynamic(light: 0x115E59, dark: 0x99F6E4)
+    static let tealSoft = dynamic(light: 0x0D9488, lightAlpha: 0.15, dark: 0x14B8A6, darkAlpha: 0.15)
+    static let indigoText = dynamic(light: 0x3730A3, dark: 0xA5B4FC)
+    static let indigoSoft = dynamic(light: 0x4F46E5, lightAlpha: 0.12, dark: 0x6366F1, darkAlpha: 0.15)
+
     private static func dynamic(light: UInt32, lightAlpha: Double = 1, dark: UInt32, darkAlpha: Double = 1) -> Color {
         Color(uiColor: UIColor { traits in
             traits.userInterfaceStyle == .dark ? uiColor(dark, darkAlpha) : uiColor(light, lightAlpha)

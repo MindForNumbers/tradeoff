@@ -1,10 +1,13 @@
 import GoogleSignIn
+import Observation
 import SwiftUI
 
 @main
 struct TradeOffApp: App {
     @State private var session: Session
     @State private var userData = UserData()
+    @State private var router = AppRouter()
+    @State private var remote = RemoteSettings()
 
     init() {
         // Firebase must be set up before Session (Firebase Auth) is created.
@@ -14,31 +17,63 @@ struct TradeOffApp: App {
 
     var body: some Scene {
         WindowGroup {
-            #if DEBUG
-            if ProcessInfo.processInfo.arguments.contains("-TradeOffDemo") {
-                // Screenshots without signing in: made-up data, nothing read or written.
-                HomeView(name: "Ana Rivera", onTheme: { _ in })
-                    .environment(session)
-                    .environment(UserData.demoData)
-            } else {
-                root
+            Group {
+                #if DEBUG
+                if ProcessInfo.processInfo.arguments.contains("-TradeOffDemo") {
+                    // Screenshots without signing in: made-up data; decisions aren't written.
+                    MainTabs(name: "Ana Rivera", onTheme: { _ in })
+                        .environment(UserData.demoData)
+                } else {
+                    RootView().environment(userData)
+                }
+                #else
+                RootView().environment(userData)
+                #endif
             }
-            #else
-            root
-            #endif
-        }
-    }
-
-    private var root: some View {
-        RootView()
             .environment(session)
-            .environment(userData)
-            // Google sign-in comes back to the app through its URL scheme (Info.plist).
-            .onOpenURL { GIDSignIn.sharedInstance.handle($0) }
+            .environment(router)
+            .environment(remote)
+            .task { await remote.load() }
+            #if DEBUG
+            // Screenshots: -TradeOffOpen tradeoff://check?url=… goes through the same router.open.
+            .task {
+                let args = ProcessInfo.processInfo.arguments
+                if let i = args.firstIndex(of: "-TradeOffOpen"), i + 1 < args.count, let url = URL(string: args[i + 1]) {
+                    _ = router.open(url)
+                }
+                if args.contains("-TradeOffActivity") { router.tab = .activity }
+            }
+            #endif
+            // tradeoff://check?url=… (Share to TradeOff) opens the Check tab; anything else is
+            // Google sign-in coming back.
+            .onOpenURL { url in
+                if !router.open(url) { GIDSignIn.sharedInstance.handle(url) }
+            }
+        }
     }
 }
 
-/// Signed out: the sign-in screen. Signed in: Home. Applies the light / dark setting.
+/// Which tab is showing, and a product link waiting for the Check tab.
+@Observable
+final class AppRouter {
+    enum Tab: Hashable { case home, check, activity }
+
+    var tab: Tab = .home
+    /// Set by Share to TradeOff; the Check tab reads it once and clears it.
+    var incomingLink: URL?
+
+    /// Handles tradeoff://check?url=…: true if it was one (checked by CheckLink).
+    func open(_ url: URL) -> Bool {
+        guard url.scheme?.lowercased() == CheckLink.scheme else { return false }
+        if let link = CheckLink.link(from: url) {
+            incomingLink = link
+            tab = .check
+        }
+        return true
+    }
+}
+
+/// Signed out: the sign-in screen. Signed in: the tabs. Applies the light / dark setting.
 struct RootView: View {
     @Environment(Session.self) private var session
     @Environment(UserData.self) private var userData
@@ -58,7 +93,7 @@ struct RootView: View {
             case .signedOut:
                 SignInView()
             case .signedIn(let uid, let name):
-                HomeView(name: name, onTheme: chooseTheme)
+                MainTabs(name: name, onTheme: chooseTheme)
                     .task(id: uid) { userData.start(uid: uid) }
             }
         }
@@ -75,5 +110,28 @@ struct RootView: View {
     private func chooseTheme(_ next: ThemePreference) {
         storedTheme = next.rawValue
         userData.saveTheme(next)
+    }
+}
+
+/// Home, Check and Activity.
+struct MainTabs: View {
+    @Environment(AppRouter.self) private var router
+    let name: String?
+    let onTheme: (ThemePreference) -> Void
+
+    var body: some View {
+        @Bindable var router = router
+        TabView(selection: $router.tab) {
+            Tab("Home", systemImage: "house", value: AppRouter.Tab.home) {
+                HomeView(name: name, onTheme: onTheme)
+            }
+            Tab("Check", systemImage: "checkmark.shield", value: AppRouter.Tab.check) {
+                CheckView()
+            }
+            Tab("Activity", systemImage: "list.bullet.rectangle", value: AppRouter.Tab.activity) {
+                ActivityView()
+            }
+        }
+        .tint(Palette.accent)
     }
 }

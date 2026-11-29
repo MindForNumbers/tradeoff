@@ -10,20 +10,40 @@
 		007F0CA3FB5E2E51A870D6F2 /* FirebaseFirestore in Frameworks */ = {isa = PBXBuildFile; productRef = EF47404B9FD81172D053144D /* FirebaseFirestore */; };
 		027DE1C57A05B2D6EB4FF10C /* FirebaseAppCheck in Frameworks */ = {isa = PBXBuildFile; productRef = F231911712C8D97FEFFB044E /* FirebaseAppCheck */; };
 		0A072AE115A1AC80C234EC44 /* Palette.swift in Sources */ = {isa = PBXBuildFile; fileRef = 731846EAF1AB2E47057D4A01 /* Palette.swift */; };
+		0C5801CDA0F6BCF70FB2DAA8 /* RealityCheckEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8EC3D0F28AB8158F6398B9D7 /* RealityCheckEngine.swift */; };
 		0E35ED2F74068F5680317C4A /* FirebaseAILogic in Frameworks */ = {isa = PBXBuildFile; productRef = 1405C1631D9823012423B405 /* FirebaseAILogic */; };
+		112E9D9FFC2539F9DCE9CD6E /* ProductReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E33F5177FA3991302BEDEB2 /* ProductReader.swift */; };
 		1CE411435EB0F76E2D4897DB /* Session.swift in Sources */ = {isa = PBXBuildFile; fileRef = 75D07C08C8F8CA3ACABFFAE8 /* Session.swift */; };
 		3021131BA7AEC2B839E7E172 /* HomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BAFE790E79D88024A6D5925C /* HomeView.swift */; };
 		3BA4462C146A76129AD5815A /* RulesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A188C4D7070330AE64EC946 /* RulesTests.swift */; };
+		3E593BAC63966D926CB546F2 /* ProductPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8FD235AD7D9AA55AF17C55F /* ProductPage.swift */; };
+		405DE22A7F2E724B6C2ABF3E /* CheckView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 527412B8505473771093B95E /* CheckView.swift */; };
 		4F765596B5306B11446E6612 /* GoogleService-Info.plist in Resources */ = {isa = PBXBuildFile; fileRef = D9A02D5909C747D9E5F02045 /* GoogleService-Info.plist */; };
+		53AB24757BCD66893E31EBD4 /* CheckRunView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A509914C0BA3F3EB9020B4EF /* CheckRunView.swift */; };
+		56ED4248401127842951AA57 /* Boss.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9270C514653C60072D964562 /* Boss.swift */; };
 		66568B035D88E1665C2E6C7F /* FirebaseAuth in Frameworks */ = {isa = PBXBuildFile; productRef = 03C881AEF91C53BC9CD9AB6F /* FirebaseAuth */; };
+		6A6F3A4A5FA892DBA4809538 /* TradeOffShare.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 111C53B98AACF0F654CDD9B5 /* TradeOffShare.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		6EEAC5C4E574AF62CEFF87F3 /* PreviewSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5F43740D49BE6833688B05A /* PreviewSupport.swift */; };
+		703349C7271B7DFCD70A1CAD /* RealityCheckTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 912827C8D0FBEDDD71BE6E52 /* RealityCheckTests.swift */; };
+		7C79E8074110ED89CD38062A /* DecisionRecordTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2BF0461488297A4645C89E2 /* DecisionRecordTests.swift */; };
+		8EEA0D7E6C1286AD01F1F0B0 /* CheckLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = FBD6D8B297A09838287B815F /* CheckLink.swift */; };
+		9FFC9F5F800BEF26394EAAC9 /* BossTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7058FE5C053A3C1FDDA24024 /* BossTests.swift */; };
+		A110C7DB0D6C15F2CF6A10F1 /* RealityCheck.swift in Sources */ = {isa = PBXBuildFile; fileRef = B88A022B218599B1FD96D6D2 /* RealityCheck.swift */; };
 		AA990A77AD2AB5A0A5142A7F /* SignInView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC15557BECB1E1F5797FBEA3 /* SignInView.swift */; };
+		AE828E47E76060CC5434D9C9 /* ShareViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = E97D6F1F413F5A5EB34AE127 /* ShareViewController.swift */; };
+		B816C2AEAB4D3F7477EF09CF /* DecisionRecord.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E258A55085E7588A2D9D9A0 /* DecisionRecord.swift */; };
 		BEF42A1D6161A4AC2F6503B0 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 1614FF998D4626D1722E8938 /* Assets.xcassets */; };
+		C1152A0729CF96F98C55AF3F /* RemoteSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4AF9C1334800F498C0084C51 /* RemoteSettings.swift */; };
+		C7EB65ED120C5BC98270AD0C /* ActivityView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A3630CA143BD8477737029F /* ActivityView.swift */; };
+		D6AAB3F5555C99BACC576536 /* CheckRun.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E41995EA34079CB87EF76DE /* CheckRun.swift */; };
 		DAD9F19F02A0CA85D4A85E4A /* FirebaseSetup.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A96DFC2162E22ED1270E80F /* FirebaseSetup.swift */; };
 		E3D27DFB8BEA6CD509F51C92 /* TradeOffApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 62B9AC64CEDF027780D18993 /* TradeOffApp.swift */; };
 		E62D512B64652F3FE6F7224F /* UserData.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A2CA600FE86280F6EE56BBC /* UserData.swift */; };
-		ED6B4FD73D31E7500FB570D6 /* GoogleSignIn in Frameworks */ = {isa = PBXBuildFile; productRef = F6FF1026CBE7D9800B254AF6 /* GoogleSignIn */; };
+		E8D39ED8B1B96A8A91F7C511 /* ProductPageTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A6288B57DAF187870AA583C /* ProductPageTests.swift */; };
+		ED6B4FD73D31E7500FB570D6 /* FirebaseRemoteConfig in Frameworks */ = {isa = PBXBuildFile; productRef = 03F878834A74E69B930C190C /* FirebaseRemoteConfig */; };
 		ED87AB29BCD03A640D4D67F3 /* Rules.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7346897DC69533CEA0901512 /* Rules.swift */; };
+		F0FB6E77B275454D95617110 /* CheckLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = FBD6D8B297A09838287B815F /* CheckLink.swift */; };
+		F73188F79A5F17C6DA8C3203 /* GoogleSignIn in Frameworks */ = {isa = PBXBuildFile; productRef = F6FF1026CBE7D9800B254AF6 /* GoogleSignIn */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -34,25 +54,64 @@
 			remoteGlobalIDString = A2B95CBF18150CF5D6454C4F;
 			remoteInfo = TradeOff;
 		};
+		E1743727E911133C62D6A90D /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = F7426A52BCED4943256A81AA /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 3EDD5684A9B6A4F228A475EB;
+			remoteInfo = TradeOffShare;
+		};
 /* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		C54D8339CC62FEDD73C5A21C /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				6A6F3A4A5FA892DBA4809538 /* TradeOffShare.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		01FAD58FB2531EDD62772E2A /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		0A2CA600FE86280F6EE56BBC /* UserData.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UserData.swift; sourceTree = "<group>"; };
+		0E33F5177FA3991302BEDEB2 /* ProductReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProductReader.swift; sourceTree = "<group>"; };
+		111C53B98AACF0F654CDD9B5 /* TradeOffShare.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = TradeOffShare.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		1614FF998D4626D1722E8938 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		1A3630CA143BD8477737029F /* ActivityView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActivityView.swift; sourceTree = "<group>"; };
+		2A6288B57DAF187870AA583C /* ProductPageTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProductPageTests.swift; sourceTree = "<group>"; };
+		4AF9C1334800F498C0084C51 /* RemoteSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteSettings.swift; sourceTree = "<group>"; };
+		4E258A55085E7588A2D9D9A0 /* DecisionRecord.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DecisionRecord.swift; sourceTree = "<group>"; };
 		513ABD73897C4B70D074F849 /* TradeOffTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = TradeOffTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		527412B8505473771093B95E /* CheckView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CheckView.swift; sourceTree = "<group>"; };
 		62B9AC64CEDF027780D18993 /* TradeOffApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TradeOffApp.swift; sourceTree = "<group>"; };
 		6A188C4D7070330AE64EC946 /* RulesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RulesTests.swift; sourceTree = "<group>"; };
+		7058FE5C053A3C1FDDA24024 /* BossTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BossTests.swift; sourceTree = "<group>"; };
 		731846EAF1AB2E47057D4A01 /* Palette.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Palette.swift; sourceTree = "<group>"; };
 		7346897DC69533CEA0901512 /* Rules.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Rules.swift; sourceTree = "<group>"; };
 		75D07C08C8F8CA3ACABFFAE8 /* Session.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Session.swift; sourceTree = "<group>"; };
 		7A96DFC2162E22ED1270E80F /* FirebaseSetup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FirebaseSetup.swift; sourceTree = "<group>"; };
 		8AB102EF76EA2DBFFA53BA61 /* TradeOff.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = TradeOff.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		8E41995EA34079CB87EF76DE /* CheckRun.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CheckRun.swift; sourceTree = "<group>"; };
+		8EC3D0F28AB8158F6398B9D7 /* RealityCheckEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RealityCheckEngine.swift; sourceTree = "<group>"; };
+		912827C8D0FBEDDD71BE6E52 /* RealityCheckTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RealityCheckTests.swift; sourceTree = "<group>"; };
+		9270C514653C60072D964562 /* Boss.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Boss.swift; sourceTree = "<group>"; };
+		A509914C0BA3F3EB9020B4EF /* CheckRunView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CheckRunView.swift; sourceTree = "<group>"; };
+		B88A022B218599B1FD96D6D2 /* RealityCheck.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RealityCheck.swift; sourceTree = "<group>"; };
 		BA454EC0EA7A3AD9785A3329 /* App.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = App.xcconfig; sourceTree = "<group>"; };
 		BAFE790E79D88024A6D5925C /* HomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeView.swift; sourceTree = "<group>"; };
+		C2BF0461488297A4645C89E2 /* DecisionRecordTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DecisionRecordTests.swift; sourceTree = "<group>"; };
+		C8FD235AD7D9AA55AF17C55F /* ProductPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProductPage.swift; sourceTree = "<group>"; };
 		CC15557BECB1E1F5797FBEA3 /* SignInView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SignInView.swift; sourceTree = "<group>"; };
 		D9A02D5909C747D9E5F02045 /* GoogleService-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = "GoogleService-Info.plist"; sourceTree = "<group>"; };
+		E97D6F1F413F5A5EB34AE127 /* ShareViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareViewController.swift; sourceTree = "<group>"; };
 		F5F43740D49BE6833688B05A /* PreviewSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PreviewSupport.swift; sourceTree = "<group>"; };
+		FBD6D8B297A09838287B815F /* CheckLink.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CheckLink.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -64,7 +123,8 @@
 				007F0CA3FB5E2E51A870D6F2 /* FirebaseFirestore in Frameworks */,
 				027DE1C57A05B2D6EB4FF10C /* FirebaseAppCheck in Frameworks */,
 				0E35ED2F74068F5680317C4A /* FirebaseAILogic in Frameworks */,
-				ED6B4FD73D31E7500FB570D6 /* GoogleSignIn in Frameworks */,
+				ED6B4FD73D31E7500FB570D6 /* FirebaseRemoteConfig in Frameworks */,
+				F73188F79A5F17C6DA8C3203 /* GoogleSignIn in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -93,6 +153,8 @@
 			isa = PBXGroup;
 			children = (
 				249888B5927A5927D508614F /* Config */,
+				852147DB0F48B504373801ED /* Shared */,
+				AA764E1FE0225DBCAAA61BF9 /* ShareExtension */,
 				ED80586C878B28C2DE2393F5 /* TradeOff */,
 				855D240D9FEF0710F1AA3026 /* TradeOffTests */,
 				B794F8F5F5ED822D68DF3F2A /* Products */,
@@ -112,24 +174,59 @@
 		6DF31F04501BB46A451365CB /* Model */ = {
 			isa = PBXGroup;
 			children = (
+				9270C514653C60072D964562 /* Boss.swift */,
+				4E258A55085E7588A2D9D9A0 /* DecisionRecord.swift */,
+				C8FD235AD7D9AA55AF17C55F /* ProductPage.swift */,
+				B88A022B218599B1FD96D6D2 /* RealityCheck.swift */,
 				7346897DC69533CEA0901512 /* Rules.swift */,
 				0A2CA600FE86280F6EE56BBC /* UserData.swift */,
 			);
 			path = Model;
 			sourceTree = "<group>";
 		};
+		852147DB0F48B504373801ED /* Shared */ = {
+			isa = PBXGroup;
+			children = (
+				FBD6D8B297A09838287B815F /* CheckLink.swift */,
+			);
+			path = Shared;
+			sourceTree = "<group>";
+		};
 		855D240D9FEF0710F1AA3026 /* TradeOffTests */ = {
 			isa = PBXGroup;
 			children = (
+				7058FE5C053A3C1FDDA24024 /* BossTests.swift */,
+				C2BF0461488297A4645C89E2 /* DecisionRecordTests.swift */,
+				2A6288B57DAF187870AA583C /* ProductPageTests.swift */,
+				912827C8D0FBEDDD71BE6E52 /* RealityCheckTests.swift */,
 				6A188C4D7070330AE64EC946 /* RulesTests.swift */,
 			);
 			path = TradeOffTests;
+			sourceTree = "<group>";
+		};
+		9F84AB0AE296DCC80B790087 /* Services */ = {
+			isa = PBXGroup;
+			children = (
+				0E33F5177FA3991302BEDEB2 /* ProductReader.swift */,
+				8EC3D0F28AB8158F6398B9D7 /* RealityCheckEngine.swift */,
+				4AF9C1334800F498C0084C51 /* RemoteSettings.swift */,
+			);
+			path = Services;
+			sourceTree = "<group>";
+		};
+		AA764E1FE0225DBCAAA61BF9 /* ShareExtension */ = {
+			isa = PBXGroup;
+			children = (
+				E97D6F1F413F5A5EB34AE127 /* ShareViewController.swift */,
+			);
+			path = ShareExtension;
 			sourceTree = "<group>";
 		};
 		B794F8F5F5ED822D68DF3F2A /* Products */ = {
 			isa = PBXGroup;
 			children = (
 				8AB102EF76EA2DBFFA53BA61 /* TradeOff.app */,
+				111C53B98AACF0F654CDD9B5 /* TradeOffShare.appex */,
 				513ABD73897C4B70D074F849 /* TradeOffTests.xctest */,
 			);
 			name = Products;
@@ -149,6 +246,7 @@
 				4CBA785F3412C17F1184144D /* App */,
 				6DF31F04501BB46A451365CB /* Model */,
 				659BF0CD5A9CE4F62A85E925 /* Resources */,
+				9F84AB0AE296DCC80B790087 /* Services */,
 				D27759A1332FD62598FDCE07 /* Theme */,
 				FA9E6FA90D25154A4169C78D /* Views */,
 			);
@@ -158,6 +256,10 @@
 		FA9E6FA90D25154A4169C78D /* Views */ = {
 			isa = PBXGroup;
 			children = (
+				1A3630CA143BD8477737029F /* ActivityView.swift */,
+				8E41995EA34079CB87EF76DE /* CheckRun.swift */,
+				A509914C0BA3F3EB9020B4EF /* CheckRunView.swift */,
+				527412B8505473771093B95E /* CheckView.swift */,
 				BAFE790E79D88024A6D5925C /* HomeView.swift */,
 				F5F43740D49BE6833688B05A /* PreviewSupport.swift */,
 				CC15557BECB1E1F5797FBEA3 /* SignInView.swift */,
@@ -168,6 +270,23 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
+		3EDD5684A9B6A4F228A475EB /* TradeOffShare */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = EBCB7E30FDC9D78BB61D40B3 /* Build configuration list for PBXNativeTarget "TradeOffShare" */;
+			buildPhases = (
+				D488B555FB121A55E765B61B /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = TradeOffShare;
+			packageProductDependencies = (
+			);
+			productName = TradeOffShare;
+			productReference = 111C53B98AACF0F654CDD9B5 /* TradeOffShare.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 		8A7BC411E2EB9381C83CA8F0 /* TradeOffTests */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = EEB3C544EFDD3A3CCD25DF41 /* Build configuration list for PBXNativeTarget "TradeOffTests" */;
@@ -193,10 +312,12 @@
 				4A3D34BB0A2DCA8B02DB593C /* Sources */,
 				BAADEEEFD4F22D2560819873 /* Resources */,
 				ED8B25CEA7CF68A829B6B82A /* Frameworks */,
+				C54D8339CC62FEDD73C5A21C /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				3AEEB9039C413AE5DCEFC477 /* PBXTargetDependency */,
 			);
 			name = TradeOff;
 			packageProductDependencies = (
@@ -204,6 +325,7 @@
 				EF47404B9FD81172D053144D /* FirebaseFirestore */,
 				F231911712C8D97FEFFB044E /* FirebaseAppCheck */,
 				1405C1631D9823012423B405 /* FirebaseAILogic */,
+				03F878834A74E69B930C190C /* FirebaseRemoteConfig */,
 				F6FF1026CBE7D9800B254AF6 /* GoogleSignIn */,
 			);
 			productName = TradeOff;
@@ -219,6 +341,9 @@
 				BuildIndependentTargetsInParallel = YES;
 				LastUpgradeCheck = 1600;
 				TargetAttributes = {
+					3EDD5684A9B6A4F228A475EB = {
+						ProvisioningStyle = Automatic;
+					};
 					8A7BC411E2EB9381C83CA8F0 = {
 						ProvisioningStyle = Automatic;
 					};
@@ -246,6 +371,7 @@
 			projectRoot = "";
 			targets = (
 				A2B95CBF18150CF5D6454C4F /* TradeOff */,
+				3EDD5684A9B6A4F228A475EB /* TradeOffShare */,
 				8A7BC411E2EB9381C83CA8F0 /* TradeOffTests */,
 			);
 		};
@@ -268,10 +394,22 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				C7EB65ED120C5BC98270AD0C /* ActivityView.swift in Sources */,
+				56ED4248401127842951AA57 /* Boss.swift in Sources */,
+				8EEA0D7E6C1286AD01F1F0B0 /* CheckLink.swift in Sources */,
+				D6AAB3F5555C99BACC576536 /* CheckRun.swift in Sources */,
+				53AB24757BCD66893E31EBD4 /* CheckRunView.swift in Sources */,
+				405DE22A7F2E724B6C2ABF3E /* CheckView.swift in Sources */,
+				B816C2AEAB4D3F7477EF09CF /* DecisionRecord.swift in Sources */,
 				DAD9F19F02A0CA85D4A85E4A /* FirebaseSetup.swift in Sources */,
 				3021131BA7AEC2B839E7E172 /* HomeView.swift in Sources */,
 				0A072AE115A1AC80C234EC44 /* Palette.swift in Sources */,
 				6EEAC5C4E574AF62CEFF87F3 /* PreviewSupport.swift in Sources */,
+				3E593BAC63966D926CB546F2 /* ProductPage.swift in Sources */,
+				112E9D9FFC2539F9DCE9CD6E /* ProductReader.swift in Sources */,
+				A110C7DB0D6C15F2CF6A10F1 /* RealityCheck.swift in Sources */,
+				0C5801CDA0F6BCF70FB2DAA8 /* RealityCheckEngine.swift in Sources */,
+				C1152A0729CF96F98C55AF3F /* RemoteSettings.swift in Sources */,
 				ED87AB29BCD03A640D4D67F3 /* Rules.swift in Sources */,
 				1CE411435EB0F76E2D4897DB /* Session.swift in Sources */,
 				AA990A77AD2AB5A0A5142A7F /* SignInView.swift in Sources */,
@@ -280,10 +418,23 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		D488B555FB121A55E765B61B /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				F0FB6E77B275454D95617110 /* CheckLink.swift in Sources */,
+				AE828E47E76060CC5434D9C9 /* ShareViewController.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		FD8CE1488595FD2311884F41 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				9FFC9F5F800BEF26394EAAC9 /* BossTests.swift in Sources */,
+				7C79E8074110ED89CD38062A /* DecisionRecordTests.swift in Sources */,
+				E8D39ED8B1B96A8A91F7C511 /* ProductPageTests.swift in Sources */,
+				703349C7271B7DFCD70A1CAD /* RealityCheckTests.swift in Sources */,
 				3BA4462C146A76129AD5815A /* RulesTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -291,6 +442,11 @@
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
+		3AEEB9039C413AE5DCEFC477 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 3EDD5684A9B6A4F228A475EB /* TradeOffShare */;
+			targetProxy = E1743727E911133C62D6A90D /* PBXContainerItemProxy */;
+		};
 		B52426EA6B752B88D43B3105 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
 			target = A2B95CBF18150CF5D6454C4F /* TradeOff */;
@@ -428,6 +584,27 @@
 			};
 			name = Debug;
 		};
+		9D7BA666C9820A7BD1FF0988 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = ShareExtension/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = TradeOff;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.mindfornumbers.tradeoff.share;
+				PRODUCT_NAME = TradeOffShare;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
 		B9CD064C1332D6D5E455CBD2 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -488,6 +665,27 @@
 			};
 			name = Debug;
 		};
+		E38F7B9D0F82D8B4976B343D /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = ShareExtension/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = TradeOff;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.mindfornumbers.tradeoff.share;
+				PRODUCT_NAME = TradeOffShare;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
 		F58ED3F6EE99E372D64AE7B0 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -535,6 +733,15 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;
 		};
+		EBCB7E30FDC9D78BB61D40B3 /* Build configuration list for PBXNativeTarget "TradeOffShare" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				9D7BA666C9820A7BD1FF0988 /* Debug */,
+				E38F7B9D0F82D8B4976B343D /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
 		EEB3C544EFDD3A3CCD25DF41 /* Build configuration list for PBXNativeTarget "TradeOffTests" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
@@ -570,6 +777,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = F322CB5DA2047F870045486E /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
 			productName = FirebaseAuth;
+		};
+		03F878834A74E69B930C190C /* FirebaseRemoteConfig */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = F322CB5DA2047F870045486E /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
+			productName = FirebaseRemoteConfig;
 		};
 		1405C1631D9823012423B405 /* FirebaseAILogic */ = {
 			isa = XCSwiftPackageProductDependency;

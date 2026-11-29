@@ -38,6 +38,7 @@ targets:
       - path: TradeOff
         excludes:
           - "**/*.example.plist"
+      - path: Shared
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.mindfornumbers.tradeoff
@@ -63,8 +64,35 @@ targets:
         product: FirebaseAppCheck
       - package: Firebase
         product: FirebaseAILogic
+      - package: Firebase
+        product: FirebaseRemoteConfig
       - package: GoogleSignIn
         product: GoogleSignIn
+      - target: TradeOffShare
+        embed: true
+
+  # "Share to TradeOff": a Share Extension that hands the shared link to the app
+  # (tradeoff://check?url=…). No entitlements and no Firebase, so it signs with a free
+  # Personal Team.
+  TradeOffShare:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: ShareExtension
+        excludes:
+          - Info.plist
+      - path: Shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.mindfornumbers.tradeoff.share
+        PRODUCT_NAME: TradeOffShare
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        TARGETED_DEVICE_FAMILY: "1"
+        GENERATE_INFOPLIST_FILE: "YES"
+        INFOPLIST_FILE: ShareExtension/Info.plist
+        INFOPLIST_KEY_CFBundleDisplayName: TradeOff
+        APPLICATION_EXTENSION_API_ONLY: "YES"
 
   TradeOffTests:
     type: bundle.unit-test

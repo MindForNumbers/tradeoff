@@ -39,3 +39,37 @@ Free accounts have these limits:
 - You can have at most 3 apps installed this way at once.
 - App Attest and push notifications aren't available.
 - The bundle ID must be free to register. If Xcode says `com.mindfornumbers.tradeoff` isn't available, don't just rename it: Google sign-in is tied to that bundle ID, so the Firebase iOS app and its plist would have to change too.
+
+## What's in M2: the checkout check
+
+- **Tabs:** Home, Check and Activity. Activity uses the dashboard's words: Waiting, Went ahead, Bought, Changed your mind.
+- **Check:** paste or type a product link, or enter the item, store and price by hand.
+  - The page is fetched on the iPhone, straight from the store. The name and price come from structured data first: JSON-LD Product / Offer, then `product:price` / `og:price` / `itemprop` tags.
+  - If that finds no price, Apple's on-device model reads a few short snippets of the page. Its price is kept only if it's written in those snippets.
+  - The page is never sent to the cloud. The result always appears as fields you can edit, and if nothing is found, the app asks for the price.
+- **Reality check:** the facts (days of delay, % of what's left) are computed in code (`Model/RealityCheck.swift`, ported from `opportunityMath.js`).
+  - Apple Foundation Models writes the two sentences on the device when Apple Intelligence is available.
+  - Otherwise, or on failure or after 8 s, it uses the cloud Server Prompt Template from Remote Config `engine_template_id`, with the same 6 values as the extension.
+  - Every answer goes through the same fact check; if it fails, the sentence built from the facts is shown.
+- **Decide:** Wait 24 hours or Buy anyway, with the extension's cooldowns.
+  - The impulse score uses the link's ad and social signals, late night, and "back within 24 hours".
+  - The Remote Config `boss_*` values and your Coach rules (`users/{uid}.rules`) apply.
+  - The decision is written to `users/{uid}/intercepts` with the extension's fields, plus `source: 'ios'` (allowed by `firestore.rules`), so the dashboard shows it.
+
+### Share to TradeOff (works with a free Personal Team)
+
+The `TradeOffShare` Share Extension takes one web link, or text containing one (TikTok shares text). It opens the app with `tradeoff://check?url=…`, and the Check tab reads the page.
+
+- **No App Group or other entitlements:** the link travels inside the URL. Apple's capability table lists App Groups and Keychain Sharing as available to free accounts, but neither is needed, which keeps signing simple.
+- **Opening the app:** iOS has no supported API for a Share Extension to open its app. The extension asks the responder chain's `UIApplication` to open the URL, as many apps do. It works today, but Apple could break it in a future iOS, and App Review may reject it.
+  - If opening fails, the link is copied and the extension says to tap Paste on the Check tab.
+  - The cleanest supported alternative is an App Group "inbox" read when you next open the app, but then you have to open TradeOff yourself.
+- **Free-account limits:** the extension is a second App ID (`com.mindfornumbers.tradeoff.share`). Free teams can register 10 App IDs per 7 days.
+- **Order confirmations:** iOS can't see order confirmations. A Buy anyway made on iPhone shows as Went ahead, then Changed your mind after 24 hours, unless it's confirmed.
+
+### Debug launch arguments (Debug builds only)
+
+- `-TradeOffDemo`: made-up data; decisions aren't written.
+- `-TradeOffOpen tradeoff://check?url=…`: the same hand-off as Share to TradeOff.
+- `-TradeOffAutoCheck`: goes straight to the check after reading the page.
+- `-TradeOffActivity`: opens the Activity tab.
