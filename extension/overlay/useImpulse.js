@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { MSG_IMPULSE, parseImpulseAssessment } from '../src/messages.js';
 
 /*
- * The impulse score for this checkout and the Boss Mechanics cooldown on Ignore & Buy.
+ * The impulse score for this checkout and the Boss Mechanics cooldown on Buy anyway.
  * The background scores this tab's visit (signals stay on this device) and stores the
  * cooldown's end time per tab and checkout, so refreshing or reopening doesn't reset it.
  */
@@ -31,7 +31,7 @@ export function rulesOnly(assessment) {
 
 /**
  * Returns { status: 'loading' } | { status: 'ready', assessment } | { status: 'unavailable' }.
- * 'unavailable' (no answer within 4 seconds, or any failure) never locks Ignore & Buy for the
+ * 'unavailable' (no answer within 4 seconds, or any failure) never locks Buy anyway for the
  * score; if the answer arrives later with Coach rules, the rules' wait still applies.
  */
 export function useImpulse() {
@@ -44,7 +44,7 @@ export function useImpulse() {
     const timer = setTimeout(() => {
       if (done || cancelled) return;
       timedOut = true;
-      console.warn(`${LOG} no impulse score within ${IMPULSE_TIMEOUT_MS / 1000} s; Ignore & Buy stays available unless a rule applies.`);
+      console.warn(`${LOG} no impulse score within ${IMPULSE_TIMEOUT_MS / 1000} s; Buy anyway stays available unless a rule applies.`);
       setState({ status: 'unavailable' });
     }, IMPULSE_TIMEOUT_MS);
 
@@ -77,7 +77,7 @@ export function useImpulse() {
         if (cancelled || timedOut) return;
         done = true;
         clearTimeout(timer);
-        console.warn(`${LOG} no impulse score (${err?.message ?? err}); Ignore & Buy stays available.`);
+        console.warn(`${LOG} no impulse score (${err?.message ?? err}); Buy anyway stays available.`);
         setState({ status: 'unavailable' });
       }
     })();

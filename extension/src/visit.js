@@ -72,7 +72,7 @@ export function recordHidden(visit, { storeId, now }) {
 
 /**
  * Turns a visit into computeImpulseScore() input.
- * savedAt: when this checkout was last saved ("Save for 24 hours"), or null.
+ * savedAt: when this checkout was last saved ("Wait 24 hours"), or null.
  */
 export function signalsFor(visit, { now, localHour, savedAt = null }) {
   const v = visit ?? newVisit(null, NO_ARRIVAL, now);

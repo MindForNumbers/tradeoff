@@ -44,7 +44,7 @@ const tc = (name, expectation, { uid = 'u1', method = 'create', data, before, co
 const cases = [
   // creating decisions
   tc('create saved', 'ALLOW', { data: saved }),
-  tc('create continued (R2: "Ignore & Buy")', 'ALLOW', { data: continued }),
+  tc('create continued (R2: "Buy anyway")', 'ALLOW', { data: continued }),
   tc('create bought (old value): denied for new records', 'DENY', { data: bought }),
   tc('create continued with revisitAfter', 'DENY', { data: { ...continued, revisitAfter: at(24 * H) } }),
   tc('create continued already confirmed', 'DENY', { data: { ...continued, confirmed: true, confirmedAt: NOW } }),

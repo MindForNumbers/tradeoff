@@ -45,9 +45,9 @@ describe('rules: only known types, bounded values', () => {
   it('names and descriptions', () => {
     assert.equal(ruleName(night), 'Your late-night pause');
     assert.equal(ruleName(site), 'Your allbirds.com pause');
-    assert.equal(describeRule(night), '+30 s on Ignore & Buy from 11 pm to 4 am');
-    assert.equal(describeRule(cap), "+20 s on Ignore & Buy once today's confirmed purchases pass $100.00");
-    assert.equal(describeRule(ad), '+20 s on Ignore & Buy when you arrive from an ad or social media');
+    assert.equal(describeRule(night), '+30 s on Buy anyway from 11 pm to 4 am');
+    assert.equal(describeRule(cap), "+20 s on Buy anyway once today's confirmed purchases pass $100.00");
+    assert.equal(describeRule(ad), '+20 s on Buy anyway when you arrive from an ad or social media');
   });
 });
 

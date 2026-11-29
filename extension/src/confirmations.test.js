@@ -6,7 +6,7 @@ const NOW = 1_800_000_000_000;
 const H = 3600e3;
 const rec = (o) => ({ id: 'x', decision: 'continued', store: 'allbirds.com', amount: 104.18, createdAt: NOW - H, confirmed: null, ...o });
 
-describe('order confirmations: which "Ignore & Buy" decision', () => {
+describe('order confirmations: which "Buy anyway" decision', () => {
   it('a similar total allows shipping, tax, protection and small discounts', () => {
     assert.equal(similarAmount(100, 100), true);
     assert.equal(similarAmount(100, 108.88), true, 'tax');
@@ -40,7 +40,7 @@ describe('order confirmations: which "Ignore & Buy" decision', () => {
   });
 
   it('nothing to confirm: a reason, no id', () => {
-    assert.match(pickDecisionToConfirm([], { store: 'allbirds.com', total: 10, now: NOW }).reason, /no "Ignore & Buy" decision/);
+    assert.match(pickDecisionToConfirm([], { store: 'allbirds.com', total: 10, now: NOW }).reason, /no "Buy anyway" decision/);
     assert.match(pickDecisionToConfirm([rec({ amount: 15 })], { store: 'allbirds.com', total: 104.18, now: NOW }).reason, /similar amount/);
     assert.match(pickDecisionToConfirm([rec({ confirmed: true })], { store: 'allbirds.com', total: 104.18, now: NOW }).reason, /already confirmed/);
   });

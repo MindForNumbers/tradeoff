@@ -13,7 +13,7 @@ export function buildDecisionRecord({ choice, total, store, item, goal, facts, e
   const level = impulse?.status === 'ready' ? impulse.assessment?.level : null;
   const answered = engine?.status === 'done';
   return {
-    decision: choice === 'save' ? 'saved' : 'continued', // "Ignore & Buy": went on to checkout, not (yet) a purchase
+    decision: choice === 'save' ? 'saved' : 'continued', // "Buy anyway": went on to checkout, not (yet) a purchase
     amount: total,
     goalId: goal && facts ? goal.id : null,
     goalName: goal && facts ? facts.goalName : null,

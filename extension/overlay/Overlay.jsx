@@ -85,7 +85,7 @@ export default function Overlay() {
     () => (TOTAL && goal ? computeFacts({ cartTotal: TOTAL, goal, monthlySavings }) : null),
     [goal, monthlySavings]
   );
-  // Impulse score (on this device) and the Boss Mechanics cooldown on Ignore & Buy.
+  // Impulse score (on this device) and the Boss Mechanics cooldown on Buy anyway.
   const impulse = useImpulse();
   const secondsLeft = useSecondsLeft(impulse.status === 'ready' ? impulse.assessment.cooldownEndsAt : 0);
   // Locked while the score loads (a few ms) and during a cooldown. Save is never locked.
@@ -126,7 +126,7 @@ export default function Overlay() {
     if (user.status === 'ready') {
       recordDecision({ choice, total: TOTAL, store: STORE, item: ITEM, goal, facts, engine, intent, impulse });
     }
-    // 'save': the content script closes the overlay and shows "Saved $X toward …".
+    // 'save': the content script closes the overlay and shows "Held back $X for …".
     // 'buy': it closes the overlay and lets the order through.
     post({ type: MSG_DECISION, decision: choice, ...(choice === 'save' && facts ? { goalName: facts.goalName } : {}) });
   }
@@ -143,122 +143,130 @@ export default function Overlay() {
           aria-modal="true"
           aria-labelledby="tradeoff-title"
           aria-describedby="tradeoff-summary"
-          className="relative w-full max-w-lg overflow-hidden rounded-3xl border border-white/10 bg-zinc-900/95 p-6 shadow-2xl shadow-black/50 motion-safe:animate-dialog-in sm:p-7"
+          className="relative flex max-h-[calc(100dvh-2rem)] w-full max-w-lg flex-col overflow-hidden rounded-3xl border border-white/10 bg-zinc-900/95 shadow-2xl shadow-black/50 motion-safe:animate-dialog-in sm:max-h-[calc(100dvh-3rem)]"
         >
           <div
             aria-hidden="true"
             className="pointer-events-none absolute -top-32 left-1/2 h-64 w-[36rem] -translate-x-1/2 rounded-full bg-emerald-500/15 blur-3xl"
           />
 
-          <div className="relative">
-            <Logo />
-
-            {!TOTAL ? (
+          {!TOTAL ? (
+            <div className={dialogBody}>
+              <Logo />
               <Unreadable primaryRef={primaryRef} onClose={close} />
-            ) : (
-              <Decide
-                primaryRef={primaryRef}
-                user={user}
-                goal={goal}
-                onSelectGoal={selectGoal}
-                facts={facts}
-                engine={engine}
-                impulse={impulse}
-                secondsLeft={secondsLeft}
-                buyLocked={buyLocked}
-                onSave={() => decide('save')}
-                onBuy={() => decide('buy')}
-                intent={intent}
-                onIntent={setIntent}
-              />
-            )}
-          </div>
+            </div>
+          ) : (
+            <Decide
+              primaryRef={primaryRef}
+              user={user}
+              goal={goal}
+              onSelectGoal={selectGoal}
+              facts={facts}
+              engine={engine}
+              impulse={impulse}
+              secondsLeft={secondsLeft}
+              buyLocked={buyLocked}
+              onSave={() => decide('save')}
+              onBuy={() => decide('buy')}
+              intent={intent}
+              onIntent={setIntent}
+            />
+          )}
         </div>
       </div>
     </div>
   );
 }
 
+// The dialog scrolls inside (a short window, or zoomed in); the footer with the buttons, the
+// cooldown and the rule line never scrolls away.
+const dialogBody = 'relative min-h-0 flex-1 overflow-y-auto overscroll-contain px-6 pt-6 pb-5 sm:px-7 sm:pt-7';
+
 function Decide({ primaryRef, user, goal, onSelectGoal, facts, engine, impulse, secondsLeft, buyLocked, onSave, onBuy, intent, onIntent }) {
   return (
     <>
-      <h1 id="tradeoff-title" className="mt-6 text-2xl font-semibold tracking-tight text-white">
-        Before you buy…
-      </h1>
+      <div className={dialogBody}>
+        <Logo />
+        <h1 id="tradeoff-title" className="mt-6 text-2xl font-semibold tracking-tight text-white">
+          Before you buy…
+        </h1>
 
-      <div id="tradeoff-summary" className="mt-4">
-        <p className="text-sm text-zinc-400">
-          <span className="text-zinc-200">{ITEM || 'This purchase'}</span>
-          {STORE && <> · {STORE}</>}
-        </p>
-        <p className="mt-1 text-4xl font-semibold tracking-tight text-white tabular-nums sm:text-5xl">
-          {money.format(TOTAL)}
-        </p>
-        {user.status === 'ready' && goal && (
-          <GoalChoice goals={user.context.goals} goal={goal} onSelect={onSelectGoal} />
+        <div id="tradeoff-summary" className="mt-4">
+          <p className="text-sm text-zinc-400">
+            <span className="text-zinc-200">{ITEM || 'This purchase'}</span>
+            {STORE && <> · {STORE}</>}
+          </p>
+          <p className="mt-1 text-4xl font-semibold tracking-tight text-white tabular-nums sm:text-5xl">
+            {money.format(TOTAL)}
+          </p>
+          {user.status === 'ready' && goal && (
+            <GoalChoice goals={user.context.goals} goal={goal} onSelect={onSelectGoal} />
+          )}
+        </div>
+
+        <ImpulseCard impulse={impulse} />
+        <UrgencyNote kinds={URGENCY} />
+
+        {user.status === 'loading' && <ContextLoading />}
+        {user.status === 'signed-out' && (
+          <SignInCard pending={user.signInPending} error={user.signInError} onSignIn={user.signIn} />
+        )}
+        {user.status === 'error' && <ContextError onRetry={user.reload} />}
+        {user.status === 'ready' && !goal && <NoGoals onRetry={user.reload} />}
+
+        {facts && (
+          <>
+            <dl className="mt-5 grid grid-cols-3 gap-2.5">
+              <Fact label="Goal delayed" value={`${facts.daysDelayed} ${facts.daysDelayed === 1 ? 'day' : 'days'}`} />
+              <Fact label="Of what's left" value={`${facts.percentOfRemaining}%`} />
+              <Fact label="Still needed" value={money.format(facts.remaining)} />
+            </dl>
+            {user.context.monthlySavingsIsDefault && (
+              <p className="mt-2 text-xs text-zinc-500">
+                Assumes you save {money.format(user.context.monthlySavings)} a month. Set your own amount in the TradeOff dashboard.
+              </p>
+            )}
+            <EnginePanel engine={engine} facts={facts} />
+          </>
+        )}
+
+        {/* Its space is there from the start (also while the account loads), so nothing moves. */}
+        {(user.status === 'loading' || user.status === 'ready') && <DevilsAdvocate />}
+        {user.status === 'ready' && <IntentRow value={intent} onChange={onIntent} />}
+
+        {user.status === 'signed-out' && (
+          <p className="mt-5 text-center text-xs text-zinc-500">Sign in to track what you hold back. Signed out, nothing is saved.</p>
+        )}
+        <PrivacyLine signedIn={user.status === 'ready'} />
+        {user.status === 'ready' && (
+          <p className="mt-3 text-center text-xs text-zinc-500">
+            Signed in as <span className="text-zinc-400">{user.context.user.displayName}</span> ·{' '}
+            <button
+              type="button"
+              onClick={user.signOut}
+              className={`rounded underline decoration-dotted underline-offset-2 hover:text-zinc-300 ${focusRing}`}
+            >
+              Sign out
+            </button>
+          </p>
         )}
       </div>
 
-      <ImpulseCard impulse={impulse} />
-      <UrgencyNote kinds={URGENCY} />
-
-      {user.status === 'loading' && <ContextLoading />}
-      {user.status === 'signed-out' && (
-        <SignInCard pending={user.signInPending} error={user.signInError} onSignIn={user.signIn} />
-      )}
-      {user.status === 'error' && <ContextError onRetry={user.reload} />}
-      {user.status === 'ready' && !goal && <NoGoals onRetry={user.reload} />}
-
-      {facts && (
-        <>
-          <dl className="mt-5 grid grid-cols-3 gap-2.5">
-            <Fact label="Goal delayed" value={`${facts.daysDelayed} ${facts.daysDelayed === 1 ? 'day' : 'days'}`} />
-            <Fact label="Of what's left" value={`${facts.percentOfRemaining}%`} />
-            <Fact label="Still needed" value={money.format(facts.remaining)} />
-          </dl>
-          {user.context.monthlySavingsIsDefault && (
-            <p className="mt-2 text-xs text-zinc-500">
-              Assumes you save {money.format(user.context.monthlySavings)} a month. Set your own amount in the TradeOff dashboard.
-            </p>
-          )}
-          <EnginePanel engine={engine} facts={facts} />
-        </>
-      )}
-
-      {/* Its space is there from the start (also while the account loads), so nothing moves. */}
-      {(user.status === 'loading' || user.status === 'ready') && <DevilsAdvocate />}
-      {user.status === 'ready' && <IntentRow value={intent} onChange={onIntent} />}
-
-      <div className="mt-6 flex flex-col gap-2.5 sm:flex-row-reverse">
-        <button
-          ref={primaryRef}
-          type="button"
-          onClick={onSave}
-          className={`flex-1 rounded-xl bg-emerald-500 px-4 py-3 text-sm font-semibold text-zinc-950 shadow-lg shadow-emerald-500/20 transition-colors hover:bg-emerald-400 ${focusRing}`}
-        >
-          Save for 24 hours
-        </button>
-        <BuyButton impulse={impulse} secondsLeft={secondsLeft} locked={buyLocked} onBuy={onBuy} />
-      </div>
-      <Cooldown impulse={impulse} secondsLeft={secondsLeft} />
-      <AppliedRules impulse={impulse} secondsLeft={secondsLeft} />
-
-      {user.status === 'signed-out' && (
-        <p className="mt-4 text-center text-xs text-zinc-500">Sign in to track what you save. Signed out, nothing is saved.</p>
-      )}
-      <PrivacyLine signedIn={user.status === 'ready'} />
-      {user.status === 'ready' && (
-        <p className="mt-4 text-center text-xs text-zinc-500">
-          Signed in as <span className="text-zinc-400">{user.context.user.displayName}</span> ·{' '}
+      <footer className="relative shrink-0 border-t border-white/10 bg-zinc-900 px-6 py-4 sm:px-7">
+        <div className="flex flex-col gap-2.5 sm:flex-row-reverse">
           <button
+            ref={primaryRef}
             type="button"
-            onClick={user.signOut}
-            className={`rounded underline decoration-dotted underline-offset-2 hover:text-zinc-300 ${focusRing}`}
+            onClick={onSave}
+            className={`flex-1 rounded-xl bg-emerald-500 px-4 py-3 text-sm font-semibold text-zinc-950 shadow-lg shadow-emerald-500/20 transition-colors hover:bg-emerald-400 ${focusRing}`}
           >
-            Sign out
+            Wait 24 hours
           </button>
-        </p>
-      )}
+          <BuyButton impulse={impulse} secondsLeft={secondsLeft} locked={buyLocked} onBuy={onBuy} />
+        </div>
+        <Cooldown impulse={impulse} secondsLeft={secondsLeft} />
+        <AppliedRules impulse={impulse} secondsLeft={secondsLeft} />
+      </footer>
     </>
   );
 }
@@ -397,7 +405,12 @@ function ImpulseCard({ impulse }) {
       </div>
 
       {reasons.length > 0 ? (
-        <ul aria-label="Why" className="mt-3 flex flex-wrap gap-1.5">
+        <details className="group mt-2.5">
+          <summary className={`w-fit cursor-pointer list-none rounded-md text-xs text-zinc-400 marker:hidden hover:text-zinc-200 [&::-webkit-details-marker]:hidden ${focusRing}`}>
+            <span className="group-open:hidden">Why: {reasons.length === 1 ? '1 signal' : `${reasons.length} signals`} ▸</span>
+            <span className="hidden group-open:inline">Hide the signals ▾</span>
+          </summary>
+        <ul aria-label="Why" className="mt-2 flex flex-wrap gap-1.5">
           {reasons.map((r) => (
             <li
               key={r.label}
@@ -412,8 +425,9 @@ function ImpulseCard({ impulse }) {
             </li>
           ))}
         </ul>
+        </details>
       ) : (
-        <p className="mt-3 text-xs text-zinc-500">No impulse signals on this visit.</p>
+        <p className="mt-2.5 text-xs text-zinc-500">No impulse signals on this visit.</p>
       )}
     </section>
   );
@@ -447,7 +461,7 @@ function CountdownRing({ secondsLeft, total, tone = 'text-rose-300' }) {
 function BuyButton({ impulse, secondsLeft, locked, onBuy }) {
   const assessment = impulse.status === 'ready' ? impulse.assessment : null;
   const counting = secondsLeft > 0;
-  // The ring shows whenever Ignore & Buy is waiting: the score's cooldown, a Coach rule, or both.
+  // The ring shows whenever Buy anyway is waiting: the score's cooldown, a Coach rule, or both.
   const showRing = counting;
   return (
     <button
@@ -462,7 +476,7 @@ function BuyButton({ impulse, secondsLeft, locked, onBuy }) {
       {showRing && (
         <CountdownRing secondsLeft={secondsLeft} total={assessment.cooldownSeconds} tone={assessment.level === 'high' ? 'text-rose-300' : 'text-amber-300'} />
       )}
-      Ignore &amp; Buy
+      Buy anyway
       {counting && <span className="tabular-nums text-zinc-500">{secondsLeft}s</span>}
     </button>
   );
@@ -470,7 +484,7 @@ function BuyButton({ impulse, secondsLeft, locked, onBuy }) {
 
 /**
  * The cooldown message, plus a screen-reader announcement that changes only every
- * 10 seconds (and once when Ignore & Buy unlocks), so it isn't read out every second.
+ * 10 seconds (and once when Buy anyway unlocks), so it isn't read out every second.
  */
 function Cooldown({ impulse, secondsLeft }) {
   const assessment = impulse.status === 'ready' ? impulse.assessment : null;
@@ -479,8 +493,8 @@ function Cooldown({ impulse, secondsLeft }) {
   if (hadCooldown) {
     announcement =
       secondsLeft > 0
-        ? `Ignore and Buy unlocks within ${Math.ceil(secondsLeft / 10) * 10} seconds. Saving is available now.`
-        : 'Ignore and Buy is now available.';
+        ? `Buy anyway unlocks within ${Math.ceil(secondsLeft / 10) * 10} seconds. Wait 24 hours is available now.`
+        : 'Buy anyway is now available.';
   }
   return (
     <>
@@ -488,7 +502,7 @@ function Cooldown({ impulse, secondsLeft }) {
         {announcement}
       </p>
       {secondsLeft > 0 && (
-        <p id="tradeoff-cooldown" className="mt-3 text-center text-sm text-zinc-400">
+        <p id="tradeoff-cooldown" className="mt-2.5 text-center text-sm text-zinc-400">
           {assessment.level === 'high' ? (
             <>
               <span className="font-medium text-zinc-200">Take a breath.</span> This unlocks in{' '}
@@ -496,7 +510,7 @@ function Cooldown({ impulse, secondsLeft }) {
             </>
           ) : (
             <>
-              This unlocks in <span className="tabular-nums">{secondsLeft}s</span>. Saving is available now.
+              This unlocks in <span className="tabular-nums">{secondsLeft}s</span>. Wait 24 hours is available now.
             </>
           )}
         </p>
@@ -730,7 +744,6 @@ function Unreadable({ primaryRef, onClose }) {
 /* ---------- Opportunity Cost Engine area ---------- */
 
 const pill = 'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs';
-const quietPill = `${pill} border border-white/10 text-zinc-400`;
 
 function EnginePanel({ engine, facts }) {
   const loading = engine.status === 'loading';
@@ -782,7 +795,6 @@ function EngineResult({ result }) {
           <span aria-hidden="true" className={`h-1.5 w-1.5 rounded-full ${onDevice ? 'bg-emerald-400' : 'bg-indigo-400'}`} />
           {onDevice ? 'On-device · Gemini Nano' : 'Cloud · Server Prompt Template'}
         </span>
-        <span className={`${quietPill} tabular-nums`}>{result.latencyMs.toLocaleString()} ms</span>
         {typeof result.validated === 'boolean' && (
           <span
             className={`${pill} border font-medium ${
@@ -798,18 +810,24 @@ function EngineResult({ result }) {
 
       <p className="mt-3 text-base leading-relaxed text-white">{result.message}</p>
 
-      {!result.validated && (
-        <p className="mt-2 text-xs text-zinc-500">The AI&apos;s wording didn&apos;t match the numbers, so TradeOff wrote this from the facts.</p>
+      {onDevice ? (
+        <p className="mt-2 text-xs text-emerald-300">Nothing left this device.</p>
+      ) : (
+        <CloudPrivacyNote sentToCloud={result.sentToCloud} />
       )}
 
-      {onDevice ? (
-        <p className="mt-3 text-xs text-emerald-300">Nothing left this device.</p>
-      ) : (
-        <>
-          <CloudReason code={result.fallbackCode} />
-          <CloudPrivacyNote sentToCloud={result.sentToCloud} />
-        </>
-      )}
+      {/* Folded by default: how long it took, and why (the cloud, or the facts-only sentence). */}
+      <details className="group mt-2 text-xs text-zinc-500">
+        <summary className={`w-fit cursor-pointer list-none rounded-md marker:hidden hover:text-zinc-300 [&::-webkit-details-marker]:hidden ${focusRing}`}>
+          <span className="group-open:hidden">Details ▸</span>
+          <span className="hidden group-open:inline">Hide details ▾</span>
+        </summary>
+        <p className="mt-2 tabular-nums">Answered in {result.latencyMs.toLocaleString()} ms.</p>
+        {!result.validated && (
+          <p className="mt-1">The AI&apos;s wording didn&apos;t match the numbers, so TradeOff wrote this from the facts.</p>
+        )}
+        {!onDevice && <CloudReason code={result.fallbackCode} />}
+      </details>
     </div>
   );
 }
@@ -818,7 +836,7 @@ function EngineResult({ result }) {
 function CloudReason({ code }) {
   const { text, help } = cloudReason(code);
   return (
-    <p className="mt-3 text-xs text-zinc-500">
+    <p className="mt-1 text-xs text-zinc-500">
       {text}{' '}
       {help && (
         <a
@@ -848,7 +866,7 @@ function CloudPrivacyNote({ sentToCloud }) {
   const entries = Object.entries(sentToCloud ?? {});
   const hasGoalName = entries.some(([key]) => key === 'goalName');
   return (
-    <details className="group mt-3 text-xs text-zinc-500">
+    <details className="group mt-2 text-xs text-zinc-500">
       <summary
         className={`cursor-pointer list-none rounded-md marker:hidden hover:text-zinc-300 [&::-webkit-details-marker]:hidden ${focusRing}`}
       >

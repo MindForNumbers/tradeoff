@@ -110,7 +110,7 @@ function EmptyWrapped({ stats }) {
     <div className="mt-5 rounded-3xl border border-dashed border-white/10 px-6 py-12 text-center">
       <p className="text-base font-medium text-white">Nothing to wrap yet this {stats.period}</p>
       <p className="mx-auto mt-2 max-w-md text-sm text-zinc-400">
-        Your Wrapped fills in as TradeOff pauses checkouts: what you saved, where and when the pull was strongest, and what
+        Your Wrapped fills in as TradeOff pauses checkouts: the money you held back, where and when the pull was strongest, and what
         was behind it.
       </p>
       {stats.streak.started && (
@@ -131,7 +131,7 @@ function WrappedBody({ uid, stats }) {
           <p className="text-xs font-semibold uppercase tracking-[0.18em] text-emerald-300">This {stats.period}</p>
           <p className="mt-2 text-5xl font-semibold tracking-tight text-white tabular-nums">{money.format(stats.saved.amount)}</p>
           <p className="mt-1 text-sm text-zinc-300">
-            saved from {plural(stats.saved.count, 'checkout')} you paused · {plural(stats.decisions, 'decision')} in all
+            held back by waiting on {plural(stats.saved.count, 'checkout')} · {plural(stats.decisions, 'decision')} in all
           </p>
         </div>
         {stats.streak.started && (
@@ -148,8 +148,8 @@ function WrappedBody({ uid, stats }) {
           note={stats.outcomes.legacyBought === 0 ? 'order confirmed' : `${stats.outcomes.confirmed} with order confirmed`}
           value={stats.outcomes.bought}
         />
-        <Tile label="Continued" note="waiting for an order" value={stats.outcomes.continued} />
-        <Tile label="Didn’t buy" note="changed your mind" value={stats.outcomes.didntBuy} accent />
+        <Tile label="Went ahead" note="waiting for an order" value={stats.outcomes.continued} />
+        <Tile label="Changed your mind" note="went ahead, no order" value={stats.outcomes.didntBuy} accent />
       </dl>
 
       <div className="mt-6 grid grid-cols-1 gap-5 sm:grid-cols-2">

@@ -14,7 +14,7 @@ import { normalizeDecision } from './wrappedStats';
  * (bought, continued, didn't buy) is worked out in decisionStatus.js.
  *
  * The dashboard has ONE listener on this collection (the newest HISTORY_LIMIT decisions).
- * Total Money Saved, "Didn't buy", Recent decisions, Wrapped, the streak and the agent are all
+ * Money held back, "Changed your mind", Recent decisions, Wrapped, the streak and the agent are all
  * derived from it (deriveDecisionViews in decisionStatus.js), so a page load reads each
  * decision once.
  */

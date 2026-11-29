@@ -316,7 +316,7 @@ async function getOne(area, key, fallback) {
   return value ?? fallback;
 }
 
-/** Remembers "Save for 24 hours" on this checkout (local only), for the return-within-cooldown signal. */
+/** Remembers "Wait 24 hours" on this checkout (local only), for the return-within-cooldown signal. */
 function rememberSave(checkoutKey, now) {
   return serially(SAVED_KEY, async () => {
     const saved = await getOne('local', SAVED_KEY, {});
@@ -405,7 +405,7 @@ function isDevelopmentInstall() {
 }
 
 /**
- * The impulse score and Ignore & Buy cooldown for the checkout shown in this tab.
+ * The impulse score and Buy anyway cooldown for the checkout shown in this tab.
  * The first answer for a tab and checkout is stored, so refreshing the page or
  * reopening the overlay returns the same cooldown end time instead of a new one.
  */

@@ -1,8 +1,8 @@
 import { formatPrice } from './price.js';
 
 /*
- * The short "Saved $X toward <goal>" confirmation shown on the store page after
- * "Save for 24 hours". Lives in a closed shadow root, so the page's CSS can't reach
+ * The short "Held back $X for <goal>" confirmation shown on the store page after
+ * "Wait 24 hours". Lives in a closed shadow root, so the page's CSS can't reach
  * it, and disappears by itself. Text is set with textContent only.
  */
 
@@ -115,10 +115,10 @@ function showToast({ title, sub, icon = '✓', tone = 'ok', actionLabel, onActio
   return host;
 }
 
-/** Shows "Saved $249.99 toward Stocks" (or "Saved $249.99" without a goal). */
+/** Shows "Held back $249.99 for Stocks" (or "Held back $249.99" without a goal). */
 export function showSavedToast({ total, goalName, sub = 'Come back in 24 hours if you still want it.' }) {
   return showToast({
-    title: goalName ? `Saved ${formatPrice(total)} toward ${goalName}` : `Saved ${formatPrice(total)}`,
+    title: goalName ? `Held back ${formatPrice(total)} for ${goalName}` : `Held back ${formatPrice(total)}`,
     sub,
   });
 }

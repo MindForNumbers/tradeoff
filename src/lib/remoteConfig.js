@@ -14,12 +14,12 @@ const DEFAULTS = {
   coach_template_id: 'tradeoff-coach-v1-0-0',
   // The agent's cloud fallback (I5): a Gemini model called with function calling.
   agent_cloud_model: 'gemini-3.5-flash-lite',
-  // Boss Mechanics (extension overlay): impulse-score thresholds and Ignore & Buy cooldowns.
+  // Boss Mechanics (extension overlay): impulse-score thresholds and Buy anyway cooldowns.
   boss_medium_threshold: DEFAULT_BOSS_CONFIG.mediumThreshold,
   boss_high_threshold: DEFAULT_BOSS_CONFIG.highThreshold,
   boss_medium_cooldown_seconds: DEFAULT_BOSS_CONFIG.mediumCooldownSeconds,
   boss_high_cooldown_seconds: DEFAULT_BOSS_CONFIG.highCooldownSeconds,
-  // The most Coach rules can bring the Ignore & Buy wait to (I4b; the score's own cooldown is never cut).
+  // The most Coach rules can bring the Buy anyway wait to (I4b; the score's own cooldown is never cut).
   boss_max_cooldown_seconds: DEFAULT_BOSS_CONFIG.maxCooldownSeconds,
 };
 
@@ -80,7 +80,7 @@ function intValue(rc, key) {
 }
 
 /**
- * Boss Mechanics settings: when Ignore & Buy gets a cooldown and for how long.
+ * Boss Mechanics settings: when Buy anyway gets a cooldown and for how long.
  * Tunable without a release. Invalid values fall back to the code defaults.
  * Always resolves.
  */

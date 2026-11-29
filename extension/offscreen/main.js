@@ -14,7 +14,7 @@
  *   tradeoff:set-tone    -> save the user's tone to users/{uid}.tone (overrides the Remote Config default)
  *   tradeoff:pick-total  -> Gemini Nano picks an unknown store's total from page snippets (on this device only)
  *   tradeoff:confirm-decision -> an order confirmation page was seen: mark the matching
- *                           "Ignore & Buy" decision confirmed (confirmed: true, confirmedAt)
+ *                           "Buy anyway" decision confirmed (confirmed: true, confirmedAt)
  *   tradeoff:goal-preview -> the hover goal bar's selected goal and monthly savings (read only;
  *                           reuses the last loaded context for a few minutes, so hovering
  *                           doesn't read Firestore again and again)

@@ -54,7 +54,7 @@ function frameDisplayed(frame) {
  * message, from our own frame and origin) and the frame is still in the page and visible.
  * That, not open() returning true, is when the overlay counts as shown.
  * onDecision(decision, { goalName }) is called with 'save' or 'buy' after verifying the
- * sender. goalName (save only, may be null) is for the page's "Saved $X toward …" toast.
+ * sender. goalName (save only, may be null) is for the page's "Held back $X for …" toast.
  * onFailed() is called if the overlay never loads; the frame is already gone by then.
  * open() returns false (and shows nothing) if any TradeOff overlay is already on the page.
  */

@@ -3,8 +3,8 @@
  * users/{uid}.rules, and enforced by the extension's Boss Mechanics. Pure, shared by the
  * dashboard, the extension's background, and the tests. firestore.rules checks the same bounds.
  *
- * Rules only ever add friction to "Ignore & Buy", at every impulse level, up to a total of 60 s
- * (Remote Config boss_max_cooldown_seconds). "Save for 24 hours" is never locked. When the impulse
+ * Rules only ever add friction to "Buy anyway", at every impulse level, up to a total of 60 s
+ * (Remote Config boss_max_cooldown_seconds). "Wait 24 hours" is never locked. When the impulse
  * score doesn't arrive in time the overlay unlocks after 4 seconds, but rules that did arrive
  * still apply.
  *
@@ -89,17 +89,17 @@ export function ruleName(rule) {
   }
 }
 
-/** What the rule does, in one line: "+30 s on Ignore & Buy from 11 pm to 4 am". */
+/** What the rule does, in one line: "+30 s on Buy anyway from 11 pm to 4 am". */
 export function describeRule(rule) {
   switch (rule.type) {
     case 'night_pause':
-      return `+${rule.seconds} s on Ignore & Buy from ${hourLabel(rule.startHour)} to ${hourLabel(rule.endHour)}`;
+      return `+${rule.seconds} s on Buy anyway from ${hourLabel(rule.startHour)} to ${hourLabel(rule.endHour)}`;
     case 'ad_pause':
-      return `+${rule.seconds} s on Ignore & Buy when you arrive from an ad or social media`;
+      return `+${rule.seconds} s on Buy anyway when you arrive from an ad or social media`;
     case 'site_cooldown':
-      return `+${rule.seconds} s on Ignore & Buy at ${rule.store}${rule.weekdaysOnly ? ' on weekdays' : ''}`;
+      return `+${rule.seconds} s on Buy anyway at ${rule.store}${rule.weekdaysOnly ? ' on weekdays' : ''}`;
     case 'daily_cap':
-      return `+${rule.seconds} s on Ignore & Buy once today's confirmed purchases pass ${money.format(rule.amount)}`;
+      return `+${rule.seconds} s on Buy anyway once today's confirmed purchases pass ${money.format(rule.amount)}`;
     default:
       return '';
   }

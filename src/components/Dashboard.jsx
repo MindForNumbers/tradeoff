@@ -203,12 +203,12 @@ function DashboardView({ user }) {
   const now = useNow();
   // Calm-day streak (no confirmed purchase at a high impulse level), for the header chip.
   const streak = useMemo(() => (history.items ? computeStreak(history.items, new Date(now)) : null), [history.items, now]);
-  // Total Money Saved, the "Ignore & Buy" decisions and Recent decisions, all from the one listener.
+  // Money held back, the "Buy anyway" decisions and Recent decisions, all from the one listener.
   const views = useMemo(() => deriveDecisionViews(history.items ?? []), [history.items]);
   const savings = { loading: history.loading, ...views.saved };
   const recent = { loading: history.loading, items: views.recent };
-  // "Didn't buy": continued to checkout, but no order confirmation within 24 hours.
-  // Shown on its own; not part of Total Money Saved.
+  // "Changed your mind": went ahead ("Buy anyway"), but no order confirmation within 24 hours.
+  // Shown on its own; not part of Money held back.
   const didntBuy = useMemo(() => ({ loading: history.loading, ...summarizeDidntBuy(views.continued, now) }), [history.loading, views, now]);
 
   // Decisions saved by the Chrome extension (users/{uid}/intercepts), live: the newest 500.
@@ -391,7 +391,7 @@ function TotalSavedCard({ savings, didntBuy, stats, loading }) {
         <div>
           <p className="flex items-center gap-2 text-sm font-medium text-emerald-300">
             <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 shadow-[0_0_8px] shadow-emerald-400" />
-            Total Money Saved
+            Money held back
           </p>
           {savings.loading ? (
             <div className="mt-3 h-14 w-64 animate-pulse rounded-xl bg-white/5" />
@@ -404,19 +404,19 @@ function TotalSavedCard({ savings, didntBuy, stats, loading }) {
             {savings.loading
               ? 'Loading your decisions…'
               : savings.count > 0
-                ? `From ${savings.count} ${savings.count === 1 ? 'purchase' : 'purchases'} you saved instead of buying`
-                : 'Choose "Save for 24 hours" at a checkout to start counting'}
+                ? `From ${savings.count} ${savings.count === 1 ? 'checkout' : 'checkouts'} you chose to wait on instead of buying`
+                : 'Choose "Wait 24 hours" at a checkout to start counting'}
           </p>
           {!didntBuy.loading && didntBuy.count > 0 && (
             <p className="mt-1 text-sm text-teal-300/90">
-              {`You also changed your mind on ${didntBuy.count} ${didntBuy.count === 1 ? 'purchase' : 'purchases'} (${formatMoney(didntBuy.total)}) after continuing to checkout. Not counted above.`}
+              {`You also changed your mind on ${didntBuy.count} ${didntBuy.count === 1 ? 'checkout' : 'checkouts'} (${formatMoney(didntBuy.total)}) after you went ahead. Not counted above.`}
             </p>
           )}
         </div>
 
         <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4 md:w-[30rem]">
-          <Stat label="Saves" value={savings.loading ? '–' : savings.count} />
-          <Stat label="Didn't buy" value={didntBuy.loading ? '–' : didntBuy.count} />
+          <Stat label="Waited" value={savings.loading ? '–' : savings.count} />
+          <Stat label="Changed your mind" value={didntBuy.loading ? '–' : didntBuy.count} />
           <Stat label="Goals" value={stats.count} />
           <Stat label="Goal progress" value={`${Math.round(stats.progress)}%`} />
         </dl>
@@ -489,18 +489,17 @@ function useNow(intervalMs = 60_000) {
 
 // What became of each decision (decisionStatus.js): the label, its pill and a screen-reader hint.
 const STATUS_UI = {
-  saved: { label: 'Saved', className: 'bg-emerald-500/15 text-emerald-300' },
+  saved: { label: 'Waiting', className: 'bg-emerald-500/15 text-emerald-300', hint: '"Wait 24 hours": held back, not bought' },
   bought: { label: 'Bought', className: 'bg-amber-500/15 text-amber-300', hint: 'the order was confirmed' },
   continued: {
-    label: 'Continued to checkout',
+    label: 'Went ahead',
     className: 'bg-sky-500/10 text-sky-300',
-    hint: 'waiting for an order confirmation, up to 24 hours',
+    hint: '"Buy anyway": waiting up to 24 hours for an order confirmation',
   },
   'didnt-buy': {
-    label: "Didn't buy",
+    label: 'Changed your mind',
     className: 'bg-zinc-500/10 text-zinc-300',
-    pill: 'Changed your mind',
-    hint: 'no order confirmation within 24 hours',
+    hint: 'went ahead, but no order confirmation within 24 hours',
   },
 };
 

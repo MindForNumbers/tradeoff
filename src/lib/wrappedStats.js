@@ -115,7 +115,7 @@ function topOf(scores, order) {
  *     onDeviceShare }, streak }
  * Bought counts confirmed orders and old 'bought' records (before R2); only confirmed: true
  * decisions are "order confirmed".
- * Riskiest hour band and day: where "Ignore & Buy" decisions and high impulse levels clustered
+ * Riskiest hour band and day: where "Buy anyway" decisions and high impulse levels clustered
  * (each counts one point). Average impulse level: the mean of low = 1, medium = 2, high = 3,
  * as a label. On-device share: of the decisions an AI answered for (on-device or cloud).
  */

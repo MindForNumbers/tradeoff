@@ -42,7 +42,7 @@ export default function Popup() {
 
         {!online && (
           <p role="status" className="rounded-xl border border-amber-400/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
-            You&apos;re offline. TradeOff still pauses checkouts and writes reality checks on this device; saves sync when
+            You&apos;re offline. TradeOff still pauses checkouts and writes reality checks on this device; your choices sync when
             you reconnect.
           </p>
         )}
@@ -129,7 +129,7 @@ function Account({ popup }) {
     return (
       <section aria-labelledby="popup-signin" className={card}>
         <h2 id="popup-signin" className="text-sm font-medium text-white">
-          Sign in to track what you save
+          Sign in to track what you hold back
         </h2>
         <p className="mt-1 text-xs text-zinc-400">
           Use the Google account from your TradeOff dashboard. TradeOff still steps in at checkout without it.
@@ -166,19 +166,19 @@ function Account({ popup }) {
       {saves ? (
         <dl className="mt-3 grid grid-cols-2 gap-2.5">
           <Stat
-            label="Saved today"
+            label="Held back today"
             value={money.format(saves.today.amount)}
-            note={saves.today.count === 0 ? 'No saves yet today' : `${saves.today.count} ${saves.today.count === 1 ? 'save' : 'saves'}`}
+            note={saves.today.count === 0 ? 'No waits yet today' : `${saves.today.count} ${saves.today.count === 1 ? 'checkout' : 'checkouts'} waiting`}
           />
           <Stat
-            label="Total saved"
+            label="Money held back"
             value={money.format(saves.total.amount)}
-            note={saves.total.count === 0 ? 'None yet' : `${saves.total.count} ${saves.total.count === 1 ? 'save' : 'saves'}`}
+            note={saves.total.count === 0 ? 'None yet' : `from ${saves.total.count} ${saves.total.count === 1 ? 'wait' : 'waits'}`}
           />
         </dl>
       ) : (
         <p className="mt-3 text-xs text-zinc-400">
-          Your savings didn&apos;t load just now.{' '}
+          Your totals didn&apos;t load just now.{' '}
           <button
             type="button"
             onClick={popup.reload}

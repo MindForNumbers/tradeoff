@@ -1,5 +1,5 @@
 /*
- * Order confirmations: which "Ignore & Buy" decision (decision 'continued') an order
+ * Order confirmations: which "Buy anyway" decision (decision 'continued') an order
  * confirmation page belongs to. Pure, unit-tested; the offscreen document applies it to the
  * user's recent decisions and sets confirmed: true and confirmedAt on the match.
  */
@@ -31,7 +31,7 @@ export function pickDecisionToConfirm(records, { store, total, now = Date.now() 
     .filter((r) => r && r.decision === 'continued' && r.store === store && typeof r.createdAt === 'number')
     .filter((r) => r.createdAt <= now + 60_000 && now - r.createdAt < window)
     .sort((a, b) => b.createdAt - a.createdAt);
-  if (forStore.length === 0) return { id: null, reason: 'no "Ignore & Buy" decision for this store in the time window' };
+  if (forStore.length === 0) return { id: null, reason: 'no "Buy anyway" decision for this store in the time window' };
   if (total === null) {
     const latest = forStore[0];
     return latest.confirmed === true || latest.confirmed === false

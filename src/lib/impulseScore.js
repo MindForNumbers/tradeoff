@@ -21,10 +21,10 @@
  *   Back 24 h to 7 days after saving it        -25    "Waited 24 hours"  (deliberate)
  *
  * Levels and cooldowns (Remote Config, these are the code defaults):
- *   low    score < 40         Ignore & Buy available at once
+ *   low    score < 40         Buy anyway available at once
  *   medium 40 <= score < 70   10 s cooldown
  *   high   score >= 70        30 s cooldown
- * "Save for 24 hours" is always available at once.
+ * "Wait 24 hours" is always available at once.
  */
 
 export const BASE_POINTS = 10;
@@ -46,7 +46,7 @@ export const RUSHED_SECONDS = 60;
 export const QUICK_SECONDS = 120;
 export const LATE_NIGHT_START_HOUR = 23; // 11 pm
 export const LATE_NIGHT_END_HOUR = 4; // until 3:59 am
-export const COOLDOWN_WINDOW_MS = 24 * 60 * 60 * 1000; // "Save for 24 hours"
+export const COOLDOWN_WINDOW_MS = 24 * 60 * 60 * 1000; // "Wait 24 hours"
 export const WAITED_WINDOW_MS = 7 * 24 * 60 * 60 * 1000; // after this, an old save no longer counts
 
 export const IMPULSE_LEVELS = ['low', 'medium', 'high'];
@@ -166,7 +166,7 @@ export function impulseLevel(score, config = DEFAULT_BOSS_CONFIG) {
   return 'low';
 }
 
-/** Seconds that Ignore & Buy stays locked for a level. Low is always 0. */
+/** Seconds that Buy anyway stays locked for a level. Low is always 0. */
 export function cooldownSeconds(level, config = DEFAULT_BOSS_CONFIG) {
   if (level === 'high') return config.highCooldownSeconds;
   if (level === 'medium') return config.mediumCooldownSeconds;

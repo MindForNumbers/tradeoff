@@ -109,7 +109,7 @@ describe('levels and cooldowns', () => {
     assert.equal(impulseLevel(100), 'high');
   });
 
-  it('locks Ignore & Buy for 0, 10 and 30 seconds by default', () => {
+  it('locks Buy anyway for 0, 10 and 30 seconds by default', () => {
     assert.equal(cooldownSeconds('low'), 0);
     assert.equal(cooldownSeconds('medium'), 10);
     assert.equal(cooldownSeconds('high'), 30);

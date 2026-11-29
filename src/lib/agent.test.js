@@ -125,7 +125,7 @@ describe('the number check: every number must come from a tool result', () => {
     const out = await runAgentLoop({ step, data: data(), route: 'on-device' });
     assert.equal(out.validated, false);
     assert.match(out.reason, /isn't in the stats/);
-    assert.equal(out.text, 'TradeOff paused 3 checkouts this week. You spent $98.00 on 1 confirmed purchase. 1 checkout worth $30.00 went ahead to checkout without a confirmed order. You snoozed 1 checkout worth $249.99.');
+    assert.equal(out.text, 'TradeOff paused 3 checkouts this week. You spent $98.00 on 1 confirmed purchase. 1 checkout worth $30.00 went ahead without a confirmed order. You held back $249.99 by waiting on 1 checkout.');
   });
 
   it('numbers with no tool call at all are refused; shaming is refused', () => {
@@ -194,7 +194,7 @@ describe('reading Gemini Nano’s steps (structured output)', () => {
 });
 
 describe('clear money facts: checkouts, spent (confirmed only), continued, saved', () => {
-  // 23 Ignore & Buy checkouts, only 6 confirmed; 4 snoozed.
+  // 23 Buy anyway checkouts, only 6 confirmed; 4 snoozed.
   const many = [
     ...Array.from({ length: 6 }, (_, i) => ({ decision: 'continued', confirmed: true, amount: 100, store: 'allbirds.com', itemName: 'A', createdAt: at(20 + (i % 5), 12) })),
     ...Array.from({ length: 17 }, (_, i) => ({ decision: 'continued', amount: 50, store: 'Northwind Supply (demo)', itemName: 'B', createdAt: at(20 + (i % 5), 13) })),
@@ -206,10 +206,10 @@ describe('clear money facts: checkouts, spent (confirmed only), continued, saved
     const r = runTool('get_stats', { period: 'month' }, d);
     assert.equal(r.checkoutsPaused, 27);
     assert.deepEqual(r.moneySpent, { amount: '$600.00', confirmedPurchases: 6 });
-    assert.equal(r.continuedNotConfirmed.checkouts, 17);
-    assert.equal(r.continuedNotConfirmed.amount, '$850.00');
-    assert.deepEqual(r.moneySaved, { amount: '$999.96', snoozedCheckouts: 4 });
-    assert.deepEqual(r.byStore[0], { store: 'Northwind Supply (demo)', checkoutsPaused: 21, moneySpent: '$0.00', confirmedPurchases: 0, moneySaved: '$999.96', snoozedCheckouts: 4, continuedNotConfirmed: '$850.00' });
+    assert.equal(r.wentAheadNoOrder.checkouts, 17);
+    assert.equal(r.wentAheadNoOrder.amount, '$850.00');
+    assert.deepEqual(r.moneyHeldBack, { amount: '$999.96', waitedCheckouts: 4 });
+    assert.deepEqual(r.byStore[0], { store: 'Northwind Supply (demo)', checkoutsPaused: 21, moneySpent: '$0.00', confirmedPurchases: 0, moneyHeldBack: '$999.96', waitedCheckouts: 4, wentAheadNoOrder: '$850.00' });
   });
 
   it('on the device the results are shorter but use the same fields (6 confirmed purchases, not 23)', () => {
@@ -252,7 +252,7 @@ describe('goal questions get a concrete answer', () => {
         "At $600.00 a month, that's about 6.3 months.",
         'Saving $50.00 more a month ($650.00) would get you there in about 5.8 months, about 2 weeks sooner.',
         "If this month's $98.00 in purchases had gone to Stocks, you'd reach it 5 days sooner.",
-        'This month you snoozed 1 checkout worth $40.00 instead of buying right away.',
+        'This month you held back $40.00 by waiting on 1 checkout instead of buying right away.',
       ],
     });
   });
@@ -334,7 +334,7 @@ describe('goal questions get a concrete answer', () => {
 });
 
 describe('money answers keep each count with its own amount', () => {
-  const seen = [{ checkoutsPaused: 44, moneySpent: { amount: '$1,499.94', confirmedPurchases: 6 }, moneySaved: { amount: '$5,638.71', snoozedCheckouts: 18 }, continuedNotConfirmed: { amount: '$4,999.80', checkouts: 20 } }];
+  const seen = [{ checkoutsPaused: 44, moneySpent: { amount: '$1,499.94', confirmedPurchases: 6 }, moneyHeldBack: { amount: '$5,638.71', waitedCheckouts: 18 }, wentAheadNoOrder: { amount: '$4,999.80', checkouts: 20 } }];
 
   it('"saving $5,638.71 by pausing 44 checkouts" is refused: that amount is the 18 snoozed checkouts', () => {
     assert.match(checkAnswer('You protected $5,638.71 by pausing 44 checkouts.', seen).reason, /count doesn't match its amount/);
@@ -342,8 +342,8 @@ describe('money answers keep each count with its own amount', () => {
   });
 
   it('matched pairs are kept', () => {
-    assert.deepEqual(checkAnswer('TradeOff paused 44 checkouts this month. You snoozed 18 checkouts worth $5,638.71 and spent $1,499.94 on 6 confirmed purchases.', seen), { ok: true });
-    assert.deepEqual(checkAnswer('You kept $5,638.71 by snoozing 18 checkouts.', seen), { ok: true });
+    assert.deepEqual(checkAnswer('TradeOff paused 44 checkouts this month. You held back $5,638.71 by waiting on 18 checkouts and spent $1,499.94 on 6 confirmed purchases.', seen), { ok: true });
+    assert.deepEqual(checkAnswer('You kept $5,638.71 by waiting on 18 checkouts.', seen), { ok: true });
   });
 
   it('turning a fact around is caught; hypotheticals are fine', () => {
@@ -359,14 +359,14 @@ describe('money facts as sentences written in code', () => {
     assert.deepEqual(runTool('get_stats', { period: 'week' }, data()).facts, [
       'TradeOff paused 3 checkouts this week.',
       'You spent $98.00 on 1 confirmed purchase.',
-      '1 checkout worth $30.00 went ahead to checkout without a confirmed order.',
-      'You snoozed 1 checkout worth $249.99.',
+      '1 checkout worth $30.00 went ahead without a confirmed order.',
+      'You held back $249.99 by waiting on 1 checkout.',
     ]);
   });
 
   it('an answer that writes a field name is replaced by the sentences', () => {
-    const seen = [{ continuedNotConfirmed: { amount: '$4,999.80', checkouts: 20 } }];
-    assert.match(checkAnswer('You also had $4,999.80 in continuedNotConfirmed across 20 checkouts.', seen).reason, /field name \(continuedNotConfirmed\)/);
+    const seen = [{ wentAheadNoOrder: { amount: '$4,999.80', checkouts: 20 } }];
+    assert.match(checkAnswer('You also had $4,999.80 in wentAheadNoOrder across 20 checkouts.', seen).reason, /field name \(wentAheadNoOrder\)/);
   });
 });
 
@@ -414,8 +414,8 @@ describe('compose mode: code writes the facts; the model only picks fact IDs and
     assert.deepEqual(plan.facts, [
       { id: 1, text: 'TradeOff paused 50 checkouts this month.', required: true },
       { id: 2, text: 'You spent $1,499.94 on 6 confirmed purchases.', required: false },
-      { id: 3, text: '9 checkouts worth $2,249.91 went ahead to checkout without a confirmed order.', required: false },
-      { id: 4, text: 'You snoozed 35 checkouts worth $5,808.68.', required: false },
+      { id: 3, text: '9 checkouts worth $2,249.91 went ahead without a confirmed order.', required: false },
+      { id: 4, text: 'You held back $5,808.68 by waiting on 35 checkouts.', required: false },
       { id: 5, text: 'At Northwind Supply (demo), you spent $1,499.94 on 6 confirmed purchases.', required: false },
     ]);
     assert.deepEqual(plan.calls, [{ name: 'get_stats', args: { period: 'month' } }]);
@@ -462,8 +462,8 @@ describe('compose mode: code writes the facts; the model only picks fact IDs and
       assert.match(check.reason, why, text);
     }
     for (const text of [
-      'TradeOff paused 50 checkouts this month. You snoozed 35 checkouts worth $5,808.68.',
-      '9 checkouts worth $2,249.91 went ahead to checkout without a confirmed order.',
+      'TradeOff paused 50 checkouts this month. You held back $5,808.68 by waiting on 35 checkouts.',
+      '9 checkouts worth $2,249.91 went ahead without a confirmed order.',
       'You spent $1,499.94 on 6 confirmed purchases.',
     ]) assert.equal(checkAnswer(text, seen).ok, true, text);
   });
@@ -478,7 +478,7 @@ describe('compose mode: code writes the facts; the model only picks fact IDs and
   it('the facts are printed verbatim and in their order, whatever order the model gives; then its advice', () => {
     const plan = planCompose('Where did my money go this month?', month);
     const out = finishCompose(plan, { factIds: [4, 2], advice: 'Snoozing gives you room to decide. Keep that habit going.' }, { stores });
-    assert.equal(out.text, 'TradeOff paused 50 checkouts this month. You spent $1,499.94 on 6 confirmed purchases. You snoozed 35 checkouts worth $5,808.68. Snoozing gives you room to decide. Keep that habit going.');
+    assert.equal(out.text, 'TradeOff paused 50 checkouts this month. You spent $1,499.94 on 6 confirmed purchases. You held back $5,808.68 by waiting on 35 checkouts. Snoozing gives you room to decide. Keep that habit going.');
     assert.equal(out.adviceFromModel, true);
   });
 
@@ -487,7 +487,7 @@ describe('compose mode: code writes the facts; the model only picks fact IDs and
     const out = finishCompose(plan, { factIds: [1, 4], advice: 'TradeOff paused 50 checkouts this month, saving you $5,638.71.' }, { stores });
     assert.equal(out.adviceFromModel, false);
     assert.match(out.reason, /number or an amount/);
-    assert.equal(out.text, `TradeOff paused 50 checkouts this month. You snoozed 35 checkouts worth $5,808.68. ${CODE_ADVICE.money}`);
+    assert.equal(out.text, `TradeOff paused 50 checkouts this month. You held back $5,808.68 by waiting on 35 checkouts. ${CODE_ADVICE.money}`);
   });
 
   it('advice is checked: no numbers or number words, no store names, no reason a chosen fact doesn’t name, no offers, no shaming, at most 2 sentences', () => {
@@ -550,7 +550,7 @@ describe('compose mode: code writes the facts; the model only picks fact IDs and
 
 describe('the budget route', () => {
   const weeks = { ...data(), records: [
-    // 8 weeks: confirmed $100 every week, plus 4 Ignore & Buy checkouts with no order.
+    // 8 weeks: confirmed $100 every week, plus 4 Buy anyway checkouts with no order.
     ...Array.from({ length: 8 }, (_, i) => ({ decision: 'continued', confirmed: true, amount: 100, store: 's', createdAt: new Date(NOW.getTime() - (i * 7 + 1) * 86_400_000) })),
     ...Array.from({ length: 4 }, (_, i) => ({ decision: 'continued', confirmed: false, amount: 40, store: 's', createdAt: new Date(NOW.getTime() - (i * 7 + 2) * 86_400_000) })),
   ] };
@@ -559,7 +559,7 @@ describe('the budget route', () => {
     const b = budgetFacts(weeks);
     assert.deepEqual(b.facts, [
       'Over the last 8 weeks, you spent about $100.00 a week on confirmed purchases (about $433.33 a month).',
-      'Of your 12 “Ignore & Buy” checkouts, 4 (33%) didn\'t end in a confirmed order.',
+      'Of your 12 “Buy anyway” checkouts, 4 (33%) didn\'t end in a confirmed order.',
       'A weekly cap of $80.00, about 20% below your average, would be a gentle place to start.',
       "That's about $10.00 a day.",
     ]);

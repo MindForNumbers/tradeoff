@@ -12,7 +12,7 @@ describe('what became of a decision (dashboard)', () => {
     assert.equal(decisionStatus({ decision: 'bought', createdAt: ago(48 * H) }, NOW), 'bought');
   });
 
-  it('"Ignore & Buy": bought once confirmed', () => {
+  it('"Buy anyway": bought once confirmed', () => {
     assert.equal(decisionStatus({ decision: 'continued', confirmed: true, createdAt: ago(H) }, NOW), 'bought');
     assert.equal(decisionStatus({ decision: 'continued', confirmed: true, createdAt: ago(48 * H) }, NOW), 'bought');
   });

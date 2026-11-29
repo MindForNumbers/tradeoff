@@ -9,8 +9,8 @@ const NOW = new Date(2026, 10, 25, 20, 0); // Wednesday
 const at = (day, hour = 12) => new Date(2026, 10, day, hour, 0);
 const rec = (o) => ({ decision: 'saved', amount: 50, store: 'shop.example.com', route: 'on-device', createdAt: at(20), ...o });
 
-// 4 late-night checkouts, 3 ended in Ignore & Buy; allbirds.com 4 checkouts, 3 Ignore & Buy (weekdays);
-// 2 high-pull Ignore & Buy; confirmed purchases on 2 days ($80 and $120).
+// 4 late-night checkouts, 3 ended in Buy anyway; allbirds.com 4 checkouts, 3 Buy anyway (weekdays);
+// 2 high-pull Buy anyway; confirmed purchases on 2 days ($80 and $120).
 const records = [
   rec({ decision: 'continued', confirmed: true, amount: 80, store: 'allbirds.com', impulseLevel: 'high', createdAt: at(23, 23) }),
   rec({ decision: 'continued', confirmed: true, amount: 120, store: 'allbirds.com', impulseLevel: 'high', createdAt: at(24, 1) }),
@@ -26,9 +26,9 @@ describe('coach suggestions: chosen in code from the stats', () => {
   it('up to 3, strongest first, each a valid rule with a reason from the numbers', () => {
     assert.equal(enough, true);
     assert.deepEqual(suggestions.map((s) => s.type), ['night_pause', 'site_cooldown', 'ad_pause']);
-    assert.equal(suggestions[0].reason, '3 of your 4 late-night checkouts ended in Ignore & Buy.');
-    assert.equal(suggestions[1].reason, '3 of your 4 checkouts at allbirds.com ended in Ignore & Buy.');
-    assert.equal(suggestions[2].reason, 'Both of your 2 high-pull checkouts ended in Ignore & Buy.');
+    assert.equal(suggestions[0].reason, 'You went ahead in 3 of your 4 late-night checkouts.');
+    assert.equal(suggestions[1].reason, 'You went ahead in 3 of your 4 checkouts at allbirds.com.');
+    assert.equal(suggestions[2].reason, 'You went ahead in both of your 2 high-pull checkouts.');
     assert.deepEqual(suggestions[1].params, { seconds: 20, store: 'allbirds.com', weekdaysOnly: true });
     for (const s of suggestions) assert.ok(parseRule({ id: 'x', type: s.type, enabled: true, ...s.params }), s.type);
     // The code's fact alone is shown as is; as an AI answer it would lack "how the rule helps".
@@ -51,22 +51,22 @@ describe('coach suggestions: chosen in code from the stats', () => {
 
   it('the cloud gets the code’s fact sentence, the rule’s name and what it does; no store name', () => {
     assert.deepEqual(coachCloudVariables(suggestions[0]), {
-      fact: '3 of your 4 late-night checkouts ended in Ignore & Buy.',
+      fact: 'You went ahead in 3 of your 4 late-night checkouts.',
       rule: 'late-night pause',
-      ruleEffect: 'adds 30 seconds before Ignore & Buy unlocks late at night',
+      ruleEffect: 'adds 30 seconds before Buy anyway unlocks late at night',
     });
     assert.deepEqual(coachCloudVariables(suggestions[1]), {
-      fact: '3 of your 4 checkouts at a single store ended in Ignore & Buy.',
+      fact: 'You went ahead in 3 of your 4 checkouts at a single store.',
       rule: 'store pause',
-      ruleEffect: 'adds 20 seconds before Ignore & Buy unlocks at that store on weekdays',
+      ruleEffect: 'adds 20 seconds before Buy anyway unlocks at that store on weekdays',
     });
     assert.ok(!JSON.stringify(suggestions.map((x) => coachCloudVariables(x))).includes('allbirds'));
   });
 
   it('Nano gets the same instructions, with the store named in the fact and the effect', () => {
     const prompt = buildCoachPrompt(suggestions[1]);
-    assert.match(prompt, /Fact: 3 of your 4 checkouts at allbirds\.com ended in Ignore & Buy\./);
-    assert.match(prompt, /What the rule does: adds 20 seconds before Ignore & Buy unlocks at allbirds\.com on weekdays/);
+    assert.match(prompt, /Fact: You went ahead in 3 of your 4 checkouts at allbirds\.com\./);
+    assert.match(prompt, /What the rule does: adds 20 seconds before Buy anyway unlocks at allbirds\.com on weekdays/);
     assert.match(prompt, /Don't describe a count of 1 or 2 as frequent or often\./);
     assert.match(prompt, /The fact below is already correct\. Keep its meaning and every number in it exactly as written/);
   });
@@ -74,12 +74,12 @@ describe('coach suggestions: chosen in code from the stats', () => {
   it('the sentence must keep the fact’s numbers, add no others, and say how the rule helps', () => {
     const s = suggestions[0];
     const ok = (t) => validateCoachReason(t, s).ok;
-    assert.equal(ok('3 of your 4 late-night checkouts ended in Ignore & Buy, so a 30-second late-night pause gives you a moment to decide.'), true);
+    assert.equal(ok('You went ahead in 3 of your 4 late-night checkouts, so a 30-second late-night pause gives you a moment to decide.'), true);
     // the console test's misreading: the right numbers, but a different meaning and no "how it helps"
     assert.equal(validateCoachReason('3 out of the last 4 checkouts happened during late-night hours.', s).reason, "it doesn't say how the rule could help");
-    assert.equal(ok('Most of your late-night checkouts ended in Ignore & Buy, so a late-night pause gives you a moment to decide before you buy.'), false, 'the fact’s numbers are missing');
-    assert.equal(ok('3 of your 5 late-night checkouts ended in Ignore & Buy, so a pause gives you a moment to decide.'), false, 'a number that isn’t in the stats');
-    assert.equal(ok('3 of your 4 late-night checkouts ended in Ignore & Buy, so waiting 24 hours helps you decide.'), false, 'an extra number');
+    assert.equal(ok('You went ahead in most of your late-night checkouts, so a late-night pause gives you a moment to decide before you buy.'), false, 'the fact’s numbers are missing');
+    assert.equal(ok('You went ahead in 3 of your 5 late-night checkouts, so a pause gives you a moment to decide.'), false, 'a number that isn’t in the stats');
+    assert.equal(ok('You went ahead in 3 of your 4 late-night checkouts, so waiting 24 hours helps you decide.'), false, 'an extra number');
     assert.equal(ok('You failed 3 of 4 late-night checkouts, so a pause would stop the bad habit.'), false, 'shaming');
     const cap = coachSuggestions(records, { now: NOW, rules: [{ id: 'a', type: 'night_pause', enabled: true, seconds: 30, startHour: 23, endHour: 4 }], dismissed: ['site_cooldown:allbirds.com', 'ad_pause'] }).suggestions[0];
     assert.equal(cap.type, 'daily_cap');
@@ -89,9 +89,9 @@ describe('coach suggestions: chosen in code from the stats', () => {
     );
     assert.match(validateCoachReason('You confirmed purchases on 2 days, so a pause after $100.00 gives you a moment to check in.', cap).reason, /missing/);
     const site = suggestions[1];
-    assert.equal(validateCoachReason('3 of your 4 checkouts at allbirds ended in Ignore & Buy, so a short pause gives you a moment.', site, { onDevice: true }).ok, false, 'store name mangled');
-    assert.equal(validateCoachReason('3 of your 4 checkouts at allbirds.com ended in Ignore & Buy, so a 20-second pause there gives you a moment.', site, { onDevice: true }).ok, true);
-    assert.equal(validateCoachReason('3 of your 4 checkouts at a single store ended in Ignore & Buy, so a 20-second pause there gives you a moment.', site).ok, true, 'the cloud never has the name');
+    assert.equal(validateCoachReason('You went ahead in 3 of your 4 checkouts at allbirds, so a short pause gives you a moment.', site, { onDevice: true }).ok, false, 'store name mangled');
+    assert.equal(validateCoachReason('You went ahead in 3 of your 4 checkouts at allbirds.com, so a 20-second pause there gives you a moment.', site, { onDevice: true }).ok, true);
+    assert.equal(validateCoachReason('You went ahead in 3 of your 4 checkouts at a single store, so a 20-second pause there gives you a moment.', site).ok, true, 'the cloud never has the name');
   });
 });
 

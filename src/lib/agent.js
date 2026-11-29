@@ -26,7 +26,7 @@ export const AGENT_INSTRUCTIONS = [
   'You are TradeOff, a warm, non-judgemental money coach inside a browser extension that pauses impulse purchases at checkout.',
   'Answer in 2 to 4 short sentences. Plain text: no markdown, lists or emojis.',
   "Read-only tools (get_stats, list_decisions, get_goals, get_rules) never need permission: call them right away, and never offer to look something up. Every number you write must come from a tool result, copied exactly as written (money as given, for example $10,999.56). Never invent, round, add up or estimate numbers.",
-  'Words: a "checkout" is any checkout TradeOff paused. Only confirmed purchases are "purchases" or money "spent" (moneySpent). Snoozed checkouts are money saved (moneySaved). continuedNotConfirmed is money taken to checkout without a confirmed order: never call it spent.',
+  'Words: a "checkout" is any checkout TradeOff paused. Only confirmed purchases are "purchases" or money "spent" (moneySpent). Checkouts the user chose to wait on ("Wait 24 hours") are money held back (moneyHeldBack); say "held back", never "saved". wentAheadNoOrder is checkouts where the user went ahead ("Buy anyway") without a confirmed order: never call it spent or held back; if no order came, they changed their mind.',
   'For a goal question: call get_goals, then build the answer from that goal’s facts: use them as written, keeping each fact’s meaning and numbers. You may choose, order and lightly connect them, and add encouragement. Spending never brings a goal closer.',
   'For money questions, build the answer from the facts sentences (use them as written); the other fields are details. Keep every amount with its own count. Never write field names such as moneySpent.',
   'To suggest a change (a rule, monthly savings, a goal or a weekly check-in), call one propose_ tool before you answer: the user sees a card and decides. At most one per answer. Never say a change was made.',
@@ -87,7 +87,7 @@ function argsFromStep(tool, step) {
 }
 
 const TOOL_LINES = [
-  'get_stats {period: week|month}: checkouts paused, moneySpent (confirmed purchases only), continuedNotConfirmed, moneySaved (snoozed), per store',
+  'get_stats {period: week|month}: checkouts paused, moneySpent (confirmed purchases only), wentAheadNoOrder, moneyHeldBack (waited on), per store',
   'list_decisions {store?, intent?, decision?, hourBand?, period?, limit?}: recent checkouts with their outcome',
   'get_goals {}: each goal with ready-made fact sentences (use them as written)',
   'get_rules {}: their rules and weekly check-in',
@@ -101,8 +101,8 @@ const TOOL_LINES = [
 const EXAMPLES = [
   'Example 1. User: Where did my money go this month?',
   '{"kind":"tool","tool":"get_stats","period":"month","answer":""}',
-  '(result: facts ["TradeOff paused 12 checkouts this month.", "You spent $310.00 on 3 confirmed purchases.", "2 checkouts worth $120.00 went ahead to checkout without a confirmed order.", "You snoozed 5 checkouts worth $642.50."], byStore [shop.example.com ...])',
-  '{"kind":"answer","tool":"none","answer":"TradeOff paused 12 checkouts this month. You spent $310.00 on 3 confirmed purchases, most of it at shop.example.com, and you snoozed 5 checkouts worth $642.50. 2 checkouts worth $120.00 went ahead to checkout without a confirmed order."}',
+  '(result: facts ["TradeOff paused 12 checkouts this month.", "You spent $310.00 on 3 confirmed purchases.", "2 checkouts worth $120.00 went ahead without a confirmed order.", "You held back $642.50 by waiting on 5 checkouts."], byStore [shop.example.com ...])',
+  '{"kind":"answer","tool":"none","answer":"TradeOff paused 12 checkouts this month. You spent $310.00 on 3 confirmed purchases, most of it at shop.example.com, and you held back $642.50 by waiting on 5 checkouts. 2 checkouts worth $120.00 went ahead without a confirmed order."}',
   'Example 2. User: Help me reach my Trip goal sooner.',
   '{"kind":"tool","tool":"get_goals","answer":""}',
   '(result: goals [{name Trip, facts ["Trip has $1,200.00 of $3,000.00, so it still needs $1,800.00.", "At $500.00 a month, that\'s about 3.6 months.", "Saving $100.00 more a month ($600.00) would get you there in about 3.0 months, about 3 weeks sooner.", "If this month\'s $249.99 in purchases had gone to Trip, you\'d reach it about 2 weeks sooner."], suggestedMonthlySavings 600}])',
@@ -201,7 +201,7 @@ function meaningMarkers(seen) {
   const visit = (v) => {
     if (Array.isArray(v)) v.forEach(visit);
     else if (v && typeof v === 'object') {
-      const c = v.continuedNotConfirmed;
+      const c = v.wentAheadNoOrder;
       if (typeof c === 'string' && c.startsWith('$')) continued.push(num(c.slice(1)));
       if (c && typeof c.amount === 'string' && c.amount.startsWith('$')) continued.push(num(c.amount.slice(1)));
       if (Number.isInteger(v.checkoutsPaused)) paused.push(v.checkoutsPaused);
@@ -222,7 +222,7 @@ const wholeNumbersIn = (t) => [...withoutMoney(t).matchAll(/(?<![\d.,])\d[\d,]*(
 /**
  * The meaning checks every answer gets (tool loop, on-device and cloud). In each sentence:
  *   - an amount that has its own count in the results may only appear with that count
- *     ("TradeOff paused 50 checkouts, saving you $5,638.71": that amount is 18 snoozed checkouts);
+ *     ("TradeOff paused 50 checkouts, saving you $5,638.71": that amount is 18 checkouts waited on);
  *   - money that went ahead to checkout without a confirmed order is never "saved" or "held back";
  *   - paused checkouts are never purchases, orders or things bought.
  * Returns null if fine, else the reason.
@@ -238,7 +238,7 @@ export function checkMeaning(text, seen) {
       const own = pairs.filter((p) => Math.abs(p.amount - a) < 0.005).map((p) => p.count);
       // An amount next to some other count, with its own count nowhere in the sentence.
       if (own.length && counts.length && !whole.some((c) => own.includes(c))) return `a count doesn't match its amount ($${a} with ${counts.join(', ')})`;
-      if (continued.some((c) => Math.abs(c - a) < 0.005) && SAVED_WORDS_RE.test(sentence)) return 'it called money that went ahead to checkout saved';
+      if (continued.some((c) => Math.abs(c - a) < 0.005) && SAVED_WORDS_RE.test(sentence)) return 'it called money that went ahead held back or saved';
     }
     for (const n of paused) {
       if (pairCounts.has(n)) continue; // the same number is also a real purchase count
@@ -257,9 +257,9 @@ function validPairs(seen) {
     else if (Array.isArray(v)) v.forEach(visit);
     else if (v && typeof v === 'object') {
       const amount = (x) => (typeof x === 'string' && x.startsWith('$') ? num(x.slice(1)) : null);
-      for (const k of ['confirmedPurchases', 'snoozedCheckouts', 'checkouts']) if (amount(v.amount) !== null && Number.isInteger(v[k])) pairs.push({ amount: amount(v.amount), count: v[k] });
+      for (const k of ['confirmedPurchases', 'waitedCheckouts', 'checkouts']) if (amount(v.amount) !== null && Number.isInteger(v[k])) pairs.push({ amount: amount(v.amount), count: v[k] });
       if (amount(v.moneySpent) !== null && Number.isInteger(v.confirmedPurchases)) pairs.push({ amount: amount(v.moneySpent), count: v.confirmedPurchases });
-      if (amount(v.moneySaved) !== null && Number.isInteger(v.snoozedCheckouts)) pairs.push({ amount: amount(v.moneySaved), count: v.snoozedCheckouts });
+      if (amount(v.moneyHeldBack) !== null && Number.isInteger(v.waitedCheckouts)) pairs.push({ amount: amount(v.moneyHeldBack), count: v.waitedCheckouts });
       Object.values(v).forEach(visit);
     }
   };
@@ -316,7 +316,7 @@ const plural = (n, one) => `${n} ${n === 1 ? one : `${one}s`}`;
 export function plainResults(calls, question = '') {
   const lines = [];
   const facts = (r, label) =>
-    `${label}: TradeOff paused ${plural(r.checkoutsPaused, 'checkout')}. You spent ${r.moneySpent.amount} on ${plural(r.moneySpent.confirmedPurchases, 'confirmed purchase')}, snoozed ${plural(r.moneySaved.snoozedCheckouts, 'checkout')} worth ${r.moneySaved.amount}, and ${r.continuedNotConfirmed.amount} went to checkout without a confirmed order.`;
+    `${label}: TradeOff paused ${plural(r.checkoutsPaused, 'checkout')}. You spent ${r.moneySpent.amount} on ${plural(r.moneySpent.confirmedPurchases, 'confirmed purchase')}, held back ${r.moneyHeldBack.amount} by waiting on ${plural(r.moneyHeldBack.waitedCheckouts, 'checkout')}, and ${r.wentAheadNoOrder.amount} went ahead without a confirmed order.`;
   for (const { name, result } of calls) {
     if (!result || result.error || result.proposal) continue;
     if (name === 'get_stats' || name === 'list_decisions') {

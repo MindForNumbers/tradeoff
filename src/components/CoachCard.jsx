@@ -16,7 +16,7 @@ import { saveCheckin, saveRules } from '../lib/userSettings';
  * "Not now" hides a suggestion on this device for 14 days.
  */
 
-const SNOOZE_MS = 14 * 24 * 60 * 60 * 1000;
+const NOT_NOW_MS = 14 * 24 * 60 * 60 * 1000;
 const dismissedKey = (uid) => `tradeoff:coach-not-now:${uid}`;
 const reasonKey = (uid, s) => `tradeoff:coach-reason:${uid}:${JSON.stringify([s.key, s.params, s.facts])}`;
 const focusRing = 'focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400';
@@ -79,7 +79,7 @@ export function SuggestedActions({ uid, history, rules, rulesLoading, now }) {
   const notNow = (s) => {
     try {
       const raw = JSON.parse(localStorage.getItem(dismissedKey(uid)) ?? '{}');
-      localStorage.setItem(dismissedKey(uid), JSON.stringify({ ...raw, [s.key]: now + SNOOZE_MS }));
+      localStorage.setItem(dismissedKey(uid), JSON.stringify({ ...raw, [s.key]: now + NOT_NOW_MS }));
     } catch {
       // storage blocked: it's hidden until the page reloads
     }
@@ -89,7 +89,7 @@ export function SuggestedActions({ uid, history, rules, rulesLoading, now }) {
   return (
     <div>
       <h3 className="text-xs font-medium uppercase tracking-wider text-zinc-500">Suggested actions</h3>
-      <p className="mt-0.5 text-xs text-zinc-500">Rules picked from your last 30 days. They only ever add a pause to Ignore &amp; Buy; Save is never locked.</p>
+      <p className="mt-0.5 text-xs text-zinc-500">Rules picked from your last 30 days. They only ever add a pause to Buy anyway; Wait 24 hours is never locked.</p>
       <ErrorLine error={error} />
       <div className="mt-3">
         {history.loading || !result ? (
@@ -146,7 +146,7 @@ export function YourRules({ uid, rules, checkin }) {
       <h2 id="rules-title" className="text-lg font-semibold tracking-tight text-white">
         Your rules
       </h2>
-      <p className="mt-0.5 text-sm text-zinc-400">The extension uses them at your next checkout. Rules only ever add a pause; Save is never locked.</p>
+      <p className="mt-0.5 text-sm text-zinc-400">The extension uses them at your next checkout. Rules only ever add a pause; Wait 24 hours is never locked.</p>
       <ErrorLine error={error} />
       {rules.length === 0 && !checkin ? (
         <p className="mt-3 text-sm text-zinc-500">No rules yet. Apply a suggested action, or ask TradeOff for one.</p>

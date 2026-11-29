@@ -12,11 +12,11 @@ phrases why. Remote Config `coach_template_id` can point to a newer version; the
 this one (`src/lib/remoteConfig.js`).
 
 **What it receives:** `coachCloudVariables()`, three strings built in code:
-- `fact`: the code's own, correct fact sentence, such as "3 of your 4 late-night checkouts ended in
-  Ignore & Buy." A store pause says "checkouts at a single store" here, never the store's name.
+- `fact`: the code's own, correct fact sentence, such as "You went ahead in 3 of your 4 late-night
+  checkouts." A store pause says "checkouts at a single store" here, never the store's name.
 - `rule`: the rule's friendly name: "late-night pause", "ad and social pause", "store pause" or
   "daily cap".
-- `ruleEffect`: what the rule does, such as "adds 30 seconds before Ignore & Buy unlocks late at
+- `ruleEffect`: what the rule does, such as "adds 30 seconds before Buy anyway unlocks late at
   night". No hours, so its only numbers are the rule's seconds and, for the daily cap, its amount.
 
 The model keeps the fact (its meaning and its numbers) and briefly adds how the rule could help. No
@@ -76,19 +76,19 @@ What the rule does: {{ruleEffect}}
 
 ```json
 {
-  "fact": "3 of your 4 late-night checkouts ended in Ignore & Buy.",
+  "fact": "You went ahead in 3 of your 4 late-night checkouts.",
   "rule": "late-night pause",
-  "ruleEffect": "adds 30 seconds before Ignore & Buy unlocks late at night"
+  "ruleEffect": "adds 30 seconds before Buy anyway unlocks late at night"
 }
 ```
 
-A good answer: "3 of your 4 late-night checkouts ended in Ignore & Buy, so a late-night pause that
+A good answer: "You went ahead in 3 of your 4 late-night checkouts, so a late-night pause that
 adds 30 seconds gives you a moment to decide."
 
 Other inputs the code sends (one per suggestion type):
 
 ```
-{ "fact": "3 of your 4 checkouts at a single store ended in Ignore & Buy.", "rule": "store pause", "ruleEffect": "adds 20 seconds before Ignore & Buy unlocks at that store on weekdays" }
-{ "fact": "Both of your 2 high-pull checkouts ended in Ignore & Buy.", "rule": "ad and social pause", "ruleEffect": "adds 20 seconds before Ignore & Buy unlocks when you arrive from an ad or social media" }
-{ "fact": "You confirmed purchases on 2 days in the last 30 days, about $100.00 a day.", "rule": "daily cap", "ruleEffect": "adds 20 seconds before Ignore & Buy unlocks once today's confirmed purchases pass $100.00" }
+{ "fact": "You went ahead in 3 of your 4 checkouts at a single store.", "rule": "store pause", "ruleEffect": "adds 20 seconds before Buy anyway unlocks at that store on weekdays" }
+{ "fact": "You went ahead in both of your 2 high-pull checkouts.", "rule": "ad and social pause", "ruleEffect": "adds 20 seconds before Buy anyway unlocks when you arrive from an ad or social media" }
+{ "fact": "You confirmed purchases on 2 days in the last 30 days, about $100.00 a day.", "rule": "daily cap", "ruleEffect": "adds 20 seconds before Buy anyway unlocks once today's confirmed purchases pass $100.00" }
 ```

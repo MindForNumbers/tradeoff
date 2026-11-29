@@ -177,7 +177,7 @@ export function getUserRules() {
 }
 
 /**
- * Today's confirmed purchases in dollars (the daily cap rule): "Ignore & Buy" decisions made
+ * Today's confirmed purchases in dollars (the daily cap rule): "Buy anyway" decisions made
  * today that an order confirmation page confirmed. Read only. Null when signed out.
  */
 export async function loadTodayConfirmedTotal() {
@@ -352,7 +352,7 @@ export async function recordDecision(record) {
     intent: record.intent ?? null,
     impulseLevel: record.impulseLevel ?? null,
     createdAt: serverTimestamp(),
-    // "Save for 24 hours": when to check back. No money moved, so goalCurrent is unchanged.
+    // "Wait 24 hours": when to check back. No money moved, so goalCurrent is unchanged.
     ...(record.decision === 'saved' ? { revisitAfter: Timestamp.fromMillis(Date.now() + REVISIT_AFTER_MS) } : {}),
   };
 
@@ -378,7 +378,7 @@ const RECENT_FOR_CONFIRMATION = 30;
 
 /**
  * An order confirmation page was seen on `store` with this order total (or null): marks the
- * matching "Ignore & Buy" decision (see pickDecisionToConfirm) as confirmed. Writes only
+ * matching "Buy anyway" decision (see pickDecisionToConfirm) as confirmed. Writes only
  * confirmed: true and confirmedAt, once per decision (the rules allow nothing else).
  * Returns { confirmed: true } or { confirmed: false, reason }.
  */
@@ -396,8 +396,8 @@ export async function confirmDecision({ store, total }) {
     store: d.get('store'),
     amount: d.get('amount'),
     confirmed: d.get('confirmed'),
-    // 'estimate': a decision whose server timestamp hasn't come back yet (just made with Ignore &
-    // Buy, moments before the confirmation page opened) still counts, at its local time.
+    // 'estimate': a decision whose server timestamp hasn't come back yet (just made with Buy
+    // anyway, moments before the confirmation page opened) still counts, at its local time.
     createdAt: d.get('createdAt', { serverTimestamps: 'estimate' })?.toMillis?.() ?? null,
   }));
   const pick = pickDecisionToConfirm(records, { store: name, total });

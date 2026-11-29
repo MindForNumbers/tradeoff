@@ -58,21 +58,21 @@ describe('what the cloud template gets: totals, counts and labels only', () => {
   });
 });
 
-describe('the on-device prompt matches the cloud template’s wording (docs/prompt-template-wrapped-v1-0-0.md)', () => {
+describe('the on-device prompt matches the cloud template’s wording (docs/prompt-template-wrapped-v1-1-0.md)', () => {
   const prompt = buildWrappedPrompt(stats);
-  const doc = readFileSync(new URL('../../docs/prompt-template-wrapped-v1-0-0.md', import.meta.url), 'utf8');
+  const doc = readFileSync(new URL('../../docs/prompt-template-wrapped-v1-1-0.md', import.meta.url), 'utf8');
 
   it('the same stats lines, numbers rule and sentence 3 guidance', () => {
     for (const line of [
-      'Purchases snoozed instead of bought: 2 ($289.99)',
+      'Checkouts they chose to wait on (Wait 24 hours): 2, money held back $289.99',
       "Share of TradeOff's checks done privately on their device: 75%",
       'and never mention any time period or duration.',
       "Don't describe a count of 1 or 2 as frequent or often.",
-      "Sentence 3: one small, encouraging suggestion the person can act on, such as snoozing a purchase they're unsure about or checking their goal before buying.",
+      "Sentence 3: one small, encouraging suggestion the person can act on, such as choosing Wait 24 hours on a purchase they're unsure about or checking their goal before buying.",
     ]) {
       assert.ok(prompt.includes(line), line);
     }
-    for (const line of ['Purchases snoozed instead of bought:', "Share of TradeOff's checks done privately on their device:", 'and never mention any time period or duration.', "Don't describe a count of 1 or 2 as frequent or often.", "one small, encouraging suggestion the person can act on, such as snoozing a purchase they're unsure about or checking their goal before buying."]) {
+    for (const line of ['Checkouts they chose to wait on (Wait 24 hours):', 'Went ahead (Buy anyway), no order confirmed yet:', 'Went ahead, then changed their mind (no order):', 'Words: money from Wait 24 hours is "held back", never "saved".', "Share of TradeOff's checks done privately on their device:", 'and never mention any time period or duration.', "Don't describe a count of 1 or 2 as frequent or often.", "one small, encouraging suggestion the person can act on, such as choosing Wait 24 hours on a purchase they're unsure about or checking their goal before buying."]) {
       assert.ok(doc.includes(line), `doc: ${line}`);
     }
     assert.doesNotMatch(prompt, /Saved for 24 hours|Reality checks written|no hours, days or dates/);
@@ -98,7 +98,7 @@ describe('the on-device prompt matches the cloud template’s wording (docs/prom
 
 describe('the AI text must not invent numbers', () => {
   it('numbers from the stats pass', () => {
-    const text = 'You saved $289.99 across 2 saves this week. FOMO came up 2 times, mostly at night. You are on 3 calm days in a row, keep going.';
+    const text = 'You held back $289.99 by waiting on 2 checkouts this week. FOMO came up 2 times, mostly at night. You are on 3 calm days in a row, keep going.';
     assert.deepEqual(validateSummary(text, stats), { ok: true });
   });
 
@@ -130,14 +130,14 @@ describe('the summary built in code', () => {
     const text = fallbackSummary(stats);
     assert.equal(
       text,
-      'You saved $289.99 across 2 saves this week. Your closest calls came in the night, and FOMO was the reason you tagged most. Try leaving late carts until the morning; they often look different then.'
+      'You held back $289.99 by waiting on 2 checkouts this week. Your closest calls came in the night, and FOMO was the reason you tagged most. Try leaving late carts until the morning; they often look different then.'
     );
     assert.deepEqual(validateSummary(text, stats), { ok: true });
   });
 
   it('with no saves: changed minds, or the streak, come first', () => {
     const noSaves = computeStats(records.filter((r) => r.decision !== 'saved'), { period: 'week', now: NOW });
-    assert.match(fallbackSummary(noSaves), /^You changed your mind on 1 purchase after continuing to checkout\./);
+    assert.match(fallbackSummary(noSaves), /^You changed your mind on 1 checkout after you went ahead\./);
     assert.deepEqual(validateSummary(fallbackSummary(noSaves), noSaves), { ok: true });
   });
 });

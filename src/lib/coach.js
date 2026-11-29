@@ -15,7 +15,7 @@ import { normalizeDecision } from './wrappedStats.js';
  *
  * Decisions don't store where a visit came from (that signal stays in the browser session), so
  * the ad and social pause is suggested from high-pull checkouts (impulse level "high") that ended
- * in "Ignore & Buy"; its reason says exactly that.
+ * in "Buy anyway"; its reason says exactly that.
  */
 
 export const COACH_WINDOW_DAYS = 30;
@@ -37,7 +37,7 @@ const SITUATIONS = {
   daily_cap: 'days with confirmed purchases',
 };
 
-const wentAhead = (r) => r.decision !== 'saved'; // "Ignore & Buy" (or an old "bought")
+const wentAhead = (r) => r.decision !== 'saved'; // "Buy anyway" (or an old "bought")
 const lateNight = (d) => d.getHours() >= 23 || d.getHours() < 4;
 const isWeekday = (d) => d.getDay() >= 1 && d.getDay() <= 5;
 const dayKey = (d) => `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
@@ -113,7 +113,7 @@ export function coachSuggestions(records, { rules = [], dismissed = [], now = ne
 }
 
 /**
- * The fact sentence built in code ("3 of your 4 late-night checkouts ended in Ignore & Buy.").
+ * The fact sentence built in code ("You went ahead in 3 of your 4 late-night checkouts.").
  * It is the reason shown when no AI answers, and the fact the AI must keep. `forCloud` names a
  * store pause's store as "a single store", so no store name leaves the device.
  */
@@ -123,26 +123,26 @@ export function coachReasonFallback({ type, facts }, { forCloud = false } = {}) 
   }
   const where = type === 'site_cooldown' ? `checkouts at ${forCloud ? 'a single store' : facts.store}` : SITUATIONS[type];
   if (facts.count === facts.outOf) {
-    return `${facts.count === 2 ? 'Both' : `All ${facts.count}`} of your ${facts.outOf} ${where} ended in Ignore & Buy.`;
+    return `You went ahead in ${facts.count === 2 ? 'both' : `all ${facts.count}`} of your ${facts.outOf} ${where}.`;
   }
-  return `${facts.count} of your ${facts.outOf} ${where} ended in Ignore & Buy.`;
+  return `You went ahead in ${facts.count} of your ${facts.outOf} ${where}.`;
 }
 
 /**
- * What the rule does, in words the AI can reuse ("adds 30 seconds before Ignore & Buy unlocks
+ * What the rule does, in words the AI can reuse ("adds 30 seconds before Buy anyway unlocks
  * late at night"). No hours, so the only numbers are the rule's seconds and its cap amount.
  */
 export function coachRuleEffect({ type, params }, { forCloud = false } = {}) {
   const wait = `${params.seconds} seconds`;
   switch (type) {
     case 'night_pause':
-      return `adds ${wait} before Ignore & Buy unlocks late at night`;
+      return `adds ${wait} before Buy anyway unlocks late at night`;
     case 'ad_pause':
-      return `adds ${wait} before Ignore & Buy unlocks when you arrive from an ad or social media`;
+      return `adds ${wait} before Buy anyway unlocks when you arrive from an ad or social media`;
     case 'site_cooldown':
-      return `adds ${wait} before Ignore & Buy unlocks at ${forCloud ? 'that store' : params.store}${params.weekdaysOnly ? ' on weekdays' : ''}`;
+      return `adds ${wait} before Buy anyway unlocks at ${forCloud ? 'that store' : params.store}${params.weekdaysOnly ? ' on weekdays' : ''}`;
     case 'daily_cap':
-      return `adds ${wait} before Ignore & Buy unlocks once today's confirmed purchases pass ${money.format(params.amount)}`;
+      return `adds ${wait} before Buy anyway unlocks once today's confirmed purchases pass ${money.format(params.amount)}`;
     default:
       return '';
   }

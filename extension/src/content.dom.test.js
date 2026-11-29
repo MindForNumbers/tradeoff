@@ -8,8 +8,8 @@ import { installBrowser, until } from '../../test/browserGlobals.mjs';
  * (public/demo-store/checkout.html) in jsdom, with the real content.js and overlay relay:
  *   - before a choice, "Place your order" is held (the store's own handler never runs) and the
  *     overlay opens;
- *   - after "Ignore & Buy", the same checkout goes straight through;
- *   - after "Save for 24 hours", place-order is held again (the overlay reopens);
+ *   - after "Buy anyway", the same checkout goes straight through;
+ *   - after "Wait 24 hours", place-order is held again (the overlay reopens);
  *   - with TradeOff paused on the site (popup), place-order goes straight through, no overlay;
  *   - with no readable total, the click goes through.
  * Each test loads a fresh copy of content.js (a new module URL) on a fresh page.
@@ -87,7 +87,7 @@ describe('content.js holds the checkout click until a choice, then releases it',
     assert.deepEqual(reached, [], 'the store’s handler never ran');
   });
 
-  it('after "Ignore & Buy": the overlay closes and the same checkout goes straight through', async () => {
+  it('after "Buy anyway": the overlay closes and the same checkout goes straight through', async () => {
     const { window, button, reached } = await loadCheckout();
     await until(() => frameOf(window), 2000, 'the overlay');
     fromOverlay(window, { type: 'tradeoff:ready' });
@@ -99,7 +99,7 @@ describe('content.js holds the checkout click until a choice, then releases it',
     assert.equal(frameOf(window), null, 'no second overlay');
   });
 
-  it('after "Save for 24 hours": place-order is held again and the overlay reopens', async () => {
+  it('after "Wait 24 hours": place-order is held again and the overlay reopens', async () => {
     const { window, button, reached, sent } = await loadCheckout();
     await until(() => frameOf(window), 2000, 'the overlay');
     fromOverlay(window, { type: 'tradeoff:ready' });

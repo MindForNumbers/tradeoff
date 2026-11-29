@@ -1,11 +1,11 @@
 /*
  * What became of a checkout decision, for the dashboard:
- *   'saved'       "Save for 24 hours"
+ *   'saved'       "Wait 24 hours"
  *   'bought'      the order was confirmed (an order confirmation page was seen after
- *                 "Ignore & Buy"), or an old record from before R2 that says 'bought'
- *   'continued'   "Ignore & Buy", waiting for an order confirmation (within 24 hours)
- *   'didnt-buy'   "Ignore & Buy", but no order confirmation within 24 hours: changed their mind
- * "Didn't buy" is counted on its own, never in Total Money Saved.
+ *                 "Buy anyway"), or an old record from before R2 that says 'bought'
+ *   'continued'   "Buy anyway", waiting for an order confirmation (within 24 hours)
+ *   'didnt-buy'   "Buy anyway", but no order confirmation within 24 hours: changed their mind
+ * "Changed your mind" (status 'didnt-buy') is counted on its own, never in Money held back.
  */
 
 export const CONFIRM_WINDOW_MS = 24 * 60 * 60 * 1000;
@@ -24,7 +24,7 @@ export function decisionStatus({ decision, confirmed, createdAt }, now = Date.no
   return 'didnt-buy';
 }
 
-/** "Didn't buy" decisions among `records`: { count, total } (summed in cents). */
+/** "Changed your mind" ('didnt-buy') decisions among `records`: { count, total } (summed in cents). */
 export function summarizeDidntBuy(records, now = Date.now()) {
   let cents = 0;
   let count = 0;
@@ -39,8 +39,8 @@ export function summarizeDidntBuy(records, now = Date.now()) {
 
 /**
  * Everything the dashboard shows from its one decision listener (newest first):
- *   saved:     { total, count } of "Save for 24 hours" decisions (summed in cents)
- *   continued: the "Ignore & Buy" decisions, for summarizeDidntBuy
+ *   saved:     { total, count } of "Wait 24 hours" decisions (summed in cents)
+ *   continued: the "Buy anyway" decisions, for summarizeDidntBuy
  *   recent:    the newest `recentMax`
  */
 export function deriveDecisionViews(items, recentMax = 10) {

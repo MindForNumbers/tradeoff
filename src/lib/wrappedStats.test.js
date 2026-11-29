@@ -51,9 +51,9 @@ describe('stats for a week', () => {
     assert.deepEqual(stats.intents, { counts: { planned: 1, upgrade: 0, stress: 0, boredom: 1, fomo: 2 }, tagged: 4, top: 'fomo' });
   });
 
-  it('riskiest hour band and day: "Ignore & Buy" and high impulse levels', () => {
+  it('riskiest hour band and day: "Buy anyway" and high impulse levels', () => {
     // night (21–24): 24th 23:00 high save (1) + 23rd 23:00 continued high (2) + 25th 22:00 continued high (2) = 5
-    // days: Monday 2, Tuesday 3 (save high 1 + two Ignore & Buy 2), Wednesday 3: a tie goes to the earlier day
+    // days: Monday 2, Tuesday 3 (save high 1 + two Buy anyway 2), Wednesday 3: a tie goes to the earlier day
     assert.deepEqual(stats.risk, { band: 'night', day: 'Tuesday' });
   });
 

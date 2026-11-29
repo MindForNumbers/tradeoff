@@ -30,12 +30,12 @@ const HOUR_BAND_IDS = HOUR_BANDS.map((b) => b.id);
 export const TOOL_DECLARATIONS = [
   {
     name: 'get_stats',
-    description: "The user's checkout stats for this week or this month: saves and money saved, outcomes, top stores, what was behind purchases, riskiest time, average impulse level, calm-day streak.",
+    description: "The user's checkout stats for this week or this month: waits and money held back, outcomes, top stores, what was behind purchases, riskiest time, average impulse level, calm-day streak.",
     parameters: { type: 'object', properties: { period: { type: 'string', enum: ['week', 'month'] } }, required: ['period'] },
   },
   {
     name: 'list_decisions',
-    description: "The user's checkout decisions, newest first, filtered. decision: saved (snoozed), continued (Ignore & Buy, waiting), bought, didnt-buy.",
+    description: "The user's checkout decisions, newest first, filtered. decision: saved (Wait 24 hours: waiting), continued (Buy anyway: went ahead), bought, didnt-buy (went ahead, then changed their mind).",
     parameters: {
       type: 'object',
       properties: {
@@ -49,7 +49,7 @@ export const TOOL_DECLARATIONS = [
     },
   },
   { name: 'get_goals', description: "The user's savings goals and how much they save a month.", parameters: { type: 'object', properties: {} } },
-  { name: 'get_rules', description: "The user's TradeOff rules (extra pauses before Ignore & Buy) and weekly check-in reminder.", parameters: { type: 'object', properties: {} } },
+  { name: 'get_rules', description: "The user's TradeOff rules (extra pauses before Buy anyway) and weekly check-in reminder.", parameters: { type: 'object', properties: {} } },
   {
     name: 'propose_rule',
     description:
@@ -203,7 +203,7 @@ const sumAmounts = (list) => list.reduce((a, r) => a + cents(r.amount), 0) / 100
 
 /** The four kinds of money in the facts, by what became of a checkout. */
 function outcomeOf(r, now) {
-  if (r.decision === 'saved') return 'snoozed';
+  if (r.decision === 'saved') return 'waited';
   const status = decisionStatus(r, now.getTime());
   if (status === 'bought') return r.decision === 'continued' && r.confirmed === true ? 'confirmed' : 'olderBought';
   return status === 'didnt-buy' ? 'changedMind' : 'waiting';
@@ -216,10 +216,10 @@ export function moneySentences(f, when) {
   const lines = [`TradeOff paused ${plural(f.checkoutsPaused, 'checkout')} ${when}.`];
   if (f.moneySpent.confirmedPurchases > 0) lines.push(`You spent ${f.moneySpent.amount} on ${plural(f.moneySpent.confirmedPurchases, 'confirmed purchase')}.`);
   else lines.push(`No purchases were confirmed ${when}.`);
-  if (f.continuedNotConfirmed.checkouts > 0) {
-    lines.push(`${plural(f.continuedNotConfirmed.checkouts, 'checkout')} worth ${f.continuedNotConfirmed.amount} went ahead to checkout without a confirmed order.`);
+  if (f.wentAheadNoOrder.checkouts > 0) {
+    lines.push(`${plural(f.wentAheadNoOrder.checkouts, 'checkout')} worth ${f.wentAheadNoOrder.amount} went ahead without a confirmed order.`);
   }
-  if (f.moneySaved.snoozedCheckouts > 0) lines.push(`You snoozed ${plural(f.moneySaved.snoozedCheckouts, 'checkout')} worth ${f.moneySaved.amount}.`);
+  if (f.moneyHeldBack.waitedCheckouts > 0) lines.push(`You held back ${f.moneyHeldBack.amount} by waiting on ${plural(f.moneyHeldBack.waitedCheckouts, 'checkout')}.`);
   return lines;
 }
 
@@ -259,23 +259,23 @@ export function timeSentences(list, when) {
 
 /** Checkout counts and money per outcome for a list of decisions (money as "$1,234.56"). */
 function moneyFacts(list, now) {
-  const by = { snoozed: [], confirmed: [], waiting: [], changedMind: [], olderBought: [] };
+  const by = { waited: [], confirmed: [], waiting: [], changedMind: [], olderBought: [] };
   for (const r of list) by[outcomeOf(r, now)].push(r);
   const continued = [...by.waiting, ...by.changedMind];
   return {
     checkoutsPaused: list.length,
     moneySpent: { amount: money.format(sumAmounts(by.confirmed)), confirmedPurchases: by.confirmed.length },
-    continuedNotConfirmed: { amount: money.format(sumAmounts(continued)), checkouts: continued.length, ofWhichChangedMind: by.changedMind.length },
-    moneySaved: { amount: money.format(sumAmounts(by.snoozed)), snoozedCheckouts: by.snoozed.length },
+    wentAheadNoOrder: { amount: money.format(sumAmounts(continued)), checkouts: continued.length, ofWhichChangedMind: by.changedMind.length },
+    moneyHeldBack: { amount: money.format(sumAmounts(by.waited)), waitedCheckouts: by.waited.length },
     ...(by.olderBought.length ? { olderRecordsMarkedBought: { amount: money.format(sumAmounts(by.olderBought)), checkouts: by.olderBought.length } } : {}),
   };
 }
 
 const OUTCOME_LABELS = {
-  snoozed: 'snoozed (Save for 24 hours)',
-  confirmed: 'confirmed purchase',
-  waiting: 'continued to checkout, not confirmed yet',
-  changedMind: "continued to checkout, then didn't buy",
+  waited: 'waiting (Wait 24 hours): money held back',
+  confirmed: 'bought (confirmed purchase)',
+  waiting: 'went ahead (Buy anyway), no order confirmed yet',
+  changedMind: 'went ahead, then changed their mind (no order)',
   olderBought: 'marked bought (older record)',
 };
 
@@ -317,9 +317,9 @@ export function suggestExtra(needed, monthly) {
 /**
  * One goal's facts as finished sentences (the model may only pick, order and connect them):
  *   still needed; time at the current monthly savings; the extra amount that saves 2+ weeks;
- *   if this month's confirmed purchases had gone to it; what was snoozed this month.
+ *   if this month's confirmed purchases had gone to it; the money held back this month.
  */
-export function goalFacts(g, { monthly, spent = 0, snoozed = null }) {
+export function goalFacts(g, { monthly, spent = 0, heldBack = null }) {
   const name = String(g.goalName);
   const target = Number(g.goalTarget) || 0;
   const saved = Number(g.goalCurrent) || 0;
@@ -339,8 +339,8 @@ export function goalFacts(g, { monthly, spent = 0, snoozed = null }) {
       facts.push(`If this month's ${money.format(spent)} in purchases had gone to ${name}, you'd reach it ${formatDuration(sooner)} sooner.`);
     }
   }
-  if (snoozed && snoozed.snoozedCheckouts > 0) {
-    facts.push(`This month you snoozed ${snoozed.snoozedCheckouts} ${snoozed.snoozedCheckouts === 1 ? 'checkout' : 'checkouts'} worth ${snoozed.amount} instead of buying right away.`);
+  if (heldBack && heldBack.waitedCheckouts > 0) {
+    facts.push(`This month you held back ${heldBack.amount} by waiting on ${heldBack.waitedCheckouts} ${heldBack.waitedCheckouts === 1 ? 'checkout' : 'checkouts'} instead of buying right away.`);
   }
   return {
     name,
@@ -378,9 +378,9 @@ export function runTool(name, args, data, { compact = false } = {}) {
             checkoutsPaused: f.checkoutsPaused,
             moneySpent: f.moneySpent.amount,
             confirmedPurchases: f.moneySpent.confirmedPurchases,
-            moneySaved: f.moneySaved.amount,
-            snoozedCheckouts: f.moneySaved.snoozedCheckouts,
-            continuedNotConfirmed: f.continuedNotConfirmed.amount,
+            moneyHeldBack: f.moneyHeldBack.amount,
+            waitedCheckouts: f.moneyHeldBack.waitedCheckouts,
+            wentAheadNoOrder: f.wentAheadNoOrder.amount,
           };
         });
       const totals = moneyFacts(inPeriod, now);
@@ -441,7 +441,7 @@ export function runTool(name, args, data, { compact = false } = {}) {
         monthlySavings: money.format(monthly),
         ...(Number(data.monthlySavings) > 0 ? {} : { monthlySavingsIsAnEstimate: true }),
         howToUse: 'Use the goal facts as written: keep each fact’s meaning and numbers. You may choose, order and connect them.',
-        goals: (data.goals ?? []).map((g) => goalFacts(g, { monthly, spent, snoozed: thisMonth.moneySaved })),
+        goals: (data.goals ?? []).map((g) => goalFacts(g, { monthly, spent, heldBack: thisMonth.moneyHeldBack })),
       };
     }
     case 'get_rules':
@@ -537,7 +537,7 @@ const roundTo = (n, step) => Math.max(step, Math.round(n / step) * step);
 
 /**
  * Budget facts from the last 8 weeks (or since the first decision, if sooner), written in code:
- * average weekly and monthly confirmed spending, the share of "Ignore & Buy" checkouts that didn't
+ * average weekly and monthly confirmed spending, the share of "Buy anyway" checkouts that didn't
  * end in a confirmed order, and a suggested weekly cap 20% below the average (rounded to $5, or to
  * $10 above $100), with its daily amount. With under 4 weeks of checkouts it says so and gives no
  * monthly figure (monthlyAverage is null). Returns { facts: [sentences], weeklyAverage, weeklyCap,
@@ -567,7 +567,7 @@ export function budgetFacts(data) {
     facts.push(`${span}, you had no confirmed purchases, so there's nothing to cap yet.`);
   }
   if (continued.length > 0) {
-    facts.push(`Of your ${plural(continued.length, '“Ignore & Buy” checkout')}, ${notConfirmed} (${Math.round((notConfirmed / continued.length) * 100)}%) didn't end in a confirmed order.`);
+    facts.push(`Of your ${plural(continued.length, '“Buy anyway” checkout')}, ${notConfirmed} (${Math.round((notConfirmed / continued.length) * 100)}%) didn't end in a confirmed order.`);
   }
   let weeklyCap = null;
   let dailyCap = null;

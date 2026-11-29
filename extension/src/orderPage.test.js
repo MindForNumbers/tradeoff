@@ -70,7 +70,7 @@ describe('order confirmation pages: only the order total is read', () => {
 });
 
 describe('order confirmation messages', () => {
-  it('Ignore & Buy is recorded as continued; saved stays', () => {
+  it('Buy anyway is recorded as continued; saved stays', () => {
     assert.deepEqual(RECORDED_DECISIONS, ['saved', 'continued']);
   });
 

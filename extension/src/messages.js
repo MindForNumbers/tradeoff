@@ -2,7 +2,7 @@
  * Message protocols used by the extension.
  *
  * 1) window.postMessage: overlay page (iframe) -> content script (store page)
- *      { type: 'tradeoff:decision', decision: 'save' | 'buy', goalName? }   goalName: for the "Saved" toast
+ *      { type: 'tradeoff:decision', decision: 'save' | 'buy', goalName? }   goalName: for the "Held back" toast
  *      { type: 'tradeoff:close' }
  *
  * 2) chrome.runtime messaging: content script / overlay -> background -> offscreen
@@ -67,7 +67,7 @@ export const MSG_CLOSE = 'tradeoff:close';
 export const MSG_READY = 'tradeoff:ready';
 export const DECISIONS = ['save', 'buy'];
 
-/** The optional goal name on a 'save' postMessage, for the page's "Saved $X toward …" toast. */
+/** The optional goal name on a 'save' postMessage, for the page's "Held back $X for …" toast. */
 export function parseToastGoalName(value) {
   return typeof value === 'string' && value.length > 0 && value.length <= 80 ? value : null;
 }
@@ -311,8 +311,8 @@ export function parseContext(ctx) {
 /* ---------- decisions (Firestore: users/{uid}/intercepts) ---------- */
 
 /**
- * Decisions the extension records now: 'saved' ("Save for 24 hours") and 'continued'
- * ("Ignore & Buy": went on to checkout; confirmed later only if an order confirmation page is
+ * Decisions the extension records now: 'saved' ("Wait 24 hours") and 'continued'
+ * ("Buy anyway": went on to checkout; confirmed later only if an order confirmation page is
  * seen). Records from before R2 may say 'bought'; the dashboard still reads them as bought.
  */
 export const RECORDED_DECISIONS = ['saved', 'continued'];
@@ -392,7 +392,7 @@ export const SIGNALS = ['page', 'checkout', 'hidden', 'saved'];
  *                                                  come from the sender's URL, not the message)
  *   { signal: 'checkout', total, item }            the checkout shows this cart
  *   { signal: 'hidden' }                           the store tab was hidden (tab switch)
- *   { signal: 'saved' }                            "Save for 24 hours" on the current checkout
+ *   { signal: 'saved' }                            "Wait 24 hours" on the current checkout
  */
 export function parseSignal(message) {
   return unwrap(checkSignal(message));

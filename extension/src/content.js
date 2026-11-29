@@ -75,7 +75,7 @@ import { createUrgencyPill } from './urgencyPill.js';
  *     the listeners are on window, so new buttons are covered without re-scanning).
  *   - Order confirmation pages (Shopify's thank-you and order status pages, Amazon's "Order
  *     placed", the demo store's confirmation): nothing is intercepted; only the order total is
- *     read and sent, so the latest "Ignore & Buy" decision for this store can be marked as
+ *     read and sent, so the latest "Buy anyway" decision for this store can be marked as
  *     confirmed. The order number, address, email and payment details are never read.
  *   - Shopify's checkout page (/checkouts/…): no click, key or submit is ever intercepted or
  *     read there. Instead a last-chance overlay opens once per checkout when the page opens,
@@ -528,7 +528,7 @@ function start() {
       decisionTotal = total;
       logInfo(`${LOG} decision`, { decision: choice, total, store: store?.name });
       overlay.close();
-      // "Save for 24 hours": the order stays unplaced (place-order reopens the overlay).
+      // "Wait 24 hours": the order stays unplaced (place-order reopens the overlay).
       if (choice === 'save') {
         sendSignal({ signal: 'saved' }); // coming back within 24 hours raises the next score
         if (onPaymentPage()) {
@@ -546,7 +546,7 @@ function start() {
           showSavedToast({ total, goalName });
         }
       }
-      // "Ignore & Buy" just closes the overlay.
+      // "Buy anyway" just closes the overlay.
     }),
     onFailed() {
       overlayBroken = true;
@@ -710,7 +710,7 @@ function start() {
       nanoTotals.maybeRun(); // maybe ready next time
       return;
     }
-    if (decision === 'buy' && result.total === decisionTotal) return; // after "Ignore & Buy", let it through
+    if (decision === 'buy' && result.total === decisionTotal) return; // after "Buy anyway", let it through
     let opened = false;
     try {
       // Remembered (for 10 minutes) only once the overlay is really on screen, so the checkout
@@ -1197,7 +1197,7 @@ function start() {
     }
   }
 
-  /* ----- order confirmation: mark the latest "Ignore & Buy" as confirmed ----- */
+  /* ----- order confirmation: mark the latest "Buy anyway" as confirmed ----- */
 
   function orderConfirmation() {
     const route = routeOf(location.href);
@@ -1236,7 +1236,7 @@ function start() {
     const reply = await send({ type: MSG_ORDER_CONFIRMED, total: orderTotal });
     const result = reply?.ok ? reply.result : null;
     if (result?.confirmed) {
-      logInfo(`${LOG} order confirmation page: your "Ignore & Buy" decision is now marked as bought`, { store: store.name, total: orderTotal });
+      logInfo(`${LOG} order confirmation page: your "Buy anyway" decision is now marked as bought`, { store: store.name, total: orderTotal });
       await writeLocal(CONFIRMATIONS_KEY, { ...seen, [key]: now });
     } else {
       logInfo(`${LOG} order confirmation page: nothing marked (${result?.reason ?? reply?.error?.message ?? 'no answer'})`, {

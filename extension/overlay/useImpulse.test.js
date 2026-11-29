@@ -19,7 +19,7 @@ describe('the 4-second unlock is for the score, not for rules that loaded', () =
     assert.equal(late.cooldownEndsAt, at + 30_000);
   });
 
-  it('a late answer without rules: nothing (Ignore & Buy stays unlocked)', () => {
+  it('a late answer without rules: nothing (Buy anyway stays unlocked)', () => {
     assert.equal(rulesOnly(answer({ rules: [] })), null);
     assert.equal(rulesOnly(null), null);
   });
