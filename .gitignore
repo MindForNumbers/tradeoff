@@ -29,3 +29,11 @@ extension-dist
 # Firebase Hosting build output and CLI cache
 hosting-dist
 .firebase
+
+# iOS app (ios/)
+ios/TradeOff/Resources/GoogleService-Info.plist
+ios/Config/Local.xcconfig
+ios/build
+ios/DerivedData
+xcuserdata/
+*.xcuserstate

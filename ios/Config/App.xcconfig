@@ -1,0 +1,7 @@
+// Shared build settings for the TradeOff app (both configurations).
+//
+// Signing: put your own Team ID in Config/Local.xcconfig (gitignored), so choosing a team never
+// changes the committed project file:
+//   DEVELOPMENT_TEAM = ABCDE12345
+// See Config/Local.example.xcconfig. Without it, Xcode's Signing & Capabilities tab works too.
+#include? "Local.xcconfig"

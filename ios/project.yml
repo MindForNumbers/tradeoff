@@ -1,0 +1,91 @@
+# TradeOff for iPhone: the Xcode project is generated from this file with XcodeGen
+# (https://github.com/yonaskolb/XcodeGen). After changing it, run from ios/:
+#   xcodegen generate
+# The generated TradeOff.xcodeproj is committed too, so the project opens without XcodeGen.
+name: TradeOff
+options:
+  bundleIdPrefix: com.mindfornumbers
+  deploymentTarget:
+    iOS: "26.0"
+  createIntermediateGroups: true
+  developmentLanguage: en
+
+configFiles:
+  Debug: Config/App.xcconfig
+  Release: Config/App.xcconfig
+
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
+    SWIFT_APPROACHABLE_CONCURRENCY: "YES"
+    ENABLE_USER_SCRIPT_SANDBOXING: "YES"
+    CODE_SIGN_STYLE: Automatic
+
+packages:
+  Firebase:
+    url: https://github.com/firebase/firebase-ios-sdk
+    from: 13.2.0
+  GoogleSignIn:
+    url: https://github.com/google/GoogleSignIn-iOS
+    from: 10.1.0
+
+targets:
+  TradeOff:
+    type: application
+    platform: iOS
+    sources:
+      - path: TradeOff
+        excludes:
+          - "**/*.example.plist"
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.mindfornumbers.tradeoff
+        PRODUCT_NAME: TradeOff
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        TARGETED_DEVICE_FAMILY: "1"
+        GENERATE_INFOPLIST_FILE: "YES"
+        INFOPLIST_FILE: TradeOff/Resources/Info.plist
+        INFOPLIST_KEY_CFBundleDisplayName: TradeOff
+        INFOPLIST_KEY_UILaunchScreen_Generation: "YES"
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: "YES"
+        INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        ENABLE_PREVIEWS: "YES"
+    dependencies:
+      - package: Firebase
+        product: FirebaseAuth
+      - package: Firebase
+        product: FirebaseFirestore
+      - package: Firebase
+        product: FirebaseAppCheck
+      - package: Firebase
+        product: FirebaseAILogic
+      - package: GoogleSignIn
+        product: GoogleSignIn
+
+  TradeOffTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: TradeOffTests
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.mindfornumbers.tradeoff.tests
+        GENERATE_INFOPLIST_FILE: "YES"
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/TradeOff.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/TradeOff"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+    dependencies:
+      - target: TradeOff
+
+schemes:
+  TradeOff:
+    build:
+      targets:
+        TradeOff: all
+        TradeOffTests: [test]
+    test:
+      targets:
+        - TradeOffTests

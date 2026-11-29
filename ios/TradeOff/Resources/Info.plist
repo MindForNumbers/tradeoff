@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Google sign-in returns to the app through this URL scheme: the REVERSED_CLIENT_ID from
+	     GoogleService-Info.plist (not a secret: it identifies the iOS OAuth client). If you
+	     download a new GoogleService-Info.plist for another client, update it here. -->
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>google-sign-in</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>com.googleusercontent.apps.662598723620-01qjiqeel535dg40krf8l3th4l5onn85</string>
+			</array>
+		</dict>
+	</array>
+</dict>
+</plist>

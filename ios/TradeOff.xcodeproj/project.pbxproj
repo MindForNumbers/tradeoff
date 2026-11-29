@@ -1,0 +1,597 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		007F0CA3FB5E2E51A870D6F2 /* FirebaseFirestore in Frameworks */ = {isa = PBXBuildFile; productRef = EF47404B9FD81172D053144D /* FirebaseFirestore */; };
+		027DE1C57A05B2D6EB4FF10C /* FirebaseAppCheck in Frameworks */ = {isa = PBXBuildFile; productRef = F231911712C8D97FEFFB044E /* FirebaseAppCheck */; };
+		0A072AE115A1AC80C234EC44 /* Palette.swift in Sources */ = {isa = PBXBuildFile; fileRef = 731846EAF1AB2E47057D4A01 /* Palette.swift */; };
+		0E35ED2F74068F5680317C4A /* FirebaseAILogic in Frameworks */ = {isa = PBXBuildFile; productRef = 1405C1631D9823012423B405 /* FirebaseAILogic */; };
+		1CE411435EB0F76E2D4897DB /* Session.swift in Sources */ = {isa = PBXBuildFile; fileRef = 75D07C08C8F8CA3ACABFFAE8 /* Session.swift */; };
+		3021131BA7AEC2B839E7E172 /* HomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BAFE790E79D88024A6D5925C /* HomeView.swift */; };
+		3BA4462C146A76129AD5815A /* RulesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A188C4D7070330AE64EC946 /* RulesTests.swift */; };
+		4F765596B5306B11446E6612 /* GoogleService-Info.plist in Resources */ = {isa = PBXBuildFile; fileRef = D9A02D5909C747D9E5F02045 /* GoogleService-Info.plist */; };
+		66568B035D88E1665C2E6C7F /* FirebaseAuth in Frameworks */ = {isa = PBXBuildFile; productRef = 03C881AEF91C53BC9CD9AB6F /* FirebaseAuth */; };
+		6EEAC5C4E574AF62CEFF87F3 /* PreviewSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5F43740D49BE6833688B05A /* PreviewSupport.swift */; };
+		AA990A77AD2AB5A0A5142A7F /* SignInView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC15557BECB1E1F5797FBEA3 /* SignInView.swift */; };
+		BEF42A1D6161A4AC2F6503B0 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 1614FF998D4626D1722E8938 /* Assets.xcassets */; };
+		DAD9F19F02A0CA85D4A85E4A /* FirebaseSetup.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A96DFC2162E22ED1270E80F /* FirebaseSetup.swift */; };
+		E3D27DFB8BEA6CD509F51C92 /* TradeOffApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 62B9AC64CEDF027780D18993 /* TradeOffApp.swift */; };
+		E62D512B64652F3FE6F7224F /* UserData.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A2CA600FE86280F6EE56BBC /* UserData.swift */; };
+		ED6B4FD73D31E7500FB570D6 /* GoogleSignIn in Frameworks */ = {isa = PBXBuildFile; productRef = F6FF1026CBE7D9800B254AF6 /* GoogleSignIn */; };
+		ED87AB29BCD03A640D4D67F3 /* Rules.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7346897DC69533CEA0901512 /* Rules.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		C007042527F2103A6B07A2BB /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = F7426A52BCED4943256A81AA /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A2B95CBF18150CF5D6454C4F;
+			remoteInfo = TradeOff;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		01FAD58FB2531EDD62772E2A /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		0A2CA600FE86280F6EE56BBC /* UserData.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UserData.swift; sourceTree = "<group>"; };
+		1614FF998D4626D1722E8938 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		513ABD73897C4B70D074F849 /* TradeOffTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = TradeOffTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		62B9AC64CEDF027780D18993 /* TradeOffApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TradeOffApp.swift; sourceTree = "<group>"; };
+		6A188C4D7070330AE64EC946 /* RulesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RulesTests.swift; sourceTree = "<group>"; };
+		731846EAF1AB2E47057D4A01 /* Palette.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Palette.swift; sourceTree = "<group>"; };
+		7346897DC69533CEA0901512 /* Rules.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Rules.swift; sourceTree = "<group>"; };
+		75D07C08C8F8CA3ACABFFAE8 /* Session.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Session.swift; sourceTree = "<group>"; };
+		7A96DFC2162E22ED1270E80F /* FirebaseSetup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FirebaseSetup.swift; sourceTree = "<group>"; };
+		8AB102EF76EA2DBFFA53BA61 /* TradeOff.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = TradeOff.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		BA454EC0EA7A3AD9785A3329 /* App.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = App.xcconfig; sourceTree = "<group>"; };
+		BAFE790E79D88024A6D5925C /* HomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeView.swift; sourceTree = "<group>"; };
+		CC15557BECB1E1F5797FBEA3 /* SignInView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SignInView.swift; sourceTree = "<group>"; };
+		D9A02D5909C747D9E5F02045 /* GoogleService-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = "GoogleService-Info.plist"; sourceTree = "<group>"; };
+		F5F43740D49BE6833688B05A /* PreviewSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PreviewSupport.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		ED8B25CEA7CF68A829B6B82A /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				66568B035D88E1665C2E6C7F /* FirebaseAuth in Frameworks */,
+				007F0CA3FB5E2E51A870D6F2 /* FirebaseFirestore in Frameworks */,
+				027DE1C57A05B2D6EB4FF10C /* FirebaseAppCheck in Frameworks */,
+				0E35ED2F74068F5680317C4A /* FirebaseAILogic in Frameworks */,
+				ED6B4FD73D31E7500FB570D6 /* GoogleSignIn in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		249888B5927A5927D508614F /* Config */ = {
+			isa = PBXGroup;
+			children = (
+				BA454EC0EA7A3AD9785A3329 /* App.xcconfig */,
+			);
+			path = Config;
+			sourceTree = "<group>";
+		};
+		4CBA785F3412C17F1184144D /* App */ = {
+			isa = PBXGroup;
+			children = (
+				7A96DFC2162E22ED1270E80F /* FirebaseSetup.swift */,
+				75D07C08C8F8CA3ACABFFAE8 /* Session.swift */,
+				62B9AC64CEDF027780D18993 /* TradeOffApp.swift */,
+			);
+			path = App;
+			sourceTree = "<group>";
+		};
+		6209BA81D8CB2E4BE50BD2AD = {
+			isa = PBXGroup;
+			children = (
+				249888B5927A5927D508614F /* Config */,
+				ED80586C878B28C2DE2393F5 /* TradeOff */,
+				855D240D9FEF0710F1AA3026 /* TradeOffTests */,
+				B794F8F5F5ED822D68DF3F2A /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		659BF0CD5A9CE4F62A85E925 /* Resources */ = {
+			isa = PBXGroup;
+			children = (
+				1614FF998D4626D1722E8938 /* Assets.xcassets */,
+				D9A02D5909C747D9E5F02045 /* GoogleService-Info.plist */,
+				01FAD58FB2531EDD62772E2A /* Info.plist */,
+			);
+			path = Resources;
+			sourceTree = "<group>";
+		};
+		6DF31F04501BB46A451365CB /* Model */ = {
+			isa = PBXGroup;
+			children = (
+				7346897DC69533CEA0901512 /* Rules.swift */,
+				0A2CA600FE86280F6EE56BBC /* UserData.swift */,
+			);
+			path = Model;
+			sourceTree = "<group>";
+		};
+		855D240D9FEF0710F1AA3026 /* TradeOffTests */ = {
+			isa = PBXGroup;
+			children = (
+				6A188C4D7070330AE64EC946 /* RulesTests.swift */,
+			);
+			path = TradeOffTests;
+			sourceTree = "<group>";
+		};
+		B794F8F5F5ED822D68DF3F2A /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				8AB102EF76EA2DBFFA53BA61 /* TradeOff.app */,
+				513ABD73897C4B70D074F849 /* TradeOffTests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		D27759A1332FD62598FDCE07 /* Theme */ = {
+			isa = PBXGroup;
+			children = (
+				731846EAF1AB2E47057D4A01 /* Palette.swift */,
+			);
+			path = Theme;
+			sourceTree = "<group>";
+		};
+		ED80586C878B28C2DE2393F5 /* TradeOff */ = {
+			isa = PBXGroup;
+			children = (
+				4CBA785F3412C17F1184144D /* App */,
+				6DF31F04501BB46A451365CB /* Model */,
+				659BF0CD5A9CE4F62A85E925 /* Resources */,
+				D27759A1332FD62598FDCE07 /* Theme */,
+				FA9E6FA90D25154A4169C78D /* Views */,
+			);
+			path = TradeOff;
+			sourceTree = "<group>";
+		};
+		FA9E6FA90D25154A4169C78D /* Views */ = {
+			isa = PBXGroup;
+			children = (
+				BAFE790E79D88024A6D5925C /* HomeView.swift */,
+				F5F43740D49BE6833688B05A /* PreviewSupport.swift */,
+				CC15557BECB1E1F5797FBEA3 /* SignInView.swift */,
+			);
+			path = Views;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		8A7BC411E2EB9381C83CA8F0 /* TradeOffTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = EEB3C544EFDD3A3CCD25DF41 /* Build configuration list for PBXNativeTarget "TradeOffTests" */;
+			buildPhases = (
+				FD8CE1488595FD2311884F41 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				B52426EA6B752B88D43B3105 /* PBXTargetDependency */,
+			);
+			name = TradeOffTests;
+			packageProductDependencies = (
+			);
+			productName = TradeOffTests;
+			productReference = 513ABD73897C4B70D074F849 /* TradeOffTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		A2B95CBF18150CF5D6454C4F /* TradeOff */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 275E3DC1754774CC24752C32 /* Build configuration list for PBXNativeTarget "TradeOff" */;
+			buildPhases = (
+				4A3D34BB0A2DCA8B02DB593C /* Sources */,
+				BAADEEEFD4F22D2560819873 /* Resources */,
+				ED8B25CEA7CF68A829B6B82A /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = TradeOff;
+			packageProductDependencies = (
+				03C881AEF91C53BC9CD9AB6F /* FirebaseAuth */,
+				EF47404B9FD81172D053144D /* FirebaseFirestore */,
+				F231911712C8D97FEFFB044E /* FirebaseAppCheck */,
+				1405C1631D9823012423B405 /* FirebaseAILogic */,
+				F6FF1026CBE7D9800B254AF6 /* GoogleSignIn */,
+			);
+			productName = TradeOff;
+			productReference = 8AB102EF76EA2DBFFA53BA61 /* TradeOff.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		F7426A52BCED4943256A81AA /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					8A7BC411E2EB9381C83CA8F0 = {
+						ProvisioningStyle = Automatic;
+					};
+					A2B95CBF18150CF5D6454C4F = {
+						ProvisioningStyle = Automatic;
+					};
+				};
+			};
+			buildConfigurationList = 84A905FB86CF7CF0E1D2C299 /* Build configuration list for PBXProject "TradeOff" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = 6209BA81D8CB2E4BE50BD2AD;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				F322CB5DA2047F870045486E /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */,
+				18D33783B7E74A8AEA89D717 /* XCRemoteSwiftPackageReference "GoogleSignIn-iOS" */,
+			);
+			preferredProjectObjectVersion = 77;
+			productRefGroup = B794F8F5F5ED822D68DF3F2A /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				A2B95CBF18150CF5D6454C4F /* TradeOff */,
+				8A7BC411E2EB9381C83CA8F0 /* TradeOffTests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		BAADEEEFD4F22D2560819873 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				BEF42A1D6161A4AC2F6503B0 /* Assets.xcassets in Resources */,
+				4F765596B5306B11446E6612 /* GoogleService-Info.plist in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		4A3D34BB0A2DCA8B02DB593C /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				DAD9F19F02A0CA85D4A85E4A /* FirebaseSetup.swift in Sources */,
+				3021131BA7AEC2B839E7E172 /* HomeView.swift in Sources */,
+				0A072AE115A1AC80C234EC44 /* Palette.swift in Sources */,
+				6EEAC5C4E574AF62CEFF87F3 /* PreviewSupport.swift in Sources */,
+				ED87AB29BCD03A640D4D67F3 /* Rules.swift in Sources */,
+				1CE411435EB0F76E2D4897DB /* Session.swift in Sources */,
+				AA990A77AD2AB5A0A5142A7F /* SignInView.swift in Sources */,
+				E3D27DFB8BEA6CD509F51C92 /* TradeOffApp.swift in Sources */,
+				E62D512B64652F3FE6F7224F /* UserData.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		FD8CE1488595FD2311884F41 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				3BA4462C146A76129AD5815A /* RulesTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		B52426EA6B752B88D43B3105 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = A2B95CBF18150CF5D6454C4F /* TradeOff */;
+			targetProxy = C007042527F2103A6B07A2BB /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		3256AE6031D80F97A19C6CFB /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = BA454EC0EA7A3AD9785A3329 /* App.xcconfig */;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 6.0;
+			};
+			name = Release;
+		};
+		9D53CDF2A95F8A0732CB869C /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = BA454EC0EA7A3AD9785A3329 /* App.xcconfig */;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 6.0;
+			};
+			name = Debug;
+		};
+		B9CD064C1332D6D5E455CBD2 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.mindfornumbers.tradeoff.tests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/TradeOff.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/TradeOff";
+			};
+			name = Release;
+		};
+		D9405AB2F8EC514A47BD02EF /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = TradeOff/Resources/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = TradeOff;
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.mindfornumbers.tradeoff;
+				PRODUCT_NAME = TradeOff;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		E335B860092B06DEC5246F22 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.mindfornumbers.tradeoff.tests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/TradeOff.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/TradeOff";
+			};
+			name = Debug;
+		};
+		F58ED3F6EE99E372D64AE7B0 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = TradeOff/Resources/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = TradeOff;
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.mindfornumbers.tradeoff;
+				PRODUCT_NAME = TradeOff;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		275E3DC1754774CC24752C32 /* Build configuration list for PBXNativeTarget "TradeOff" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				D9405AB2F8EC514A47BD02EF /* Debug */,
+				F58ED3F6EE99E372D64AE7B0 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		84A905FB86CF7CF0E1D2C299 /* Build configuration list for PBXProject "TradeOff" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				9D53CDF2A95F8A0732CB869C /* Debug */,
+				3256AE6031D80F97A19C6CFB /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		EEB3C544EFDD3A3CCD25DF41 /* Build configuration list for PBXNativeTarget "TradeOffTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				E335B860092B06DEC5246F22 /* Debug */,
+				B9CD064C1332D6D5E455CBD2 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		18D33783B7E74A8AEA89D717 /* XCRemoteSwiftPackageReference "GoogleSignIn-iOS" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/google/GoogleSignIn-iOS";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 10.1.0;
+			};
+		};
+		F322CB5DA2047F870045486E /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/firebase/firebase-ios-sdk";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 13.2.0;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		03C881AEF91C53BC9CD9AB6F /* FirebaseAuth */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = F322CB5DA2047F870045486E /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
+			productName = FirebaseAuth;
+		};
+		1405C1631D9823012423B405 /* FirebaseAILogic */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = F322CB5DA2047F870045486E /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
+			productName = FirebaseAILogic;
+		};
+		EF47404B9FD81172D053144D /* FirebaseFirestore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = F322CB5DA2047F870045486E /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
+			productName = FirebaseFirestore;
+		};
+		F231911712C8D97FEFFB044E /* FirebaseAppCheck */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = F322CB5DA2047F870045486E /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
+			productName = FirebaseAppCheck;
+		};
+		F6FF1026CBE7D9800B254AF6 /* GoogleSignIn */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 18D33783B7E74A8AEA89D717 /* XCRemoteSwiftPackageReference "GoogleSignIn-iOS" */;
+			productName = GoogleSignIn;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = F7426A52BCED4943256A81AA /* Project object */;
+}
