@@ -121,9 +121,10 @@ export function DecisionList({ items, now, sample = false, empty }) {
                 {relativeTime(d.createdAt, now)}
               </time>
             </div>
-            <div className="flex shrink-0 flex-col items-end gap-1">
+            {/* A fixed-width column, so the rows line up whatever the pill says ("Changed your mind"). */}
+            <div className="flex w-32 shrink-0 flex-col items-end gap-1">
               <span className="text-sm font-semibold text-white tabular-nums">{formatMoney(d.amount)}</span>
-              <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${status.className}`} title={status.hint}>
+              <span className={`whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-semibold ${status.className}`} title={status.hint}>
                 {status.label}
                 <span className="sr-only"> ({status.hint})</span>
               </span>

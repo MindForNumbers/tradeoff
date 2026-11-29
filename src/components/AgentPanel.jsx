@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { CHECKIN_QUESTION } from '../lib/agent';
 import { applyProposal } from '../lib/agentApply';
 import { describeProposal } from '../lib/agentTools';
-import { coachSuggestions } from '../lib/coach';
 import { createGoal } from '../lib/goals';
 import { nanoQueue } from '../lib/nanoQueue';
 import { preloadOnDevice, runAgent } from '../lib/opportunityCostEngine';
@@ -22,7 +21,7 @@ import { SampleBadge } from './ui';
 const SAMPLES = ['Where did my money go this month?', 'Why do I keep buying at night?', 'Help me reach my goal sooner.'];
 const WRITERS = { saveRules, saveMonthlySavings, createGoal, saveCheckin };
 // Today's briefing (the daily check-in), kept for the day on this device, per view.
-const briefingKey = (uid, sample) => `tradeoff:briefing:${uid}:${sample ? 'sample' : 'real'}`;
+const briefingKey = (uid, sample) => `tradeoff:briefing:v2:${uid}:${sample ? 'sample' : 'real'}`;
 const today = (now) => new Date(now).toDateString();
 const focusRing = 'focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400';
 
@@ -80,13 +79,9 @@ export default function AgentPanel({ uid, history, goals, settings, now, sample 
       setMessages((m) => [...m, { id: `${id}-q`, role: 'user', text: question }]);
     }
     const result = await runAgent(question, data, { showStores: settings.agentCloudStores === true, kind: checkin ? 'checkin' : 'question' });
-    let proposals = result.proposals;
-    if (checkin && proposals.length === 0) {
-      // The check-in always ends with one action: the Coach's top suggestion, picked in code.
-      const top = coachSuggestions(data.records, { rules: data.rules, now: data.now }).suggestions[0];
-      if (top) proposals = [{ kind: 'rule', rule: { type: top.type, ...top.params } }];
-    }
-    const answer = { ...result, proposals: proposals.slice(0, checkin ? 1 : 2) };
+    // The check-in's one action card (the Coach's top suggestion or a monthly-savings card) is
+    // picked in code by planCheckin (agent.js).
+    const answer = { ...result, proposals: result.proposals.slice(0, checkin ? 1 : 2) };
     if (checkin) {
       const saved = { date: today(now), result: answer };
       setBriefing(saved);
@@ -153,7 +148,7 @@ export default function AgentPanel({ uid, history, goals, settings, now, sample 
             Ask TradeOff
             {sample && <SampleBadge />}
           </h2>
-          <p className="truncate text-xs text-zinc-500">Looks things up in {sample ? 'the sample data' : 'your own data'}. Nothing changes until you press Apply.</p>
+          <p className="text-xs leading-snug text-zinc-500">Looks things up in {sample ? 'the sample data' : 'your own data'}. Nothing changes until you press Apply.</p>
         </div>
         {onClose && (
           <button type="button" onClick={onClose} className={`rounded-lg px-2.5 py-1.5 text-sm text-zinc-300 hover:bg-white/5 lg:hidden ${focusRing}`}>
@@ -226,7 +221,8 @@ export default function AgentPanel({ uid, history, goals, settings, now, sample 
             onChange={(e) => setInput(e.target.value)}
             maxLength={300}
             autoComplete="off"
-            placeholder="Ask about your spending, a goal or a rule…"
+            placeholder="Ask about your spending…"
+            title="Ask about your spending, a goal or a rule"
             className="min-w-0 flex-1 rounded-xl border border-white/10 bg-zinc-950/60 px-3.5 py-2.5 text-sm text-white placeholder:text-zinc-600 focus:border-emerald-400/60 focus:outline-none focus:ring-2 focus:ring-emerald-400/20"
           />
           <button type="submit" disabled={busy || !input.trim()} className={`rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-semibold text-zinc-950 hover:bg-emerald-400 disabled:opacity-50 ${focusRing}`}>
@@ -288,7 +284,15 @@ function AgentMessage({ uid, message, rules, busy, onAsk, sample = false, bare =
         )}
         {result.calls.length > 0 && <span className="text-[11px] text-zinc-500">Looked up: {[...new Set(result.calls.map((c) => c.name))].join(', ')}</span>}
       </div>
-      <p className="mt-3 text-sm leading-relaxed text-white">{result.text}</p>
+      {result.briefing ? (
+        <dl className="mt-3 space-y-2 text-sm leading-relaxed">
+          <BriefingLine label="Win" text={result.briefing.win} />
+          <BriefingLine label="Pattern" text={result.briefing.pattern} />
+          <BriefingLine label={result.proposals.length ? 'Try this' : 'Keep going'} text={result.briefing.advice} />
+        </dl>
+      ) : (
+        <p className="mt-3 text-sm leading-relaxed text-white">{result.text}</p>
+      )}
       {result.fallbackNote && <p className="mt-1.5 text-xs text-zinc-500">{result.fallbackNote}</p>}
       {result.choices?.length > 0 && (
         <div className="mt-3 flex flex-wrap gap-2">
@@ -331,6 +335,15 @@ function AgentMessage({ uid, message, rules, busy, onAsk, sample = false, bare =
           <p className="mt-2 text-xs text-emerald-300">Nothing. Your question and your data stayed on this computer.</p>
         )}
       </details>
+    </div>
+  );
+}
+
+function BriefingLine({ label, text }) {
+  return (
+    <div className="flex gap-2.5">
+      <dt className="w-16 shrink-0 pt-0.5 text-[11px] font-semibold uppercase tracking-wider text-emerald-300/80">{label}</dt>
+      <dd className="min-w-0 text-white">{text}</dd>
     </div>
   );
 }

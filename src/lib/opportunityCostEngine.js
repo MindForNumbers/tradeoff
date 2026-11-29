@@ -572,7 +572,7 @@ import {
       const done = (route, reply, extra = {}) => {
         const composed = finishCompose(plan, reply, { stores });
         log(`${route}: composed`, { factIds: composed.factIds, advice: composed.adviceFromModel ? 'the model’s' : `the code’s (${composed.reason})` });
-        return finish(route, { text: composed.text, validated: true, reason: composed.adviceFromModel ? null : composed.reason, proposals: plan.card ? [plan.card] : [], calls: plan.calls }, extra);
+        return finish(route, { text: composed.text, validated: true, reason: composed.adviceFromModel ? null : composed.reason, proposals: plan.card ? [plan.card] : [], calls: plan.calls }, { ...extra, ...(composed.briefing ? { briefing: composed.briefing } : {}) });
       };
       let code = await nanoReady();
       if (!code) {

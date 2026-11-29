@@ -27,7 +27,7 @@ export default function Home({ onAsk }) {
   const recent = (history.items ?? []).slice(0, 5);
   const enabledRules = (settings.rules ?? []).filter((r) => r.enabled).length;
   const showChecklist = !isSample && !d.account.loading && !d.account.checklistDismissed;
-  const totalsNote = totals.source === 'sample' ? 'Sample data' : totals.source === 'recent' ? 'From your newest 500 decisions' : 'All time';
+  const totalsNote = totals.source === 'sample' ? 'Sample data' : totals.source === 'recent' ? 'Newest 500 only' : 'All time';
 
   return (
     <div className="space-y-6">
@@ -67,7 +67,7 @@ export default function Home({ onAsk }) {
 
       <section aria-label="Your numbers" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Tile to="/activity?status=waiting" label="Money held back" value={totals.loading ? '–' : formatMoney(totals.heldBack.amount)} note={totals.loading ? 'Adding up…' : `${plural(totals.heldBack.count, 'wait')} · ${totalsNote}`} accent />
-        <Tile to="/activity?status=changed" label="Changed your mind" value={totals.loading ? '–' : String(totals.changedMind.count)} note={totals.loading ? ' ' : `${formatMoney(totals.changedMind.amount)} not bought after going ahead`} />
+        <Tile to="/activity?status=changed" label="Changed your mind" value={totals.loading ? '–' : String(totals.changedMind.count)} note={totals.loading ? ' ' : `${formatMoney(totals.changedMind.amount)} not bought`} />
         <Tile to="/wrapped" label="Calm streak" value={streak ? plural(streak.current, 'day') : '–'} note={streak ? streakCopy(streak).best ?? 'No high-impulse purchases' : ' '} />
         <Tile to="/goals" label="Goal progress" value={`${Math.round(progress.pct)}%`} note={progress.target > 0 ? `${formatMoney(progress.saved)} of ${formatMoney(progress.target)}` : 'No goals yet'} />
       </section>
@@ -123,7 +123,7 @@ function Tile({ to, label, value, note, accent = false }) {
     <Link to={to} className={`group block rounded-2xl border p-4 transition hover:border-emerald-400/30 ${accent ? 'border-emerald-400/20 bg-linear-to-br from-emerald-500/15 to-zinc-900/70' : 'border-white/10 bg-zinc-900/60'} ${focusRing}`}>
       <p className="text-xs font-medium text-zinc-400">{label}</p>
       <p className="mt-1 truncate text-2xl font-semibold tracking-tight text-white tabular-nums">{value}</p>
-      <p className="mt-0.5 truncate text-xs text-zinc-500">{note}</p>
+      <p className="mt-0.5 text-xs leading-snug text-zinc-500">{note}</p>
     </Link>
   );
 }

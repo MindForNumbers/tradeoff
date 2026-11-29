@@ -3,7 +3,7 @@ import { DashboardContext } from '../lib/dashboardContext';
 import { watchExtension } from '../lib/extensionLink';
 import { friendlyFirestoreError, logRawError } from '../lib/friendlyErrors';
 import { subscribeToGoals } from '../lib/goals';
-import { loadAllTimeTotals, subscribeToDecisions } from '../lib/intercepts';
+import { HISTORY_LIMIT, loadAllTimeTotals, subscribeToDecisions } from '../lib/intercepts';
 import { hasAsked, rememberAsked } from '../lib/onboarding';
 import { createSample, removeSample, subscribeToSample } from '../lib/sample';
 import { totalsFromRecords } from '../lib/sampleData';
@@ -93,7 +93,7 @@ export default function DashboardProvider({ user, children }) {
       loadAllTimeTotals(uid, Date.now()).then(
         (value) => live && setAggregate({ loading: false, value, failed: false }),
         (err) => {
-          logRawError('all-time totals', err); // e.g. the indexes are still building
+          logRawError(`all-time totals failed (${err?.code ?? 'error'}), showing the newest ${HISTORY_LIMIT} instead`, err); // e.g. an index is missing or still building
           if (live) setAggregate({ loading: false, value: null, failed: true });
         }
       );

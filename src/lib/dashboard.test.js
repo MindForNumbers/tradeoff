@@ -17,15 +17,17 @@ describe('the Home goal-runway line (computed in code)', () => {
       { id: 'a', goalName: 'Stocks', goalTarget: 2000, goalCurrent: 1300 },
       { id: 'b', goalName: 'House', goalTarget: 50000, goalCurrent: 1000 },
     ];
-    assert.deepEqual(goalRunway(goals, 500), { text: 'Stocks is about 6 weeks away at $500 a month.', goalId: 'a' });
-    assert.equal(goalRunway(goals, null).text, 'Stocks is about 6 weeks away at $500 a month (the default until you set yours).');
-    assert.equal(goalRunway([{ id: 'c', goalName: 'Trip', goalTarget: 100, goalCurrent: 90 }], 600).text, 'Trip is 1 day away at $600 a month.');
-    assert.equal(goalRunway([{ id: 'd', goalName: 'Car', goalTarget: 9000, goalCurrent: 0 }], 1000).text, 'Car is about 9.0 months away at $1,000 a month.');
+    assert.deepEqual(goalRunway(goals, 500), { text: 'Your Stocks goal is about 6 weeks away at $500 a month.', goalId: 'a' });
+    assert.equal(goalRunway(goals, null).text, 'Your Stocks goal is about 6 weeks away at $500 a month (the default until you set yours).');
+    assert.equal(goalRunway([{ id: 'c', goalName: 'Trip', goalTarget: 100, goalCurrent: 90 }], 600).text, 'Your Trip goal is 1 day away at $600 a month.');
+    assert.equal(goalRunway([{ id: 'd', goalName: 'Car', goalTarget: 9000, goalCurrent: 0 }], 1000).text, 'Your Car goal is about 9.0 months away at $1,000 a month.');
   });
 
   it('no goals, or all funded', () => {
+    assert.equal(goalRunway([{ id: 't', goalName: 'trip', goalTarget: 1200, goalCurrent: 600 }], 1200).text, 'Your trip goal is about 2 weeks away at $1,200 a month.');
+    assert.equal(goalRunway([{ id: 'e', goalName: 'Emergency goal', goalTarget: 100, goalCurrent: 90 }], 600).text, 'Your Emergency goal is 1 day away at $600 a month.');
     assert.equal(goalRunway([], 500).text, 'Add a goal to see how far away it is.');
-    assert.equal(goalRunway([{ goalName: 'Trip', goalTarget: 100, goalCurrent: 100 }], 500).text, 'Trip is fully funded.');
+    assert.equal(goalRunway([{ goalName: 'Trip', goalTarget: 100, goalCurrent: 100 }], 500).text, 'Your Trip goal is fully funded.');
     assert.equal(goalRunway([{ goalName: 'A', goalTarget: 1, goalCurrent: 2 }, { goalName: 'B', goalTarget: 1, goalCurrent: 1 }], 500).text, 'All 2 of your goals are fully funded.');
   });
 });

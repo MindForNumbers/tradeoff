@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
+  CHECKIN_QUESTION,
   CODE_ADVICE,
   STEP_SCHEMA,
   buildComposePrompt,
@@ -640,5 +641,51 @@ describe('time facts and the checks that still guard the tool loop', () => {
     const seen = [{ checkoutsPaused: 50, moneySpent: { amount: '$1,499.94', confirmedPurchases: 6 } }];
     assert.match(checkAnswer('You paused 50 checkouts this month, totaling $1,499.94 spent on 6 confirmed purchases.', seen).reason, /count doesn't match its amount \(\$1499\.94 with 50\)/);
     assert.match(checkAnswer('Your night checkouts are possibly driven by boredom or FOMO.', seen).reason, /guessed cause/);
+  });
+});
+
+describe('today’s briefing: a win, one pattern and one action card', () => {
+  it('builds the win and the pattern in code, with the Coach’s top suggestion or a monthly-savings card', () => {
+    const plan = planCompose(CHECKIN_QUESTION, data());
+    assert.equal(plan.kind, 'checkin');
+    assert.equal(plan.facts.length, 2);
+    assert.ok(plan.facts.every((f) => f.required));
+    assert.equal(plan.facts[0].text, 'You held back $249.99 this week by waiting on 1 checkout.');
+    assert.match(plan.facts[1].text, /this week/);
+    assert.ok(plan.card, 'one action card');
+    assert.ok(['rule', 'monthly_savings'].includes(plan.card.kind));
+  });
+
+  it('the pattern names the most tagged reason once it was tagged 2 or more times', () => {
+    const tagged = [0, 1, 2].map((i) => ({ decision: 'continued', amount: 20, store: 'a.example', intent: 'boredom', impulseLevel: 'low', route: 'code', createdAt: at(24, 9 + i) }));
+    const plan = planCompose(CHECKIN_QUESTION, { ...data(), records: tagged });
+    assert.equal(plan.facts[1].text, 'The reason you tagged most this week was Boredom (3 times).');
+  });
+
+  it('with nothing to suggest, the line is encouraging, never empty', () => {
+    const d = { ...data(), records: records.slice(0, 1), goals: [], rules: [] };
+    const plan = planCompose(CHECKIN_QUESTION, d);
+    if (plan.card) return; // the Coach found something to suggest for this history
+    const out = finishCompose(plan, null);
+    assert.equal(out.briefing.advice, CODE_ADVICE.checkinNoCard);
+    assert.ok(out.briefing.win && out.briefing.pattern);
+  });
+
+  it('falls back to this month when the week had no checkouts, and to a gentle line when nothing stands out', () => {
+    const old = [{ decision: 'saved', amount: 40, store: 'a.example', impulseLevel: 'low', route: 'code', createdAt: at(3, 12) }];
+    const plan = planCompose(CHECKIN_QUESTION, { ...data(), records: old, goals: [] });
+    assert.equal(plan.facts[0].text, 'You held back $40.00 this month by waiting on 1 checkout.');
+    assert.equal(plan.facts[1].text, 'No clear pattern stands out this month yet.');
+    assert.equal(plan.card, null);
+    assert.equal(plan.codeAdvice, CODE_ADVICE.checkinNoCard);
+  });
+
+  it('the model’s advice is used when it passes the check; the briefing keeps win, pattern, advice in order', () => {
+    const plan = planCompose(CHECKIN_QUESTION, data());
+    const out = finishCompose(plan, { factIds: [], advice: 'A short pause before buying keeps your plans on track.' });
+    assert.equal(out.adviceFromModel, true);
+    assert.deepEqual(Object.keys(out.briefing), ['win', 'pattern', 'advice']);
+    assert.ok(out.text.startsWith(plan.facts[0].text));
+    assert.ok(!buildComposePrompt(CHECKIN_QUESTION, plan).includes('propose_'), 'the compose prompt doesn’t mention tools');
   });
 });

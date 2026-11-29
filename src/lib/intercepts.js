@@ -58,7 +58,8 @@ const toCents = (n) => Math.round((Number(n) || 0) * 100);
  *   bought       count               confirmed orders, plus old 'bought' records
  *   changedMind  { amount, count }  went ahead, no order confirmation within 24 hours
  *   waitingForOrder count            went ahead in the last 24 hours, not confirmed yet
- * The two queries with a time range need the composite indexes in firestore.indexes.json.
+ * The filtered queries need the composite indexes in firestore.indexes.json; a query with
+ * sum('amount') needs amount in its index as well, or Firestore answers "The query requires an index".
  */
 export async function loadAllTimeTotals(uid, now = Date.now()) {
   const ref = interceptsRef(uid);
