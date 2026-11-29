@@ -67,9 +67,27 @@ The `TradeOffShare` Share Extension takes one web link, or text containing one (
 - **Free-account limits:** the extension is a second App ID (`com.mindfornumbers.tradeoff.share`). Free teams can register 10 App IDs per 7 days.
 - **Order confirmations:** iOS can't see order confirmations. A Buy anyway made on iPhone shows as Went ahead, then Changed your mind after 24 hours, unless it's confirmed.
 
+## What's in M3: confirm purchases, Ask TradeOff, Wrapped
+
+- **Confirming a purchase:** in Activity, a "Went ahead" decision has two buttons.
+  - "I bought it" writes `confirmed: true` and `confirmedAt` (server time), once, so it shows as Bought here and on the dashboard.
+  - "I didn't buy it" writes `confirmed: false`, so it shows as Changed your mind now.
+  - This is the one update `firestore.rules` allows on a decision (`validConfirmation`), the same one the extension makes when it sees an order confirmation page.
+- **Ask TradeOff (the Ask tab):** the dashboard's agent, ported from `src/lib/agent.js` and `agentTools.js` into `TradeOff/Agent/`.
+  - **Compose mode:** money, goal, time-of-day and budget questions get fact sentences written in code. The model only picks facts and writes a line of advice, which is checked.
+  - **Open questions:** the same tool loop and checks as the dashboard. Every number must come from a tool result, each amount keeps its own count, and no fact may be turned around.
+  - **Routes:** Apple's on-device model answers first, using guided generation in place of the web's JSON schema. Otherwise Gemini (Remote Config `agent_cloud_model`) answers through Firebase AI Logic function calling, and each tool result is reduced to totals, counts and labels first. If neither works, the facts are built in code.
+  - **Cards:** suggestions arrive as action cards with Apply. Apply uses the same writes as the dashboard (rules, monthly savings, a goal, the weekly check-in), and Firestore's rules check them again.
+- **Wrapped on Home:** this week's or this month's stats (the dashboard's `computeStats`), with a summary.
+  - The summary comes from the on-device model first, otherwise the `wrapped_template_id` template with the same 13 values as the web, otherwise text built in code.
+  - Every number in the summary is checked against the stats.
+- **Two checks the web doesn't have yet:** an answer may not call a goal a store ("at the store Lisbon trip"), or name a hidden store by its cloud rank ("rank 4"). Both came up in testing. They'd be worth adding to `src/lib/agent.js` too.
+
 ### Debug launch arguments (Debug builds only)
 
 - `-TradeOffDemo`: made-up data; decisions aren't written.
 - `-TradeOffOpen tradeoff://check?url=…`: the same hand-off as Share to TradeOff.
 - `-TradeOffAutoCheck`: goes straight to the check after reading the page.
 - `-TradeOffActivity`: opens the Activity tab.
+- `-TradeOffAsk "a question"`: opens Ask and asks it.
+- `-TradeOffCloudOnly`: skips the on-device model for Ask, to test the cloud route on a Mac with Apple Intelligence.

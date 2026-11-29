@@ -57,11 +57,46 @@ struct ActivityView: View {
 }
 
 private struct DecisionRow: View {
+    @Environment(UserData.self) private var data
     let decision: Decision
     let now: Date
+    @State private var saving = false
+    @State private var problem: String?
 
     var body: some View {
-        let status = StatusStyle(decisionStatus(decision, now: now))
+        let status = decisionStatus(decision, now: now)
+        VStack(alignment: .leading, spacing: 8) {
+            row(StatusStyle(status))
+            // "Went ahead" (Buy anyway, no order confirmed yet): settle it here, once.
+            if status == .continued, decision.confirmed == nil {
+                HStack(spacing: 8) {
+                    Button("I bought it") { settle(true) }
+                        .buttonStyle(ChipButtonStyle(tint: Palette.amberText, fill: Palette.amberSoft))
+                    Button("I didn’t buy it") { settle(false) }
+                        .buttonStyle(ChipButtonStyle(tint: Palette.tealText, fill: Palette.tealSoft))
+                    if saving { ProgressView().controlSize(.small) }
+                }
+                .disabled(saving)
+                if let problem {
+                    Text(problem).font(.caption).foregroundStyle(Palette.danger)
+                }
+            }
+        }
+        .padding(.vertical, 12)
+    }
+
+    private func settle(_ bought: Bool) {
+        saving = true
+        problem = nil
+        Task {
+            let outcome = await data.confirmDecision(decision, bought: bought)
+            saving = false
+            if case .failed(let message) = outcome { problem = "Not saved. \(message)" }
+            if case .signedOut = outcome { problem = "Not saved: you’re signed out." }
+        }
+    }
+
+    private func row(_ status: StatusStyle) -> some View {
         HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(decision.itemName.isEmpty ? "A purchase" : decision.itemName)
@@ -83,7 +118,6 @@ private struct DecisionRow: View {
                 Pill(text: status.label, foreground: status.foreground, background: status.background)
             }
         }
-        .padding(.vertical, 12)
         .accessibilityElement(children: .combine)
         .accessibilityHint(status.hint)
     }
@@ -132,6 +166,22 @@ struct RouteBadge: View {
             .padding(.horizontal, 6)
             .padding(.vertical, 1)
             .overlay(Capsule().strokeBorder(color.opacity(0.35)))
+    }
+}
+
+/// A small rounded action ("I bought it").
+struct ChipButtonStyle: ButtonStyle {
+    let tint: Color
+    let fill: Color
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(tint)
+            .padding(.horizontal, 12)
+            .frame(minHeight: 32)
+            .background(fill.opacity(configuration.isPressed ? 0.6 : 1), in: .capsule)
+            .contentShape(.capsule)
     }
 }
 

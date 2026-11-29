@@ -16,6 +16,10 @@ final class UserData {
     private(set) var tone: Tone?
     /// The Coach rules (users/{uid}.rules), validated like the extension's parseRules.
     private(set) var rules: [CoachRule] = []
+    /// The weekly check-in reminder (users/{uid}.checkin), or nil.
+    private(set) var checkin: Checkin?
+    /// "Let the cloud coach see store names" (users/{uid}.agentCloudStores), off by default.
+    private(set) var agentCloudStores = false
     private(set) var goals: [Goal] = []
     private(set) var goalsLoaded = false
     private(set) var decisions: [Decision] = []
@@ -43,6 +47,8 @@ final class UserData {
             let theme = (data["theme"] as? String).flatMap(ThemePreference.init(rawValue:))
             let tone = (data["tone"] as? String).flatMap(Tone.init(rawValue:))
             let rules = CoachRule.parseList(data["rules"])
+            let checkin = Checkin.parse(data["checkin"])
+            let stores = (data["agentCloudStores"] as? NSNumber).map { CFGetTypeID($0) == CFBooleanGetTypeID() && $0.boolValue } ?? false
             Task { @MainActor in
                 guard let self else { return }
                 if let message { self.errorMessage = message; return }
@@ -50,6 +56,8 @@ final class UserData {
                 self.theme = theme
                 self.tone = tone
                 self.rules = rules
+                self.checkin = checkin
+                self.agentCloudStores = stores
             }
         })
 
@@ -84,6 +92,8 @@ final class UserData {
         theme = nil
         tone = nil
         rules = []
+        checkin = nil
+        agentCloudStores = false
         goals = []
         goalsLoaded = false
         decisions = []
@@ -159,6 +169,77 @@ final class UserData {
                 guard !finished else { return }
                 finished = true
                 continuation.resume(returning: .none)
+            }
+        }
+    }
+
+    // MARK: - Confirming a purchase ("I bought it" / "I didn't buy it")
+
+    /// Marks a "Went ahead" decision as bought (confirmed: true) or as changed your mind
+    /// (confirmed: false), once: the only update firestore.rules allows on a decision
+    /// (validConfirmation: confirmed and confirmedAt, once, confirmed: true within a day).
+    func confirmDecision(_ decision: Decision, bought: Bool) async -> WriteOutcome {
+        guard let uid else { return .signedOut }
+        guard decision.decision == "continued", decision.confirmed == nil else { return .failed("This decision is already settled.") }
+        #if DEBUG
+        if uid == Self.demoUID {
+            if let i = decisions.firstIndex(where: { $0.id == decision.id }) { decisions[i].confirmed = bought }
+            return .saved
+        }
+        #endif
+        let ref = Firestore.firestore().collection("users").document(uid).collection("intercepts").document(decision.id)
+        return await Self.settle({ ref.updateData($0, completion: $1) }, ["confirmed": bought, "confirmedAt": FieldValue.serverTimestamp()])
+    }
+
+    // MARK: - Apply on an action card (the same writers as the dashboard's agentApply.js)
+
+    /// Applies a proposal after checking it again; Firestore's rules check it once more.
+    func apply(_ proposal: Proposal) async -> WriteOutcome {
+        guard let uid else { return .signedOut }
+        #if DEBUG
+        if uid == Self.demoUID { return .saved }
+        #endif
+        let user = Firestore.firestore().collection("users").document(uid)
+        switch proposal {
+        case .rule(let proposed):
+            var raw = proposed.firestoreData
+            raw["id"] = CoachRule.newId()
+            raw["enabled"] = true
+            guard let rule = CoachRule.parse(raw), rules.count < CoachRule.maxRules else { return .failed("That suggestion isn’t valid any more.") }
+            let all = (rules + [rule]).map(\.firestoreData)
+            return await Self.settle({ user.setData($0, merge: true, completion: $1) }, ["rules": all, "updatedAt": FieldValue.serverTimestamp()])
+        case .monthlySavings(let amount):
+            guard amount >= 1, amount <= 1_000_000 else { return .failed("That suggestion isn’t valid any more.") }
+            return await Self.settle({ user.setData($0, merge: true, completion: $1) }, ["monthlySavings": (amount * 100).rounded() / 100, "updatedAt": FieldValue.serverTimestamp()])
+        case .goal(let name, let type, let target):
+            let clean = sanitizeText(name, max: 80)
+            guard !clean.isEmpty, AgentTools.goalTypes.contains(type), target > 0, target <= 1e9 else { return .failed("That suggestion isn’t valid any more.") }
+            let ref = user.collection("goals").document()
+            return await Self.settle({ ref.setData($0, completion: $1) }, [
+                "goalName": clean, "goalType": type, "goalTarget": (target * 100).rounded() / 100, "goalCurrent": 0,
+                "createdAt": FieldValue.serverTimestamp(), "updatedAt": FieldValue.serverTimestamp(),
+            ])
+        case .checkin(let day, let time):
+            guard Checkin.parse(["day": day, "time": time, "enabled": true]) != nil else { return .failed("That suggestion isn’t valid any more.") }
+            return await Self.settle({ user.setData($0, merge: true, completion: $1) }, ["checkin": ["day": day, "time": time, "enabled": true], "updatedAt": FieldValue.serverTimestamp()])
+        }
+    }
+
+    /// A write with a 15 s limit: saved, queued (no answer yet, Firestore keeps it) or failed.
+    private static func settle(_ write: ([String: Any], @escaping ((any Error)?) -> Void) -> Void, _ data: [String: Any]) async -> WriteOutcome {
+        await withCheckedContinuation { (continuation: CheckedContinuation<WriteOutcome, Never>) in
+            var finished = false
+            write(data) { error in
+                MainActor.assumeIsolated {
+                    guard !finished else { return }
+                    finished = true
+                    continuation.resume(returning: error.map { .failed(friendly($0)) } ?? .saved)
+                }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 15) {
+                guard !finished else { return }
+                finished = true
+                continuation.resume(returning: .queued)
             }
         }
     }
@@ -240,7 +321,8 @@ final class UserData {
             store: (data["store"] as? String) ?? "",
             itemName: (data["itemName"] as? String) ?? "",
             goalName: data["goalName"] as? String,
-            route: ["on-device", "cloud", "pending", "fallback"].contains(route ?? "") ? route! : "fallback"
+            route: ["on-device", "cloud", "pending", "fallback"].contains(route ?? "") ? route! : "fallback",
+            intent: Intents.all.contains(data["intent"] as? String ?? "") ? data["intent"] as? String : nil
         )
     }
 

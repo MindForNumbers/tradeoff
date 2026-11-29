@@ -87,6 +87,8 @@ nonisolated struct Decision: Equatable, Sendable, Identifiable {
     var goalName: String?
     /// 'on-device' | 'cloud' | 'pending' | 'fallback' (anything unknown reads as 'fallback', as on the web)
     var route: String = "fallback"
+    /// The overlay's "What's behind this one?" tag: planned, upgrade, stress, boredom, fomo, or nil
+    var intent: String?
 }
 
 nonisolated enum DecisionStatus: Equatable, Sendable {

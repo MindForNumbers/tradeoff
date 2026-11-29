@@ -25,6 +25,7 @@ struct HomeView: View {
                             .card(radius: 14)
                     }
                     numbers
+                    WrappedCard()
                     goalsSection
                 }
                 .padding(.horizontal, 20)

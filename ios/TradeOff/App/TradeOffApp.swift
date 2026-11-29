@@ -42,6 +42,7 @@ struct TradeOffApp: App {
                     _ = router.open(url)
                 }
                 if args.contains("-TradeOffActivity") { router.tab = .activity }
+                if args.contains("-TradeOffAsk") { router.tab = .ask }
             }
             #endif
             // tradeoff://check?url=… (Share to TradeOff) opens the Check tab; anything else is
@@ -56,7 +57,7 @@ struct TradeOffApp: App {
 /// Which tab is showing, and a product link waiting for the Check tab.
 @Observable
 final class AppRouter {
-    enum Tab: Hashable { case home, check, activity }
+    enum Tab: Hashable { case home, check, ask, activity }
 
     var tab: Tab = .home
     /// Set by Share to TradeOff; the Check tab reads it once and clears it.
@@ -127,6 +128,9 @@ struct MainTabs: View {
             }
             Tab("Check", systemImage: "checkmark.shield", value: AppRouter.Tab.check) {
                 CheckView()
+            }
+            Tab("Ask", systemImage: "bubble.left.and.text.bubble.right", value: AppRouter.Tab.ask) {
+                AskView()
             }
             Tab("Activity", systemImage: "list.bullet.rectangle", value: AppRouter.Tab.activity) {
                 ActivityView()

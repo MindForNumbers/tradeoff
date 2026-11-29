@@ -12,6 +12,9 @@ final class RemoteSettings {
         var templateId = "tradeoff-reality-check-v1-1-0"
         var tone: Tone = .direct
         var onDeviceEnabled = true
+        var wrappedTemplateId = "tradeoff-wrapped-v1-1-0"
+        /// The agent's cloud model (only gemini-… names are accepted).
+        var agentModel = "gemini-3.5-flash-lite"
     }
 
     private(set) var engine = Engine()
@@ -22,6 +25,8 @@ final class RemoteSettings {
         "engine_template_id": "tradeoff-reality-check-v1-1-0" as NSString,
         "engine_tone": "direct" as NSString,
         "engine_on_device_enabled": true as NSNumber,
+        "wrapped_template_id": "tradeoff-wrapped-v1-1-0" as NSString,
+        "agent_cloud_model": "gemini-3.5-flash-lite" as NSString,
         "boss_medium_threshold": 40 as NSNumber,
         "boss_high_threshold": 70 as NSNumber,
         "boss_medium_cooldown_seconds": 10 as NSNumber,
@@ -59,10 +64,14 @@ final class RemoteSettings {
     private func apply(_ rc: RemoteConfig) {
         let template = (rc.configValue(forKey: "engine_template_id").stringValue).trimmingCharacters(in: .whitespaces)
         let tone = rc.configValue(forKey: "engine_tone").stringValue.trimmingCharacters(in: .whitespaces).lowercased()
+        let wrapped = rc.configValue(forKey: "wrapped_template_id").stringValue.trimmingCharacters(in: .whitespaces)
+        let agent = rc.configValue(forKey: "agent_cloud_model").stringValue.trimmingCharacters(in: .whitespaces)
         engine = Engine(
             templateId: template.isEmpty ? Engine().templateId : template,
             tone: Tone(rawValue: tone) ?? .direct,
-            onDeviceEnabled: rc.configValue(forKey: "engine_on_device_enabled").boolValue
+            onDeviceEnabled: rc.configValue(forKey: "engine_on_device_enabled").boolValue,
+            wrappedTemplateId: wrapped.isEmpty ? Engine().wrappedTemplateId : wrapped,
+            agentModel: agent.range(of: "^gemini-[a-z0-9.-]{1,60}$", options: .regularExpression) != nil ? agent : Engine().agentModel
         )
         func int(_ key: String) -> Int? {
             let raw = rc.configValue(forKey: key).stringValue.trimmingCharacters(in: .whitespaces)
