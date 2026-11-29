@@ -81,7 +81,7 @@ The `TradeOffShare` Share Extension takes one web link, or text containing one (
 - **Wrapped on Home:** this week's or this month's stats (the dashboard's `computeStats`), with a summary.
   - The summary comes from the on-device model first, otherwise the `wrapped_template_id` template with the same 13 values as the web, otherwise text built in code.
   - Every number in the summary is checked against the stats.
-- **Two checks the web doesn't have yet:** an answer may not call a goal a store ("at the store Lisbon trip"), or name a hidden store by its cloud rank ("rank 4"). Both came up in testing. They'd be worth adding to `src/lib/agent.js` too.
+- **Two checks found in iPhone testing, now in `src/lib/agent.js` too:** an answer may not call a goal a store ("at the store Lisbon trip"), or name a hidden store by its cloud rank ("rank 4").
 
 ### Debug launch arguments (Debug builds only)
 

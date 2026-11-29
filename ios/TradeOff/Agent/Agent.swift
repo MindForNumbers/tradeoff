@@ -293,7 +293,7 @@ nonisolated enum Agent {
     }
 
     /// A sentence about a store that names one of the goals (and no store has that name): the
-    /// small on-device model sometimes mixes the two up ("at the store Lisbon trip"). iOS only for now.
+    /// small on-device model sometimes mixes the two up ("at the store Lisbon trip"). Same as goalCalledAStore in agent.js.
     static func goalCalledAStore(_ text: String, goalNames: [String], storeNames: [String]) -> String? {
         let stores = Set(storeNames.map { $0.lowercased() })
         for sentence in plainSentences(text) where matches("\\b(stores?|shops?|retailers?)\\b", sentence) {

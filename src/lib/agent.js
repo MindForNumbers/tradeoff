@@ -280,6 +280,27 @@ export function contradictsFacts(text) {
 }
 
 const TAG_WORDS_RE = /\b(fomo|bored|boredom|stress|stressed|upgrade|upgrading|planned)\b/i;
+
+const STORE_WORDS_RE = /\b(stores?|shops?|retailers?)\b/i;
+
+/**
+ * A sentence about a store that names one of the goals (when no store has that name): a small
+ * model sometimes mixes them up ("You waited on 13 checkouts at the store Lisbon trip"). Returns
+ * the goal's name, or null.
+ */
+export function goalCalledAStore(text, { goalNames = [], storeNames = [] } = {}) {
+  const stores = new Set(storeNames.filter((st) => typeof st === 'string').map((st) => st.toLowerCase()));
+  for (const sentence of String(text).split(/(?<=[.!?])\s+/)) {
+    if (!STORE_WORDS_RE.test(sentence)) continue;
+    const lower = sentence.toLowerCase();
+    const goal = goalNames.find((g) => typeof g === 'string' && g.length >= 3 && lower.includes(g.toLowerCase()) && !stores.has(g.toLowerCase()));
+    if (goal) return goal;
+  }
+  return null;
+}
+
+// The cloud sees hidden store names as "rank 1, 2…" (cloudView): that label is never a store name to show.
+const RANK_RE = /\brank\s*#?\d+\b/i;
 const GUESSED_CAUSE_RE = /\b(possibly|probably|perhaps|maybe|might|may be|likely|could be|seems?)\b[^.]{0,40}\b(driven|caused|because|due to|fueled|fuelled|from|down to)\b/i;
 
 /**
@@ -287,8 +308,11 @@ const GUESSED_CAUSE_RE = /\b(possibly|probably|perhaps|maybe|might|may be|likely
  * "$amount … N checkouts" pairing is one the results have, no fact is turned around, it isn't
  * shaming, and it doesn't offer to look something up. Returns { ok: true } or { ok: false, reason }.
  */
-export function checkAnswer(text, seenResults) {
+export function checkAnswer(text, seenResults, { goalNames = [], storeNames = [] } = {}) {
   if (!String(text ?? '').trim()) return { ok: false, reason: 'empty answer' };
+  const goal = goalCalledAStore(text, { goalNames, storeNames });
+  if (goal) return { ok: false, reason: `it called a goal a store (${goal})` };
+  if (RANK_RE.test(text)) return { ok: false, reason: 'it named a store by its rank' };
   if (isShaming(text)) return { ok: false, reason: 'shaming wording' };
   if (/\b(would you like|do you want|shall i|should i|want me to)\b[^.?!]{0,40}\b(look|review|check|pull|see|go through|dig)/i.test(text)) {
     return { ok: false, reason: 'it offered to look something up instead of looking' };
@@ -488,7 +512,10 @@ export async function runAgentLoop({ step, data, route, showStores = false, maxC
     forceAnswer = false;
     if (out?.answer !== undefined) {
       const text = cleanAnswer(out.answer);
-      const check = checkAnswer(text, calls.map((c) => c.seen));
+      const check = checkAnswer(text, calls.map((c) => c.seen), {
+        goalNames: (data.goals ?? []).map((g) => g.goalName),
+        storeNames: (data.records ?? []).map((r) => r.store),
+      });
       log(`${route}: answer`, check.ok ? 'kept (numbers checked)' : `replaced by the facts (${check.reason})`);
       return finish({
         text: check.ok ? text : plainResults(calls.map((c) => ({ name: c.name, result: c.result })), question),

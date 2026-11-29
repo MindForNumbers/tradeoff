@@ -12,6 +12,7 @@ import {
   clarifyGoal,
   contradictsFacts,
   finishCompose,
+  goalCalledAStore,
   parseCompose,
   parseStep,
   planCompose,
@@ -352,6 +353,42 @@ describe('money answers keep each count with its own amount', () => {
     assert.equal(contradictsFacts('Your purchases helped you get ahead.'), true);
     assert.equal(contradictsFacts("If this month's $1,499.94 had gone to Stocks, you'd reach it 39 days sooner."), false);
     assert.equal(contradictsFacts('Saving $50.00 more a month would get you there about 2 weeks sooner.'), false);
+  });
+});
+
+describe('stores are named as stores: never a goal, never the cloud\'s rank placeholder', () => {
+  const goalNames = ['Lisbon trip', 'Emergency fund'];
+  const storeNames = ['allbirds.com', 'amazon.com'];
+  const waited = [{ moneyHeldBack: { amount: '$1,634.47', waitedCheckouts: 13 } }];
+
+  it('a goal described as a store is refused (seen from the on-device model on iPhone)', () => {
+    assert.equal(goalCalledAStore('You waited on 13 checkouts at the store Lisbon trip most.', { goalNames, storeNames }), 'Lisbon trip');
+    assert.deepEqual(checkAnswer('You waited on 13 checkouts at the store Lisbon trip most.', waited, { goalNames, storeNames }), { ok: false, reason: 'it called a goal a store (Lisbon trip)' });
+    assert.deepEqual(checkAnswer('You waited on 13 checkouts, most of them at allbirds.com, a store you like.', waited, { goalNames, storeNames }), { ok: true });
+    assert.deepEqual(checkAnswer('Waiting more helps your Lisbon trip goal.', waited, { goalNames, storeNames }), { ok: true }, 'a goal named as a goal is fine');
+    assert.equal(goalCalledAStore('Most checkouts were at the Trip shop.', { goalNames: ['Trip'], storeNames: ['Trip'] }), null, 'unless a store really has that name');
+  });
+
+  it('"rank N" (how the cloud sees a hidden store) is refused (seen from Gemini on iPhone)', () => {
+    const ranked = [{ byStore: [{ rank: 4, waitedCheckouts: 3, moneyHeldBack: '$749.97' }] }];
+    assert.deepEqual(checkAnswer('You wait on rank 4 most with $749.97 held back across 3 waited checkouts.', ranked), { ok: false, reason: 'it named a store by its rank' });
+    assert.equal(checkAnswer('Your top store, rank #1, is busy.', [{ byStore: [{ rank: 1 }] }]).ok, false);
+    assert.deepEqual(checkAnswer('You held back $749.97 by waiting on 3 checkouts.', ranked), { ok: true });
+  });
+
+  it('the tool loop uses both checks: the facts are shown instead', async () => {
+    const goals = { ...data(), goals: [{ id: 'g2', goalName: 'Lisbon trip', goalType: 'trip', goalTarget: 3000, goalCurrent: 1200 }] };
+    const onDevice = script([{ calls: [{ name: 'get_stats', args: { period: 'week' } }] }, { answer: 'You waited on 1 checkout at the store Lisbon trip.' }]);
+    const a = await runAgentLoop({ step: onDevice.step, data: goals, route: 'on-device' });
+    assert.equal(a.validated, false);
+    assert.equal(a.reason, 'it called a goal a store (Lisbon trip)');
+    assert.match(a.text, /^TradeOff paused 3 checkouts this week\./);
+
+    const cloud = script([{ calls: [{ name: 'get_stats', args: { period: 'week' } }] }, { answer: 'You wait on rank 1 most.' }]);
+    const b = await runAgentLoop({ step: cloud.step, data: data(), route: 'cloud' });
+    assert.equal(b.validated, false);
+    assert.equal(b.reason, 'it named a store by its rank');
+    assert.ok(!JSON.stringify(cloud.seen).includes('allbirds'), 'the cloud still saw ranks, not names');
   });
 });
 
