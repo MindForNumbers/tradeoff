@@ -20,7 +20,8 @@ const OLD = [/Ignore (&|&amp;|and) Buy/, /Save for 24 hours/, /Total Money Saved
 describe('the glossary is used everywhere', () => {
   it('no old wording in any source file (overlay, popup, dashboard, agent, Wrapped, Coach)', () => {
     for (const file of sources) {
-      const code = readFileSync(new URL(file, ROOT), 'utf8');
+      // The one allowed mention: the Wrapped instruction that forbids the old word (live template wording).
+      const code = readFileSync(new URL(file, ROOT), 'utf8').replace('never "saved" or "snoozed"', '');
       for (const re of OLD) assert.doesNotMatch(code, re, `${file}: ${re}`);
     }
   });
@@ -75,5 +76,19 @@ describe('the overlay keeps its buttons on screen', () => {
     const engine = overlay.slice(overlay.indexOf('function EngineResult'), overlay.indexOf('function CloudReason'));
     assert.match(engine, /<details[\s\S]*Answered in \{result\.latencyMs/);
     assert.match(engine, /<details[\s\S]*<CloudReason/);
+  });
+});
+
+describe('the overlay order: what it costs your goal first', () => {
+  const overlay = readFileSync(new URL('extension/overlay/Overlay.jsx', ROOT), 'utf8');
+  const body = overlay.slice(overlay.indexOf('function Decide('), overlay.indexOf('<footer'));
+  it('price, goal facts, reality check, then impulse, urgency and the devil’s advocate line', () => {
+    const at = (s) => {
+      const i = body.indexOf(s);
+      assert.ok(i >= 0, s);
+      return i;
+    };
+    const order = ['money.format(TOTAL)', 'label="Goal delayed"', 'label="Of what\'s left"', 'label="Still needed"', '<EnginePanel', '<ImpulseCard', '<UrgencyNote', '<DevilsAdvocate'].map(at);
+    assert.deepEqual([...order].sort((a, b) => a - b), order);
   });
 });

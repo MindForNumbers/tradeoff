@@ -1,6 +1,6 @@
 # Server Prompt Template `tradeoff-wrapped-v1-0-0`
 
-**Status:** created in Firebase (AI Logic → Prompt templates). **The Firebase console holds the live
+**Status:** the previous version; `tradeoff-wrapped-v1-1-0` (`docs/prompt-template-wrapped-v1-1-0.md`) replaced it as the default on 29 November 2026. Still created in Firebase (AI Logic → Prompt templates), so Remote Config can roll back to it. **The Firebase console holds the live
 copy**; this file is a record of it. If the two differ, the console wins. Update this file whenever
 you edit the template there.
 

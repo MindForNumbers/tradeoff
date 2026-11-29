@@ -9,7 +9,7 @@ const DEFAULTS = {
   engine_tone: 'direct',
   engine_on_device_enabled: true,
   // Wrapped summary on the dashboard (I4a): the cloud fallback's Server Prompt Template.
-  wrapped_template_id: 'tradeoff-wrapped-v1-0-0',
+  wrapped_template_id: 'tradeoff-wrapped-v1-1-0', // v1-0-0 is the previous version
   // TradeOff Coach on the dashboard (I4b): the reason sentence's cloud fallback.
   coach_template_id: 'tradeoff-coach-v1-0-0',
   // The agent's cloud fallback (I5): a Gemini model called with function calling.

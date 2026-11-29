@@ -62,21 +62,19 @@ describe('the on-device prompt matches the cloud template’s wording (docs/prom
   const prompt = buildWrappedPrompt(stats);
   const doc = readFileSync(new URL('../../docs/prompt-template-wrapped-v1-1-0.md', import.meta.url), 'utf8');
 
-  it('the same stats lines, numbers rule and sentence 3 guidance', () => {
-    for (const line of [
-      'Checkouts they chose to wait on (Wait 24 hours): 2, money held back $289.99',
-      "Share of TradeOff's checks done privately on their device: 75%",
-      'and never mention any time period or duration.',
-      "Don't describe a count of 1 or 2 as frequent or often.",
-      "Sentence 3: one small, encouraging suggestion the person can act on, such as choosing Wait 24 hours on a purchase they're unsure about or checking their goal before buying.",
-    ]) {
-      assert.ok(prompt.includes(line), line);
-    }
-    for (const line of ['Checkouts they chose to wait on (Wait 24 hours):', 'Went ahead (Buy anyway), no order confirmed yet:', 'Went ahead, then changed their mind (no order):', 'Words: money from Wait 24 hours is "held back", never "saved".', "Share of TradeOff's checks done privately on their device:", 'and never mention any time period or duration.', "Don't describe a count of 1 or 2 as frequent or often.", "one small, encouraging suggestion the person can act on, such as choosing Wait 24 hours on a purchase they're unsure about or checking their goal before buying."]) {
-      assert.ok(doc.includes(line), `doc: ${line}`);
-    }
-    assert.doesNotMatch(prompt, /Saved for 24 hours|Reality checks written|no hours, days or dates/);
+  it('word for word: every instruction line of the live template, and its stats lines with the values', () => {
+    const block = doc.slice(doc.indexOf('{{role "system"}}'), doc.indexOf('```', doc.indexOf('{{role "system"}}')));
+    const [system, user] = block.split('{{role "user"}}').map((part) => part.replace('{{role "system"}}', '').trim().split('\n'));
+    // On the device there's no "none" value, so that one instruction is left out.
+    for (const line of system.filter((l) => !l.startsWith('A value of none'))) assert.ok(prompt.includes(line), `instruction: ${line}`);
+    const vars = { ...cloudVariables(stats), period: stats.period };
+    const fill = (line) => line.replace(/\{\{(\w+)\}\}/g, (_, k) => vars[k]);
+    // The on-device prompt lists tags with counts instead of only the top one.
+    for (const line of user.filter((l) => !l.startsWith('Most common reason'))) assert.ok(prompt.includes(fill(line)), `stats: ${fill(line)}`);
+    assert.match(prompt, /Checkouts they waited on instead of buying: 2, holding back \$289\.99/);
+    assert.doesNotMatch(prompt, /Saved for 24 hours|Reality checks written|no hours, days or dates|Purchases snoozed/);
   });
+
 
   it('display labels, never internal ids, in both the prompt and the cloud values', () => {
     const late = computeStats(

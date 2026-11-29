@@ -186,12 +186,14 @@ function Decide({ primaryRef, user, goal, onSelectGoal, facts, engine, impulse, 
   return (
     <>
       <div className={dialogBody}>
-        <Logo />
-        <h1 id="tradeoff-title" className="mt-6 text-2xl font-semibold tracking-tight text-white">
-          Before you buy…
-        </h1>
+        <div className="flex items-center justify-between gap-3">
+          <h1 id="tradeoff-title" className="text-xl font-semibold tracking-tight text-white sm:text-2xl">
+            Before you buy…
+          </h1>
+          <Logo size="sm" />
+        </div>
 
-        <div id="tradeoff-summary" className="mt-4">
+        <div id="tradeoff-summary" className="mt-3">
           <p className="text-sm text-zinc-400">
             <span className="text-zinc-200">{ITEM || 'This purchase'}</span>
             {STORE && <> · {STORE}</>}
@@ -204,9 +206,7 @@ function Decide({ primaryRef, user, goal, onSelectGoal, facts, engine, impulse, 
           )}
         </div>
 
-        <ImpulseCard impulse={impulse} />
-        <UrgencyNote kinds={URGENCY} />
-
+        {/* Order: what it costs your goal, the reality check, then why (impulse, urgency, your history). */}
         {user.status === 'loading' && <ContextLoading />}
         {user.status === 'signed-out' && (
           <SignInCard pending={user.signInPending} error={user.signInError} onSignIn={user.signIn} />
@@ -216,7 +216,7 @@ function Decide({ primaryRef, user, goal, onSelectGoal, facts, engine, impulse, 
 
         {facts && (
           <>
-            <dl className="mt-5 grid grid-cols-3 gap-2.5">
+            <dl className="mt-4 grid grid-cols-3 gap-2.5">
               <Fact label="Goal delayed" value={`${facts.daysDelayed} ${facts.daysDelayed === 1 ? 'day' : 'days'}`} />
               <Fact label="Of what's left" value={`${facts.percentOfRemaining}%`} />
               <Fact label="Still needed" value={money.format(facts.remaining)} />
@@ -229,6 +229,9 @@ function Decide({ primaryRef, user, goal, onSelectGoal, facts, engine, impulse, 
             <EnginePanel engine={engine} facts={facts} />
           </>
         )}
+
+        <ImpulseCard impulse={impulse} />
+        <UrgencyNote kinds={URGENCY} />
 
         {/* Its space is there from the start (also while the account loads), so nothing moves. */}
         {(user.status === 'loading' || user.status === 'ready') && <DevilsAdvocate />}

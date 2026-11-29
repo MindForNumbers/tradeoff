@@ -131,7 +131,8 @@ The cloud route uses Firebase AI Logic Server Prompt Templates. The Firebase con
 | --- | --- | --- | --- |
 | `tradeoff-reality-check-v1-1-0` | the overlay's reality check (and the Engine Lab) | current default (`engine_template_id`) | `docs/prompt-template-v1-1-0.md` |
 | `tradeoff-reality-check-v1-0-0` | the same | previous version | same file (v1-1-0 is v1-0-0 plus three rules) |
-| `tradeoff-wrapped-v1-0-0` | the dashboard's Wrapped summary | current default (`wrapped_template_id`) | `docs/prompt-template-wrapped-v1-0-0.md` |
+| `tradeoff-wrapped-v1-1-0` | the dashboard's Wrapped summary | current default (`wrapped_template_id`, also published in Remote Config) | `docs/prompt-template-wrapped-v1-1-0.md` |
+| `tradeoff-wrapped-v1-0-0` | the same | previous version (before the glossary) | `docs/prompt-template-wrapped-v1-0-0.md` |
 | `tradeoff-coach-v1-0-0` | the Coach's reason sentence | current default (`coach_template_id`) | `docs/prompt-template-coach-v1-0-0.md` |
 
 Until a parameter is published in Remote Config, its code default in `src/lib/remoteConfig.js` applies. The Engine Lab's **Remote Config** row lists every parameter with its value and its source ("Remote Config" or "default"). Set `engine_template_id` to `tradeoff-reality-check-v1-0-0` to roll back without a release.
@@ -259,7 +260,7 @@ Besides the built-in stores (the demo store and Amazon), TradeOff runs on any ht
 - **Calm-day streak:** consecutive days, up to today, with no confirmed purchase made at a high impulse level. Calm or medium purchases, waits and changed minds never break it. It shows as a chip in the dashboard header and in the popup, with positive copy only ("5 calm days in a row", "A fresh start today").
 - **Wrapped card:** on the dashboard, with a Weekly / Monthly toggle. It shows the stats and a three-sentence summary: what went well, one pattern, one encouraging suggestion.
   - **Written by:** Gemini Nano on this device, from the full stats.
-  - **Cloud fallback:** without Nano, the Server Prompt Template `tradeoff-wrapped-v1-0-0` (Remote Config `wrapped_template_id`). It gets only totals, counts and display labels ("FOMO", "late night"): no item or store names, and no time beyond the hour band. The template text is in `docs/prompt-template-wrapped-v1-0-0.md`; the Firebase console holds the live copy.
+  - **Cloud fallback:** without Nano, the Server Prompt Template `tradeoff-wrapped-v1-1-0` (Remote Config `wrapped_template_id`). It gets only totals, counts and display labels ("FOMO", "late night"): no item or store names, and no time beyond the hour band. The template text is in `docs/prompt-template-wrapped-v1-1-0.md`, copied word for word from the live template through the AI Logic API; the on-device prompt uses the same instructions and stats lines, and a test checks them line by line.
   - **Number check:** any number in the AI's text must be one of the stats' numbers, and shaming wording is rejected. Otherwise the card uses a summary built in code.
   - **What the card shows:** the On-device, Cloud or "Written from your stats" badge, and what left this device.
   - **Caching:** the summary is cached for the browser session, so the cloud isn't asked again on every visit.
@@ -349,6 +350,7 @@ Besides the built-in stores (the demo store and Amazon), TradeOff runs on any ht
   - **Wait 24 hours is never locked.** If the score doesn't arrive within 4 seconds, Buy anyway still unlocks.
   - **The overlay names the rule:** "Your late-night pause: +30 s".
   - **Rules are re-checked on every checkout request.** A stored cooldown (kept so that a refresh doesn't reset it) is reused only while the same rules match. When a rule was applied, switched or started to match since then, the checkout is scored again.
+- **The overlay's order:** the price and goal choice, then the goal facts (goal delayed, share of what's left, still needed), then the reality check, then the impulse score, urgency messaging and the devil's advocate line. At 125% zoom on a 13" laptop, the price, the goal facts and the reality check's route badge are on screen without scrolling.
 - **The overlay's footer:** Wait 24 hours, Buy anyway, the countdown and the rule line sit in a footer that never scrolls away; the rest of the overlay scrolls inside it when the window is short or zoomed in. The impulse score's reasons ("Why: 4 signals") and the reality check's details (time taken, why the cloud answered) are folded by default. Measured signed in at its tallest (a high score with 4 signals, a rule, a cloud reality check, the devil's advocate line and 3 urgency notes): the buttons stay on screen on a 13" MacBook Air (1470×956) and a 13" MacBook (1440×900), at 100% and at 125% zoom.
 - **Devil's advocate line:** signed in, the overlay shows a highlighted callout above the buttons, "From your recent checkouts". Its space is reserved from the start, so nothing moves when the line arrives; with no pattern it says so. The line is built in code from your recent decisions: "You tagged your last 2 purchases as FOMO" or "This is your 3rd checkout at allbirds.com this week".
   - **Rephrasing:** Gemini Nano may rephrase it on this device. The rephrasing is used only if it keeps every number, name and tag. There is no cloud route for this line.
