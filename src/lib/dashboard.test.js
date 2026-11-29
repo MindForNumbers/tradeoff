@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { STATUS_FILTERS, filterDecisions } from './activityFilters.js';
 import { decisionStatus } from './decisionStatus.js';
-import { EXTENSION_ID, parsePingReply, pingExtension } from './extensionLink.js';
+import { EXTENSION_ID, parsePingReply, pingExtension, watchExtension } from './extensionLink.js';
 import { checklistState, needsSetup } from './onboarding.js';
 import { routeFor } from './router.js';
 import { goalRunway } from './runway.js';
@@ -125,5 +125,51 @@ describe('Activity filters and routes', () => {
     assert.equal(routeFor('/how-it-works?x=1'), '/how-it-works');
     assert.equal(routeFor('/welcome'), '/welcome');
     assert.equal(routeFor('/nope'), '/');
+  });
+});
+
+describe('watching the extension: installed at once, the sign-in state retried for up to 10 s', () => {
+  const run = (replies, { retryForMs = 10_000, step = 1000 } = {}) =>
+    new Promise((resolve) => {
+      const updates = [];
+      let clock = 0;
+      let i = 0;
+      const ping = async () => {
+        const r = replies[Math.min(i, replies.length - 1)];
+        i += 1;
+        clock += step;
+        return r;
+      };
+      watchExtension((u) => updates.push(u), { ping, retryMs: 1, retryForMs, now: () => clock });
+      setTimeout(() => resolve({ updates, pings: i }), 120);
+    });
+  const installed = (signedIn) => ({ installed: true, version: '0.1.0', signedIn });
+
+  it('cold start: "checking" first, never "not installed", then the sign-in state when it comes', async () => {
+    const { updates, pings } = await run([installed(null), installed(null), installed(false)]);
+    assert.equal(updates[0].status, 'checking');
+    assert.ok(updates.slice(1).every((u) => u.installed), 'never reported as not installed');
+    assert.deepEqual(updates.slice(1).map((u) => [u.signedIn, u.signInCheck]), [[null, 'checking'], [null, 'checking'], [false, 'done']]);
+    assert.equal(pings, 3, 'stops asking once it knows');
+  });
+
+  it('gives up on the sign-in state after 10 s (still installed)', async () => {
+    const { updates, pings } = await run([installed(null)], { retryForMs: 10_000, step: 1000 });
+    assert.equal(pings, 10, 'about one ping a second for 10 s');
+    assert.deepEqual([updates.at(-1).installed, updates.at(-1).signedIn, updates.at(-1).signInCheck], [true, null, 'done']);
+  });
+
+  it('no extension: one answer, no retries; stop() halts the retries', async () => {
+    const missing = await run([{ installed: false }]);
+    assert.equal(missing.pings, 1);
+    assert.deepEqual([missing.updates.at(-1).status, missing.updates.at(-1).installed], ['done', false]);
+    const updates = [];
+    let pings = 0;
+    const stop = watchExtension((u) => updates.push(u), { ping: async () => (pings++, installed(null)), retryMs: 5 });
+    await new Promise((r) => setTimeout(r, 8));
+    stop();
+    const after = pings;
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(pings, after);
   });
 });

@@ -7,24 +7,31 @@ import { Link } from './ui';
 
 /** The extension's state, from the dashboard's ping: checking, missing, installed (signed in or not). */
 export function ExtensionStatus({ extension, onRecheck }) {
-  const { status, installed, signedIn, version } = extension;
+  const { status, installed, signedIn, version, signInCheck } = extension;
+  const name = `TradeOff${version ? ` ${version}` : ''}`;
   let tone = 'text-zinc-400';
   let text = 'Looking for the TradeOff extension…';
   if (status === 'done' && !installed) {
     tone = 'text-amber-200';
     text = 'The TradeOff extension isn’t installed in this browser (or it’s switched off).';
+  } else if (installed && signedIn === null && signInCheck === 'checking') {
+    tone = 'text-emerald-300';
+    text = `${name} is installed. Checking sign-in…`;
+  } else if (installed && signedIn === null) {
+    tone = 'text-zinc-300';
+    text = `${name} is installed. Its sign-in state didn’t come through: click the TradeOff icon to check.`;
   } else if (installed && signedIn === false) {
     tone = 'text-amber-200';
-    text = `TradeOff ${version ?? ''} is installed, but not signed in yet.`;
+    text = `${name} is installed, but not signed in yet.`;
   } else if (installed) {
     tone = 'text-emerald-300';
-    text = `TradeOff ${version ?? ''} is installed${signedIn ? ' and signed in' : ''}.`;
+    text = `${name} is installed and signed in.`;
   }
   return (
     <p role="status" className={`flex flex-wrap items-center gap-2 text-sm ${tone}`}>
       <span aria-hidden="true" className={`h-2 w-2 rounded-full ${installed && signedIn !== false ? 'bg-emerald-400' : status === 'checking' ? 'bg-zinc-500' : 'bg-amber-300'}`} />
-      {text.replace('  ', ' ')}
-      {status === 'done' && (
+      {text}
+      {status === 'done' && signInCheck !== 'checking' && (
         <button type="button" onClick={onRecheck} className={`rounded text-xs text-zinc-400 underline decoration-dotted underline-offset-2 hover:text-zinc-200 ${focusRing}`}>
           Check again
         </button>

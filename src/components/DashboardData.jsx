@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { DashboardContext } from '../lib/dashboardContext';
-import { pingExtension } from '../lib/extensionLink';
+import { watchExtension } from '../lib/extensionLink';
 import { friendlyFirestoreError, logRawError } from '../lib/friendlyErrors';
 import { subscribeToGoals } from '../lib/goals';
 import { loadAllTimeTotals, subscribeToDecisions } from '../lib/intercepts';
@@ -167,14 +167,19 @@ export default function DashboardProvider({ user, children }) {
   }, [uid, setView]);
 
   /* ----- the extension (externally_connectable ping) ----- */
-  const [extension, setExtension] = useState({ status: 'checking', installed: false, signedIn: null, version: null });
+  const [extension, setExtension] = useState({ status: 'checking', installed: false, signedIn: null, version: null, signInCheck: 'checking' });
+  const stopWatch = useRef(null);
   const recheckExtension = useCallback(() => {
-    pingExtension().then((r) => setExtension({ status: 'done', ...r }));
+    stopWatch.current?.();
+    stopWatch.current = watchExtension(setExtension);
   }, []);
   useEffect(() => {
     recheckExtension();
     window.addEventListener('focus', recheckExtension); // after installing it or signing in, back on this tab
-    return () => window.removeEventListener('focus', recheckExtension);
+    return () => {
+      window.removeEventListener('focus', recheckExtension);
+      stopWatch.current?.();
+    };
   }, [recheckExtension]);
 
   const [asked, setAsked] = useState(() => hasAsked(uid));

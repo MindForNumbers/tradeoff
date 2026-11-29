@@ -978,11 +978,23 @@ const fromSignInPage = (sender) =>
 // The dashboard (hosted, or the dev server) in a tab: it may only ask tradeoff:ping.
 const fromDashboard = (sender) => DASHBOARD_ORIGINS.includes(sender.origin) && Boolean(sender.tab);
 
-/** { installed, version, signedIn } for the dashboard's ping: no account details, no Firestore reads. */
+// How long the ping waits for the offscreen document's sign-in state before answering without it.
+export const PING_SIGN_IN_WAIT_MS = 300;
+
+/**
+ * { installed, version, signedIn } for the dashboard's ping: no account details, no Firestore reads.
+ * "Installed" never waits for the offscreen document: on a cold start (creating it, starting
+ * Firebase) the sign-in state isn't known yet, so it comes back as null ("checking") and the page
+ * asks again. The check keeps running, so the offscreen document is ready for the next ping.
+ */
 async function handlePing() {
-  const reply = await askOffscreenForStatus(MSG_ENGINE_STATUS);
-  const signedIn = reply?.ok && typeof reply.result?.account?.signedIn === 'boolean' ? reply.result.account.signedIn : null;
-  return { installed: true, version: chrome.runtime.getManifest?.().version ?? null, signedIn };
+  const version = chrome.runtime.getManifest?.().version ?? null;
+  const check = askOffscreenForStatus(MSG_ENGINE_STATUS).then(
+    (reply) => (reply?.ok && typeof reply.result?.account?.signedIn === 'boolean' ? reply.result.account.signedIn : null),
+    () => null
+  );
+  const signedIn = await Promise.race([check, wait(PING_SIGN_IN_WAIT_MS).then(() => null)]);
+  return { installed: true, version, signedIn };
 }
 
 chrome.runtime.onMessageExternal.addListener((message, sender, sendResponse) => {

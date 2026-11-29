@@ -48,6 +48,8 @@ before(async () => {
         if (message.type === 'tradeoff:checkin-get') return { ok: true, result: { checkin: globalThis.__storedCheckin ?? null } };
         if (message.type === 'tradeoff:status' || message.type === 'tradeoff:engine-status') {
           (globalThis.__statusAsks ??= []).push(message.type);
+          // A cold start: the offscreen document is still being created and Firebase is starting.
+          if (globalThis.__statusDelayMs) await new Promise((r) => setTimeout(r, globalThis.__statusDelayMs));
           const signedIn = globalThis.__signedIn ?? true;
           const engine = { nano: 'ready', nanoDetail: 'ready', cloud: 'available' };
           if (message.type === 'tradeoff:engine-status' || !signedIn) return { ok: true, result: { engine, account: { signedIn, defaultTone: 'direct' } } };
@@ -664,6 +666,19 @@ describe('the dashboard’s ping and the welcome page (onboarding)', () => {
     globalThis.__signedIn = false;
     assert.equal((await ping({ type: 'tradeoff:ping' }, dashboardTab('https://test-project.web.app'))).result.signedIn, false);
     globalThis.__signedIn = true;
+  });
+
+  it('a cold start answers "installed" at once; the sign-in state comes back as checking, then known', async () => {
+    globalThis.__statusDelayMs = 2000; // the offscreen document takes 2 s to answer
+    globalThis.__signedIn = true;
+    const t0 = Date.now();
+    const cold = await ping({ type: 'tradeoff:ping' }, dashboardTab('https://test-project.web.app'));
+    const ms = Date.now() - t0;
+    assert.deepEqual(cold, { ok: true, result: { installed: true, version: '0.1.0', signedIn: null } });
+    assert.ok(ms < 1000, `answered in ${ms} ms, not after the offscreen document`);
+    globalThis.__statusDelayMs = 0; // warm now
+    const warm = await ping({ type: 'tradeoff:ping' }, dashboardTab('https://test-project.web.app'));
+    assert.deepEqual(warm.result, { installed: true, version: '0.1.0', signedIn: true });
   });
 
   it('other sites, other messages and extra fields get nothing', async () => {

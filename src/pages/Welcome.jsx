@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ExtensionStatus, InstallSteps } from '../components/Onboarding';
 import { Link, Logo, PageHeader } from '../components/ui';
-import { pingExtension } from '../lib/extensionLink';
+import { watchExtension } from '../lib/extensionLink';
 import { card, focusRing, primaryButton } from '../lib/format';
 import { useTitle } from '../lib/router';
 
@@ -46,14 +46,19 @@ export function WelcomeContent({ extension, onRecheck, signedIn, onSignIn, signI
 
 /** Signed out: the welcome page on its own, with its own extension check. */
 export function StandaloneWelcome({ onSignIn, signInPending, error }) {
-  const [extension, setExtension] = useState({ status: 'checking', installed: false, signedIn: null, version: null });
+  const [extension, setExtension] = useState({ status: 'checking', installed: false, signedIn: null, version: null, signInCheck: 'checking' });
+  const stopWatch = useRef(null);
   const recheck = useCallback(() => {
-    pingExtension().then((r) => setExtension({ status: 'done', ...r }));
+    stopWatch.current?.();
+    stopWatch.current = watchExtension(setExtension);
   }, []);
   useEffect(() => {
     recheck();
     window.addEventListener('focus', recheck);
-    return () => window.removeEventListener('focus', recheck);
+    return () => {
+      window.removeEventListener('focus', recheck);
+      stopWatch.current?.();
+    };
   }, [recheck]);
   return (
     <div className="mx-auto max-w-3xl px-4 py-8 sm:px-6">

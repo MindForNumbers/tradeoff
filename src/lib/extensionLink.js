@@ -43,3 +43,38 @@ export function parsePingReply(reply) {
     signedIn: typeof r.signedIn === 'boolean' ? r.signedIn : null,
   };
 }
+
+export const SIGN_IN_RETRY_MS = 1000;
+export const SIGN_IN_RETRY_FOR_MS = 10_000;
+
+/**
+ * Pings the extension and reports every answer to onUpdate(state):
+ *   { status: 'checking' }                                         before the first answer
+ *   { status: 'done', installed: false }                           no extension
+ *   { status: 'done', installed: true, version, signedIn: null,
+ *     signInCheck: 'checking' }                                    installed; sign-in not known yet
+ *   { status: 'done', installed: true, version, signedIn,
+ *     signInCheck: 'done' }                                        installed, signed in or not
+ * On a cold start the extension answers "installed" at once and the sign-in state as null, so this
+ * asks again every second for up to 10 s. After that, signedIn stays null ("couldn't check").
+ * Returns a stop function.
+ */
+export function watchExtension(onUpdate, { ping = pingExtension, retryMs = SIGN_IN_RETRY_MS, retryForMs = SIGN_IN_RETRY_FOR_MS, now = () => Date.now() } = {}) {
+  let stopped = false;
+  let timer = null;
+  const started = now();
+  onUpdate({ status: 'checking', installed: false, signedIn: null, version: null, signInCheck: 'checking' });
+  const round = async () => {
+    const r = await ping();
+    if (stopped) return;
+    const known = !r.installed || typeof r.signedIn === 'boolean';
+    const giveUp = now() - started >= retryForMs;
+    onUpdate({ status: 'done', ...r, signInCheck: known || giveUp ? 'done' : 'checking' });
+    if (!known && !giveUp) timer = setTimeout(round, retryMs);
+  };
+  round();
+  return () => {
+    stopped = true;
+    clearTimeout(timer);
+  };
+}
