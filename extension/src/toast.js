@@ -1,4 +1,5 @@
 import { formatPrice } from './price.js';
+import { SHADOW_THEME_CSS, themeHost } from './contentTheme.js';
 
 /*
  * The short "Held back $X for <goal>" confirmation shown on the store page after
@@ -11,36 +12,37 @@ const SHOW_MS = 6000;
 
 const CSS = `
   :host { all: initial; }
+  ${SHADOW_THEME_CSS}
   .toast {
     position: fixed; left: 50%; bottom: 24px; z-index: 2147483647;
     transform: translateX(-50%);
     display: flex; align-items: center; gap: 12px;
     max-width: min(420px, calc(100vw - 32px)); box-sizing: border-box;
     padding: 12px 12px 12px 14px; border-radius: 16px;
-    background: rgba(24, 24, 27, 0.97); border: 1px solid rgba(255, 255, 255, 0.1);
-    box-shadow: 0 20px 40px rgba(0, 0, 0, 0.35);
-    font: 14px/1.4 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; color: #fafafa;
+    background: var(--to-surface); border: 1px solid var(--to-border);
+    box-shadow: 0 20px 40px var(--to-shadow);
+    font: 14px/1.4 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--to-text);
     animation: in 180ms ease-out;
   }
   .check {
     flex: none; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 999px;
-    background: rgba(16, 185, 129, 0.15); color: #6ee7b7;
+    background: var(--to-accent-bg); color: var(--to-accent);
   }
-  .info .check { background: rgba(251, 191, 36, 0.15); color: #fcd34d; }
+  .info .check { background: var(--to-warn-bg); color: var(--to-warn); }
   .text { min-width: 0; }
   .title { font-weight: 600; overflow-wrap: anywhere; }
-  .sub { color: #a1a1aa; font-size: 12px; margin-top: 2px; }
+  .sub { color: var(--to-muted); font-size: 12px; margin-top: 2px; }
   .dismiss {
     flex: none; margin-left: 4px; width: 28px; height: 28px; border: 0; border-radius: 8px;
-    background: transparent; color: #a1a1aa; font-size: 18px; line-height: 1; cursor: pointer;
+    background: transparent; color: var(--to-muted); font-size: 18px; line-height: 1; cursor: pointer;
   }
-  .dismiss:hover { background: rgba(255, 255, 255, 0.08); color: #fafafa; }
+  .dismiss:hover { background: var(--to-hover); color: var(--to-text); }
   .action {
     flex: none; border: 0; border-radius: 10px; padding: 7px 12px; cursor: pointer;
-    background: #fafafa; color: #18181b; font: 600 13px/1 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    background: var(--to-action-bg); color: var(--to-action-text); font: 600 13px/1 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   }
-  .action:hover { background: #e4e4e7; }
-  button:focus-visible { outline: 2px solid #6ee7b7; outline-offset: 2px; }
+  .action:hover { background: var(--to-action-hover); }
+  button:focus-visible { outline: 2px solid var(--to-accent); outline-offset: 2px; }
   @keyframes in { from { opacity: 0; transform: translate(-50%, 8px); } }
   @media (prefers-reduced-motion: reduce) { .toast { animation: none; } }
 `;
@@ -61,6 +63,7 @@ function showToast({ title, sub, icon = '✓', tone = 'ok', actionLabel, onActio
 
   const host = document.createElement('div');
   host.id = HOST_ID;
+  themeHost(host); // the user's light / dark setting, not the store's
   const root = host.attachShadow({ mode: 'closed' });
 
   const style = document.createElement('style');

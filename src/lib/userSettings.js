@@ -2,6 +2,7 @@ import { deleteField, doc, onSnapshot, serverTimestamp, setDoc } from 'firebase/
 import { parseCheckin } from './checkin';
 import { MAX_RULES, parseRules } from './coachRules';
 import { db } from './firebase';
+import { parseTheme } from './theme.js';
 
 /*
  * Per-user settings on users/{uid}. The Chrome extension reads monthlySavings and the Coach
@@ -25,6 +26,8 @@ export function subscribeToSettings(uid, onData, onError) {
         agentCloudStores: snap.exists() && snap.get('agentCloudStores') === true,
         checkin: parseCheckin(snap.exists() ? snap.get('checkin') : null),
         tone: snap.exists() && ['gentle', 'direct', 'tough'].includes(snap.get('tone')) ? snap.get('tone') : null,
+        // Light / dark (shared with the extension), or null when it was never set.
+        theme: snap.exists() ? parseTheme(snap.get('theme')) : null,
         // Onboarding: the first-sign-in setup was finished or skipped; the Home checklist was dismissed.
         setupDone: snap.exists() && snap.get('setupDone') === true,
         checklistDismissed: snap.exists() && snap.get('checklistDismissed') === true,
@@ -76,4 +79,10 @@ export function saveOnboarding(uid, flags) {
   if (flags.setupDone === true) clean.setupDone = true;
   if (typeof flags.checklistDismissed === 'boolean') clean.checklistDismissed = flags.checklistDismissed;
   return setDoc(userRef(uid), { ...clean, updatedAt: serverTimestamp() }, { merge: true });
+}
+
+/** Light / dark: 'system', 'light' or 'dark' (the extension popup sets the same field). */
+export function saveTheme(uid, theme) {
+  if (!parseTheme(theme)) return Promise.reject(new Error('unknown theme'));
+  return setDoc(userRef(uid), { theme, updatedAt: serverTimestamp() }, { merge: true });
 }

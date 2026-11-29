@@ -4,6 +4,17 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="referrer" content="no-referrer" />
+    <!-- The theme before first paint (no flash): the same rules as src/lib/theme.js. -->
+    <script>
+      (function () {
+        var pref = 'system';
+        try { pref = localStorage.getItem('tradeoff:theme') || 'system'; } catch (e) {}
+        var dark = pref === 'dark' || (pref !== 'light' && !(window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches && !window.matchMedia('(prefers-color-scheme: dark)').matches));
+        var root = document.documentElement;
+        root.dataset.theme = dark ? 'dark' : 'light';
+        root.style.colorScheme = dark ? 'dark' : 'light';
+      })();
+    </script>
     <title>Sign in to TradeOff</title>
   </head>
   <body class="bg-zinc-950">

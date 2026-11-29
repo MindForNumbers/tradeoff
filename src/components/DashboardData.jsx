@@ -8,6 +8,7 @@ import { hasAsked, rememberAsked } from '../lib/onboarding';
 import { createSample, removeSample, subscribeToSample } from '../lib/sample';
 import { totalsFromRecords } from '../lib/sampleData';
 import { subscribeToSettings } from '../lib/userSettings';
+import { setThemePreference } from '../lib/themeStore';
 import { computeStreak } from '../lib/wrappedStats';
 import { useNow } from '../lib/format';
 
@@ -56,6 +57,8 @@ export default function DashboardProvider({ user, children }) {
       subscribeToSettings(
         uid,
         (data) => {
+          // The theme set on another device or in the extension popup wins over this device's copy.
+          if (data.theme) setThemePreference(data.theme);
           setAccount({ loading: false, ...data });
           setSourceError('settings', null);
         },

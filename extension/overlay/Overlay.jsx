@@ -393,7 +393,7 @@ function ImpulseCard({ impulse }) {
           >
             <div className={`h-full rounded-full ${ui.bar}`} style={{ width: `${Math.max(3, score)}%` }} />
           </div>
-          <div aria-hidden="true" className="mt-1 flex justify-between text-[10px] text-zinc-600">
+          <div aria-hidden="true" className="mt-1 flex justify-between text-[10px] text-zinc-500">
             {['low', 'medium', 'high'].map((l) => (
               <span key={l} className={l === level ? `font-semibold ${LEVEL_UI[l].text}` : undefined}>
                 {LEVEL_UI[l].label}

@@ -34,7 +34,7 @@ import { DEFAULT_MONTHLY_SAVINGS, sanitizeText } from '../../src/lib/opportunity
 import { computeStreak, normalizeDecision } from '../../src/lib/wrappedStats.js';
 import { parseRules } from '../../src/lib/coachRules.js';
 import { parseCheckin } from '../../src/lib/checkin.js';
-import { MSG_CHECKIN_SETTINGS, TONES } from '../src/messages.js';
+import { MSG_CHECKIN_SETTINGS, MSG_THEME_SETTINGS, THEMES, TONES } from '../src/messages.js';
 import { pickDecisionToConfirm } from '../src/confirmations.js';
 import { writeWithOneRetry } from './retry.js';
 
@@ -132,6 +132,24 @@ let userRules = []; // the Coach rules (users/{uid}.rules), validated by parseRu
 let userCheckin = null; // the weekly check-in reminder (users/{uid}.checkin), or null
 let stopToneWatch = null;
 
+/** Tells the background users/{uid}.theme changed, so it stores it on this device. */
+let userTheme = null;
+function announceTheme(next) {
+  if (!THEMES.includes(next) || next === userTheme) return;
+  userTheme = next;
+  chrome.runtime.sendMessage({ type: MSG_THEME_SETTINGS, theme: next }).catch(() => {});
+}
+
+/** Saves light / dark to users/{uid}.theme. `theme` was checked (checkThemeRequest). Signed out: not saved. */
+export async function saveUserTheme(theme) {
+  await authReady;
+  const user = auth.currentUser;
+  if (!user) return { saved: false };
+  userTheme = theme; // the popup already stored it on this device: no need to announce it back
+  await withTimeout(setDoc(doc(db, 'users', user.uid), { theme, updatedAt: serverTimestamp() }, { merge: true }), 8000);
+  return { saved: true };
+}
+
 /** Tells the background the weekly check-in changed, so it can set or clear the alarm. */
 function announceCheckin(next) {
   if (JSON.stringify(next) === JSON.stringify(userCheckin)) return;
@@ -146,6 +164,7 @@ onAuthStateChanged(auth, (user) => {
   stopToneWatch = null;
   userTone = null;
   userRules = [];
+  userTheme = null;
   if (!user) {
     announceCheckin(null);
     return;
@@ -157,6 +176,7 @@ onAuthStateChanged(auth, (user) => {
       userTone = TONES.includes(tone) ? tone : null;
       userRules = parseRules(snap.exists() ? snap.get('rules') : undefined);
       announceCheckin(parseCheckin(snap.exists() ? snap.get('checkin') : null));
+      announceTheme(snap.exists() ? snap.get('theme') : null);
     },
     (err) => console.info(`${LOG} couldn't watch the user settings (${err?.code ?? err?.message})`)
   );

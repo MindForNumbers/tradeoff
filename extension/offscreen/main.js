@@ -12,6 +12,7 @@
  *   tradeoff:boss-config -> Boss Mechanics thresholds and cooldowns (Remote Config, code defaults)
  *   tradeoff:status      -> the popup's engine and account status (the background adds the site part)
  *   tradeoff:set-tone    -> save the user's tone to users/{uid}.tone (overrides the Remote Config default)
+ *   tradeoff:set-theme   -> save light / dark to users/{uid}.theme ({ saved: false } when signed out)
  *   tradeoff:pick-total  -> Gemini Nano picks an unknown store's total from page snippets (on this device only)
  *   tradeoff:confirm-decision -> an order confirmation page was seen: mark the matching
  *                           "Buy anyway" decision confirmed (confirmed: true, confirmedAt)
@@ -70,6 +71,8 @@ import {
   checkPickTotal,
   checkRunPayload,
   checkToneRequest,
+  checkThemeRequest,
+  MSG_SET_THEME,
   formatRejection,
   serializeError,
 } from '../src/messages.js';
@@ -85,6 +88,7 @@ import {
   onAuthChange,
   recordDecision,
   saveUserTone,
+  saveUserTheme,
   signInWithGoogleIdToken,
   signOutUser,
   isSignedIn,
@@ -301,6 +305,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     const request = checked(checkToneRequest(message), message.type, sendResponse);
     if (!request) return false;
     work = saveUserTone(request.tone);
+  } else if (message.type === MSG_SET_THEME) {
+    const request = checked(checkThemeRequest(message), message.type, sendResponse);
+    if (!request) return false;
+    work = saveUserTheme(request.theme);
   } else if (message.type === MSG_PICK_TOTAL) {
     const request = checked(checkPickTotal(message), message.type, sendResponse);
     if (!request) return false;

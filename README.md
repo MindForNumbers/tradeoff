@@ -68,6 +68,19 @@ The hosted dashboard (React, client-side routes; Firebase Hosting sends every pa
 - **Remove sample data** (the banner or the account menu) deletes all of it in one batch.
 - **Firestore rules:** sample documents are created and deleted, never updated. Their dates must be in the past (up to 400 days), decisions must carry `sample: true`, and goals, rules and monthly savings use the same checks as the real ones.
 
+### Light and dark
+
+- **The setting:** System (the default, which follows the OS and switches live), Light or Dark. It's in the dashboard's account menu and in the extension popup.
+- **Where it's kept:** on the device first (`localStorage` on the dashboard's origin, `chrome.storage.local` in the extension), so it applies before sign-in. It's also synced to `users/{uid}.theme`, so the dashboard and the extension share it:
+  - The popup saves through the background and the offscreen document.
+  - The offscreen document watches `users/{uid}.theme` and hands changes to the background, which stores them on the device.
+  - The Firestore rules allow only `system`, `light` or `dark`.
+- **One set of tokens:** `src/theme.css` is imported by the dashboard, the overlay, the popup and the hosted sign-in page. In light, `<html data-theme="light">` swaps Tailwind's palette values: a soft off-white page, white cards with subtle borders and shadows, and darker greens and ambers for text and badges. The layout and classes stay the same. The store-page widgets (toast, hover goal bar, urgency pill) use the same idea with CSS variables in their shadow roots (`extension/src/contentTheme.js`).
+- **No flash:** the theme is set before first paint.
+  - Dashboard and hosted sign-in page: an inline script in the HTML.
+  - Popup and overlay: `extension/public/theme-boot.js`, because MV3 doesn't allow inline scripts. The overlay gets the setting as `?theme=` from the content script, so it follows the user's setting, not the store's colours.
+- **Contrast:** every page was checked with axe's color-contrast rule in both themes at desktop, 13" at 125% and phone widths, and all pass WCAG AA.
+
 ## Chrome extension
 
 The TradeOff Chrome extension lives in `extension/` and is built separately from the dashboard. On checkout pages it reads the cart total and shows a "Before you buy…" overlay that compares the purchase with one of your goals from the dashboard, and it pauses clicks on the place-order button until you choose "Wait 24 hours" or "Buy anyway".

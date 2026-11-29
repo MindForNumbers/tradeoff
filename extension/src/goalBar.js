@@ -1,4 +1,5 @@
 import { DEFAULT_MONTHLY_SAVINGS, computeFacts, money } from '../../src/lib/opportunityMath.js';
+import { SHADOW_THEME_CSS, themeHost } from './contentTheme.js';
 
 /*
  * The hover goal-damage bar (iteration I2). Hovering or focusing Add to cart / Buy now (or the
@@ -64,13 +65,14 @@ export function placeBar(anchor, size, viewport) {
 
 const CSS = `
   :host { all: initial; }
+  ${SHADOW_THEME_CSS}
   .bar {
     position: fixed; z-index: 2147483646; pointer-events: none;
     box-sizing: border-box; width: max-content; min-width: 200px; max-width: min(300px, calc(100vw - 16px));
     padding: 9px 11px 10px; border-radius: 12px;
-    background: rgba(24, 24, 27, 0.96); border: 1px solid rgba(255, 255, 255, 0.1);
-    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
-    font: 12px/1.35 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; color: #fafafa;
+    background: var(--to-surface); border: 1px solid var(--to-border);
+    box-shadow: 0 10px 28px var(--to-shadow);
+    font: 12px/1.35 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--to-text);
     opacity: 0; visibility: hidden;
   }
   .bar.on { opacity: 1; visibility: visible; }
@@ -79,12 +81,12 @@ const CSS = `
     .bar.on { transform: none; transition: opacity 120ms ease-out, transform 120ms ease-out, visibility 0s; }
   }
   .label { font-weight: 600; letter-spacing: -0.005em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .label .hit { color: #fda4af; }
-  .track { position: relative; height: 6px; margin-top: 7px; border-radius: 999px; background: rgba(255, 255, 255, 0.12); overflow: hidden; }
+  .label .hit { color: var(--to-hit); }
+  .track { position: relative; height: 6px; margin-top: 7px; border-radius: 999px; background: var(--to-track); overflow: hidden; }
   .saved, .slice { position: absolute; top: 0; bottom: 0; }
-  .saved { left: 0; border-radius: 999px 0 0 999px; background: #34d399; }
-  .slice { background: repeating-linear-gradient(135deg, #fb7185 0 3px, #f43f5e 3px 6px); }
-  .note { margin-top: 6px; color: #a1a1aa; font-size: 11px; }
+  .saved { left: 0; border-radius: 999px 0 0 999px; background: var(--to-saved); }
+  .slice { background: repeating-linear-gradient(135deg, var(--to-slice-a) 0 3px, var(--to-slice-b) 3px 6px); }
+  .note { margin-top: 6px; color: var(--to-muted); font-size: 11px; }
   .note:empty { display: none; }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 `;
@@ -102,6 +104,7 @@ export function createGoalBar() {
     host = document.createElement('div');
     host.id = HOST_ID;
     host.setAttribute('style', 'all: initial !important; position: fixed !important; top: 0 !important; left: 0 !important; width: 0 !important; height: 0 !important; z-index: 2147483646 !important;');
+    themeHost(host); // the user's light / dark setting, not the store's
     const root = host.attachShadow({ mode: 'closed' });
     const style = document.createElement('style');
     style.textContent = CSS;

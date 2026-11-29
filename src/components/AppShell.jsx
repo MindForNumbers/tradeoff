@@ -3,7 +3,10 @@ import { signOut } from 'firebase/auth';
 import { auth } from '../lib/firebase';
 import { useDashboard } from '../lib/dashboardContext';
 import { focusRing } from '../lib/format';
+import { logRawError } from '../lib/friendlyErrors';
 import { needsSetup } from '../lib/onboarding';
+import { setThemePreference, useThemePreference } from '../lib/themeStore';
+import { saveTheme } from '../lib/userSettings';
 import { ROUTES, useRoute } from '../lib/router';
 import Activity from '../pages/Activity';
 import Coach from '../pages/Coach';
@@ -13,7 +16,7 @@ import HowItWorks from '../pages/HowItWorks';
 import { WelcomeContent } from '../pages/Welcome';
 import Wrapped from '../pages/Wrapped';
 import SetupWizard from './SetupWizard';
-import { Backdrop, Link, Logo, Spinner } from './ui';
+import { Backdrop, Link, Logo, Spinner, ThemePicker } from './ui';
 import { StreakChip } from './WrappedCard';
 
 // Ask TradeOff loads on demand (with the AI engine and firebase/ai), after the first paint.
@@ -152,6 +155,11 @@ function AccountMenu() {
   const d = useDashboard();
   const ref = useRef(null);
   const [imgFailed, setImgFailed] = useState(false);
+  const theme = useThemePreference();
+  // Applies at once on this device, then syncs to users/{uid}.theme for the extension.
+  const chooseTheme = (t) => {
+    if (setThemePreference(t)) saveTheme(d.uid, t).catch((err) => logRawError('saving the theme', err));
+  };
   const close = () => ref.current?.removeAttribute('open');
   useEffect(() => {
     const onClick = (e) => ref.current && !ref.current.contains(e.target) && close();
@@ -192,6 +200,7 @@ function AccountMenu() {
         <Link to="/welcome" className={item} onClick={close}>
           Set up the extension
         </Link>
+        <ThemePicker value={theme} onChange={chooseTheme} className="my-2 border-y border-white/10 py-2" />
         <button type="button" className={item} onClick={() => signOut(auth)}>
           Sign out
         </button>
@@ -212,7 +221,7 @@ function SampleBanner() {
           <button type="button" onClick={() => setView('real')} className={`rounded-lg border border-amber-200/30 px-3 py-1 text-xs font-medium text-amber-100 hover:bg-amber-200/10 ${focusRing}`}>
             Back to my data
           </button>
-          <button type="button" onClick={sample.remove} disabled={sample.busy} className={`rounded-lg px-3 py-1 text-xs font-medium text-amber-200/80 hover:text-amber-100 disabled:opacity-60 ${focusRing}`}>
+          <button type="button" onClick={sample.remove} disabled={sample.busy} className={`rounded-lg px-3 py-1 text-xs font-medium text-amber-200 hover:text-amber-100 disabled:opacity-60 ${focusRing}`}>
             {sample.busy ? 'Removing…' : 'Remove sample data'}
           </button>
         </div>

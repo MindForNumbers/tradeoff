@@ -143,6 +143,12 @@ const cases = [
   // Onboarding flags on users/{uid}
   tc('onboarding: setup done and checklist dismissed', 'ALLOW', { doc: true, method: 'update', before: {}, data: { setupDone: true, checklistDismissed: true, updatedAt: NOW } }),
   tc('onboarding: setupDone not a bool', 'DENY', { doc: true, method: 'update', before: {}, data: { setupDone: 'yes' } }),
+  tc('theme: light', 'ALLOW', { doc: true, method: 'update', before: {}, data: { theme: 'light', updatedAt: NOW } }),
+  tc('theme: system', 'ALLOW', { doc: true, method: 'update', before: { theme: 'dark' }, data: { theme: 'system', updatedAt: NOW } }),
+  tc('theme: dark, with the other settings', 'ALLOW', { doc: true, method: 'update', before: {}, data: { theme: 'dark', tone: 'gentle', monthlySavings: 600, updatedAt: NOW } }),
+  tc('theme: an unknown value', 'DENY', { doc: true, method: 'update', before: {}, data: { theme: 'sepia' } }),
+  tc('theme: not a string', 'DENY', { doc: true, method: 'update', before: {}, data: { theme: true } }),
+  tc('theme: someone else', 'DENY', { uid: 'u2', doc: true, method: 'update', before: {}, data: { theme: 'light' } }),
   // Sample data: kept apart, created and deleted only
   tc('sample decision (a week ago)', 'ALLOW', { coll: 'sampleDecisions', data: { ...sampleDecision } }),
   tc('sample decision, confirmed purchase', 'ALLOW', { coll: 'sampleDecisions', data: { ...sampleDecision, decision: 'continued', confirmed: true, revisitAfter: undefined } }),

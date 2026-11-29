@@ -59,6 +59,7 @@ import { MAX_URGENCY_CANDIDATES, MAX_URGENCY_PHRASE, MAX_URGENCY_TEXT, URGENCY_K
 import { INTENTS } from '../../src/lib/wrappedStats.js';
 import { MAX_RULES, parseRules } from '../../src/lib/coachRules.js';
 import { parseCheckin } from '../../src/lib/checkin.js';
+import { THEMES, THEME_PARAM, THEME_STORAGE_KEY } from '../../src/lib/theme.js';
 
 /* ---------- overlay <-> content script (postMessage) ---------- */
 
@@ -80,6 +81,7 @@ export const PARAM = {
   arrivedVia: 'arrivedVia', // one of ARRIVAL_VALUES (arrival.js); private, on-device only
   parentOrigin: 'parentOrigin', // where the overlay posts its messages
   urgency: 'urgency', // urgency messages found on the page: comma-separated URGENCY_KINDS (on-device)
+  theme: THEME_PARAM, // 'system' | 'light' | 'dark': the user's setting, so the overlay paints in it at once
 };
 
 /* ---------- engine (chrome.runtime messaging) ---------- */
@@ -111,6 +113,8 @@ export const MSG_RULES = 'tradeoff:rules'; // background -> offscreen: the Coach
 export const MSG_CHECKIN_SETTINGS = 'tradeoff:checkin-settings'; // offscreen -> background: the weekly check-in changed (I5)
 export const MSG_CHECKIN_GET = 'tradeoff:checkin-get'; // background -> offscreen: the weekly check-in (at startup)
 export const MSG_DEVILS_ADVOCATE = 'tradeoff:devils-advocate'; // overlay -> background -> offscreen
+export const MSG_SET_THEME = 'tradeoff:set-theme'; // popup -> background -> offscreen: save users/{uid}.theme
+export const MSG_THEME_SETTINGS = 'tradeoff:theme-settings'; // offscreen -> background: users/{uid}.theme changed
 export const OFFSCREEN_TARGET = 'offscreen';
 export const OFFSCREEN_PATH = 'offscreen.html';
 export const OVERLAY_PATH = 'overlay.html';
@@ -794,3 +798,19 @@ export function checkCheckinSettings(message) {
   const checkin = parseCheckin(message.checkin);
   return checkin ? pass({ checkin }) : fail('checkin', 'expected { day, time (HH:MM), enabled } or null');
 }
+
+/* ---------- light / dark ---------- */
+
+export { THEMES, THEME_STORAGE_KEY };
+
+/** Validates tradeoff:set-theme (popup -> background -> offscreen): { type, theme } and nothing else. */
+export function checkThemeRequest(message) {
+  if (!isObject(message)) return fail('message', needObject(message));
+  const extra = Object.keys(message).find((k) => k !== 'type' && k !== 'theme');
+  if (extra) return fail(extra, 'not a field this message has');
+  const bad = needOneOf(message.theme, THEMES);
+  return bad ? fail('theme', bad) : pass({ theme: message.theme });
+}
+
+/** Validates tradeoff:theme-settings (offscreen -> background): the same shape, { type, theme }. */
+export const checkThemeSettings = checkThemeRequest;

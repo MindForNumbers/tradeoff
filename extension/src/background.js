@@ -66,6 +66,11 @@ import {
   MSG_PICK_TOTAL,
   MSG_RUN,
   MSG_SET_TONE,
+  MSG_SET_THEME,
+  MSG_THEME_SETTINGS,
+  THEME_STORAGE_KEY,
+  checkThemeRequest,
+  checkThemeSettings,
   MSG_SIGNAL,
   MSG_SIGN_IN,
   MSG_SIGN_OUT,
@@ -876,6 +881,18 @@ const ROUTES = {
     }
     return orReject(checkDevilsAdvocateForward({ store }), (request) => onSite({ forward: { type: MSG_DEVILS_ADVOCATE, ...request } }));
   },
+  // Light / dark: the popup already stored it on this device; save it to users/{uid}.theme too
+  // (signed out, the offscreen document answers { saved: false }).
+  [MSG_SET_THEME]: (message, sender) =>
+    fromPopup(sender)
+      ? orReject(checkThemeRequest(message), ({ theme }) => ({ forward: { type: MSG_SET_THEME, theme } }))
+      : wrongSender('the popup', sender),
+  // The offscreen document saw users/{uid}.theme change (the dashboard, another device): keep the
+  // copy on this device current; the popup, the overlay and the store-page widgets follow it.
+  [MSG_THEME_SETTINGS]: (message, sender) =>
+    fromOffscreen(sender)
+      ? orReject(checkThemeSettings(message), ({ theme }) => ({ handle: () => storeTheme(theme) }))
+      : wrongSender('the offscreen document', sender),
   // The offscreen document saw the weekly check-in change (I5): set or clear the alarm.
   [MSG_CHECKIN_SETTINGS]: (message, sender) =>
     fromOffscreen(sender)
@@ -903,6 +920,13 @@ const ROUTES = {
       : { reject: { field: 'sender.tab', reason: 'no tab id' } };
   },
 };
+
+/** Stores the synced theme on this device (only when it changed, so there's no write loop). */
+async function storeTheme(theme) {
+  const current = (await chrome.storage.local.get(THEME_STORAGE_KEY))?.[THEME_STORAGE_KEY];
+  if (current !== theme) await chrome.storage.local.set({ [THEME_STORAGE_KEY]: theme });
+  return { theme };
+}
 
 /** Picks the route's action. Never throws: a check that throws becomes a rejection. */
 export function routeMessage(message, sender) {

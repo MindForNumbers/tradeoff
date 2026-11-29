@@ -1,0 +1,75 @@
+/*
+ * TradeOff's design tokens for light and dark, shared by the dashboard (src/index.css), the
+ * extension overlay and popup, and the hosted sign-in page. Import it right after Tailwind.
+ *
+ * The components are written once, with Tailwind's colour utilities (zinc surfaces and text,
+ * emerald accents, amber / rose / indigo / sky badges). Dark is the original look. In light,
+ * <html data-theme="light"> swaps the palette's values: zinc runs the other way (soft off-white
+ * page, white cards, dark text) and the accent shades get darker, so text and badges keep WCAG AA
+ * contrast on light backgrounds while the layout and the green identity stay the same.
+ * See src/lib/theme.js for how the theme is chosen and applied before first paint.
+ */
+
+/* light:… / dark:… for the few spots a token swap can't express (e.g. card shadows). */
+@custom-variant light (&:where([data-theme=light], [data-theme=light] *));
+@custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
+
+@theme {
+  /* Always white, in both themes (switch thumbs, the knob of a toggle). */
+  --color-paper: #ffffff;
+  /* Dark: secondary text a touch lighter than Tailwind's zinc-500, so it meets AA (4.5:1) on the
+     dark cards too. Light sets its own value below. */
+  --color-zinc-500: #878791;
+}
+
+[data-theme='light'] {
+  /* Surfaces and text: zinc runs the other way; "white" text becomes near-black. */
+  --color-white: #18181b;
+  --color-zinc-50: #09090b;
+  --color-zinc-100: #18181b;
+  --color-zinc-200: #27272a;
+  --color-zinc-300: #3f3f46;
+  --color-zinc-400: #3f3f46;
+  --color-zinc-500: #52525b;
+  --color-zinc-600: #6b6b74;
+  --color-zinc-700: #d4d4d8;
+  --color-zinc-800: #ececea;
+  --color-zinc-900: #ffffff; /* cards */
+  --color-zinc-950: #f5f6f3; /* the page: a soft off-white */
+
+  /* The green accent: darker shades for text, buttons and badges on light backgrounds. */
+  --color-emerald-50: #022c22;
+  --color-emerald-100: #064e3b;
+  --color-emerald-200: #064e3b;
+  --color-emerald-300: #065f46;
+  --color-emerald-400: #065f46;
+  --color-emerald-500: #047857; /* buttons: off-white text on it is AA */
+  --color-emerald-950: #ecfdf5;
+  --color-teal-200: #115e59;
+  --color-teal-300: #115e59;
+  --color-teal-400: #0f766e;
+  --color-teal-500: #0d9488;
+
+  /* Badges and notes. */
+  --color-amber-50: #451a03;
+  --color-amber-100: #78350f;
+  --color-amber-200: #92400e;
+  --color-amber-300: #92400e;
+  --color-amber-400: #b45309;
+  --color-amber-500: #d97706;
+  --color-rose-100: #881337;
+  --color-rose-200: #9f1239;
+  --color-rose-300: #9f1239;
+  --color-rose-400: #be123c;
+  --color-rose-500: #e11d48;
+  --color-indigo-100: #312e81;
+  --color-indigo-200: #3730a3;
+  --color-indigo-300: #3730a3;
+  --color-indigo-400: #4338ca;
+  --color-indigo-500: #4f46e5;
+  --color-sky-100: #0c4a6e;
+  --color-sky-200: #075985;
+  --color-sky-300: #075985;
+  --color-sky-400: #0369a1;
+  --color-sky-500: #0284c7;
+}

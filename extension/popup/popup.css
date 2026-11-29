@@ -1,12 +1,12 @@
 /* Only scan the popup's own files (and the shared UI) for class names, not the whole repo. */
 @import "tailwindcss" source("./");
 @source "../ui";
+@import "../../src/theme.css";
 
 html,
 body {
   margin: 0;
   background: var(--color-zinc-950);
-  color-scheme: dark;
 }
 
 body {

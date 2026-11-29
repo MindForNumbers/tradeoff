@@ -1,7 +1,10 @@
+import { useEffect, useRef, useState } from 'react';
 import { money } from '../../src/lib/opportunityMath.js';
 import { streakCopy } from '../../src/lib/wrappedStats.js';
 import { NANO_DETAIL_COPY, NANO_HELP_URL, NANO_STATE_LABEL, TONE_HINT, TONE_LABEL } from '../src/engineStatus.js';
-import { DASHBOARD_URL, TONES } from '../src/messages.js';
+import { DASHBOARD_URL, MSG_SET_THEME, THEME_STORAGE_KEY, TONES } from '../src/messages.js';
+import { THEMES, THEME_LABELS, readLocalTheme } from '../../src/lib/theme.js';
+import { followExtensionTheme } from '../ui/theme.js';
 import Logo from '../ui/Logo.jsx';
 import { useOnline, usePopupStatus } from './usePopupStatus.js';
 
@@ -60,6 +63,8 @@ export default function Popup() {
             </>
           )}
         </main>
+
+        <Appearance />
 
         <button
           type="button"
@@ -284,6 +289,45 @@ function Badge({ className, dot, children }) {
   );
 }
 
+/* ---------- light / dark ---------- */
+
+/**
+ * System / Light / Dark: stored on this device at once (chrome.storage.local, which the overlay
+ * and the store-page widgets follow), and saved to users/{uid}.theme when signed in, so the
+ * dashboard uses it too.
+ */
+function useExtensionTheme() {
+  const [preference, setPreference] = useState(readLocalTheme);
+  const theme = useRef(null);
+  useEffect(() => {
+    theme.current = followExtensionTheme({ initial: readLocalTheme(), mirror: true, onChange: setPreference });
+    return () => theme.current.stop();
+  }, []);
+  function choose(next) {
+    theme.current?.set(next);
+    setPreference(next);
+    chrome.storage.local.set({ [THEME_STORAGE_KEY]: next }).catch(() => {});
+    chrome.runtime.sendMessage({ type: MSG_SET_THEME, theme: next }).catch((err) => console.info(`[TradeOff] the theme didn't sync (${err?.message})`));
+  }
+  return [preference, choose];
+}
+
+function Appearance() {
+  const [preference, choose] = useExtensionTheme();
+  return (
+    <section aria-labelledby="popup-theme" className={card}>
+      <h2 id="popup-theme" className={sectionTitle}>
+        Appearance
+      </h2>
+      <div role="radiogroup" aria-labelledby="popup-theme" className="mt-2.5 grid grid-cols-3 gap-1 rounded-xl bg-zinc-950/60 p-1">
+        {THEMES.map((t) => (
+          <SegmentOption key={t} label={THEME_LABELS[t]} checked={preference === t} onSelect={() => t !== preference && choose(t)} />
+        ))}
+      </div>
+    </section>
+  );
+}
+
 /* ---------- tone ---------- */
 
 function Tone({ popup }) {
@@ -299,9 +343,9 @@ function Tone({ popup }) {
       </div>
       <div role="radiogroup" aria-labelledby="popup-tone" className="mt-2.5 grid grid-cols-3 gap-1 rounded-xl bg-zinc-950/60 p-1">
         {TONES.map((tone) => (
-          <ToneOption
+          <SegmentOption
             key={tone}
-            tone={tone}
+            label={TONE_LABEL[tone]}
             checked={selected === tone}
             disabled={popup.toneState.pending}
             onSelect={() => tone !== account.tone && popup.setTone(tone)}
@@ -319,7 +363,7 @@ function Tone({ popup }) {
   );
 }
 
-function ToneOption({ tone, checked, disabled, onSelect }) {
+function SegmentOption({ label, checked, disabled = false, onSelect }) {
   // Arrow keys move between options, as in a native radio group.
   function onKeyDown(e) {
     const step = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0;
@@ -343,7 +387,7 @@ function ToneOption({ tone, checked, disabled, onSelect }) {
         checked ? 'bg-emerald-500 text-zinc-950' : 'text-zinc-400 hover:bg-white/5 hover:text-zinc-200'
       }`}
     >
-      {TONE_LABEL[tone]}
+      {label}
     </button>
   );
 }
@@ -413,7 +457,7 @@ function PauseSite({ site, pauseState, onChange }) {
         >
           <span
             aria-hidden="true"
-            className={`absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white shadow motion-safe:transition-transform ${
+            className={`absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-paper shadow motion-safe:transition-transform ${
               site.paused ? 'translate-x-5' : ''
             }`}
           />

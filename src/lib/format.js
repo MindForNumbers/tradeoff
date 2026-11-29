@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 /* Dashboard formatting helpers and shared class names (the components live in components/ui.jsx). */
 
 export const focusRing = 'focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 focus-visible:ring-offset-2 focus-visible:ring-offset-zinc-950';
-export const card = 'rounded-3xl border border-white/10 bg-zinc-900/60 backdrop-blur-xl';
+export const card = 'rounded-3xl border border-white/10 bg-zinc-900/60 backdrop-blur-xl light:shadow-sm';
 export const inputClass =
   'w-full rounded-xl border border-white/10 bg-zinc-950/60 px-3.5 py-2.5 text-sm text-white placeholder:text-zinc-600 transition focus:border-emerald-400/60 focus:outline-none focus:ring-2 focus:ring-emerald-400/20 disabled:opacity-60';
 export const primaryButton = `inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-semibold text-zinc-950 shadow-lg shadow-emerald-500/20 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-60 ${focusRing}`;

@@ -260,7 +260,7 @@ function CloudStoresSetting({ uid, on, disabled }) {
         onClick={toggle}
         className={`relative h-5 w-9 shrink-0 rounded-full motion-safe:transition-colors ${focusRing} ${on ? 'bg-amber-500' : 'bg-zinc-700'} disabled:opacity-60`}
       >
-        <span aria-hidden="true" className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow motion-safe:transition-[left] ${on ? 'left-[1.125rem]' : 'left-0.5'}`} />
+        <span aria-hidden="true" className={`absolute top-0.5 h-4 w-4 rounded-full bg-paper shadow motion-safe:transition-[left] ${on ? 'left-[1.125rem]' : 'left-0.5'}`} />
       </button>
     </div>
   );
@@ -367,7 +367,7 @@ function ActionCard({ uid, proposal, rules, readOnly = false }) {
       <div className="min-w-0 flex-1">
         <p className="text-sm font-medium text-white">{title}</p>
         <p className="text-xs text-zinc-400">{detail}</p>
-        {readOnly && <p className="mt-1 text-[11px] text-amber-200/80">Sample data: switch to your data to apply suggestions.</p>}
+        {readOnly && <p className="mt-1 text-[11px] text-amber-200">Sample data: switch to your data to apply suggestions.</p>}
         {state === 'failed' && <p role="alert" className="mt-1 text-xs text-rose-300">Couldn’t apply that. Try again.</p>}
       </div>
       {state === 'applied' ? (

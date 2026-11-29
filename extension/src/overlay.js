@@ -1,3 +1,4 @@
+import { themePreference } from './contentTheme.js';
 import { DECISIONS, MSG_CLOSE, MSG_DECISION, MSG_READY, PARAM, parseToastGoalName } from './messages.js';
 
 export const FRAME_ID = 'tradeoff-overlay-frame';
@@ -98,6 +99,7 @@ export function createOverlay({ onDecision, onFailed }) {
       [PARAM.arrivedVia]: arrivedVia ?? '',
       [PARAM.urgency]: Array.isArray(urgency) ? urgency.slice(0, 8).join(',') : '',
       [PARAM.parentOrigin]: location.origin,
+      [PARAM.theme]: themePreference(), // the user's setting, so the overlay paints in it at once
     });
 
     frame = document.createElement('iframe');

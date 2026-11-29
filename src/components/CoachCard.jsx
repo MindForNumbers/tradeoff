@@ -90,7 +90,7 @@ export function SuggestedActions({ uid, history, rules, rulesLoading, now, layou
     <div>
       <h3 className="text-xs font-medium uppercase tracking-wider text-zinc-500">{layout === 'stack' ? 'Insights from your checkouts' : 'Suggested rules'}</h3>
       <p className="mt-0.5 text-xs text-zinc-500">Picked from the last 30 days. Rules only ever add a pause to Buy anyway; Wait 24 hours is never locked.</p>
-      {readOnly && <p className="mt-1 text-xs text-amber-200/80">Sample data: Apply is off. Switch to your data to apply a rule.</p>}
+      {readOnly && <p className="mt-1 text-xs text-amber-200">Sample data: Apply is off. Switch to your data to apply a rule.</p>}
       <ErrorLine error={error} />
       <div className="mt-3">
         {history.loading || !result ? (
@@ -125,7 +125,7 @@ const Switch = ({ on, label, disabled, onToggle }) => (
     onClick={onToggle}
     className={`relative h-6 w-11 shrink-0 rounded-full motion-safe:transition-colors ${focusRing} ${on ? 'bg-emerald-500' : 'bg-zinc-700'} disabled:opacity-60`}
   >
-    <span aria-hidden="true" className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow motion-safe:transition-[left] ${on ? 'left-[1.375rem]' : 'left-0.5'}`} />
+    <span aria-hidden="true" className={`absolute top-0.5 h-5 w-5 rounded-full bg-paper shadow motion-safe:transition-[left] ${on ? 'left-[1.375rem]' : 'left-0.5'}`} />
   </button>
 );
 

@@ -1,4 +1,5 @@
 import { navigate } from '../lib/router';
+import { THEMES, THEME_LABELS } from '../lib/theme';
 import { decisionStatus } from '../lib/decisionStatus';
 import { ROUTE_UI, STATUS_UI, card, focusRing, formatMoney, inputClass, relativeTime } from '../lib/format';
 
@@ -171,3 +172,20 @@ export function Link({ to, children, onClick, ...rest }) {
   );
 }
 
+
+/** System / Light / Dark, as a row of radio buttons (the account menu). */
+export function ThemePicker({ value, onChange, className = '' }) {
+  return (
+    <fieldset className={className}>
+      <legend className="px-3 pb-1.5 text-xs font-medium text-zinc-500">Appearance</legend>
+      <div className="mx-2 grid grid-cols-3 gap-1 rounded-xl border border-white/10 bg-zinc-950/60 p-1">
+        {THEMES.map((t) => (
+          <label key={t} className={`relative cursor-pointer rounded-lg px-2 py-1.5 text-center text-xs font-medium transition has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-emerald-400 ${value === t ? 'bg-emerald-500/15 text-emerald-200' : 'text-zinc-400 hover:text-zinc-200'}`}>
+            <input type="radio" name="theme" value={t} checked={value === t} onChange={() => onChange(t)} className="sr-only" />
+            {THEME_LABELS[t]}
+          </label>
+        ))}
+      </div>
+    </fieldset>
+  );
+}

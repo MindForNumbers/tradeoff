@@ -33,6 +33,7 @@ import {
 } from './messages.js';
 import { confirmationPageKey, rememberedPages, shouldReportConfirmation } from './confirmations.js';
 import { readConfirmationTotal } from './orderPage.js';
+import { startContentTheme } from './contentTheme.js';
 import { createOverlay } from './overlay.js';
 import { parsePrice } from './price.js';
 import {
@@ -516,6 +517,7 @@ function start() {
   const lastChanceTried = new Set(); // "<host>/<checkout token>" handled on this page
   const shopifyCart = createShopifyCart();
   const shopifyProduct = createProductJson();
+  startContentTheme(); // light / dark for the overlay and the widgets: the user's setting
   const goalBar = createGoalBar();
   const urgencyPill = createUrgencyPill();
   watchers.push(() => goalBar.destroy(), () => urgencyPill.destroy());

@@ -81,6 +81,7 @@ describe('content.js holds the checkout click until a choice, then releases it',
     await until(() => frameOf(window), 2000, 'the overlay');
     assert.match(frameOf(window).src, /^chrome-extension:\/\/[a-z]+\/overlay\.html\?/);
     assert.match(frameOf(window).src, /total=249\.99/);
+    assert.match(frameOf(window).src, /[?&]theme=(system|light|dark)(&|$)/, "the user's light / dark setting, so it paints in it at once");
     fromOverlay(window, { type: 'tradeoff:ready' });
     const event = press(window, button);
     assert.equal(event.defaultPrevented, true, 'held');

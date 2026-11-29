@@ -700,3 +700,31 @@ describe('the dashboard’s ping and the welcome page (onboarding)', () => {
     assert.deepEqual(globalThis.__tabsCreated.slice(before).filter((t) => /welcome/.test(t.url)), [{ url: 'https://test-project.web.app/welcome' }]);
   });
 });
+
+describe('light / dark', () => {
+  const offscreen = { id: ID, url: `${ORIGIN}/offscreen.html` };
+
+  it('the popup’s choice goes on to the offscreen document (users/{uid}.theme), checked', async () => {
+    await send({ type: 'tradeoff:set-theme', theme: 'light' }, popupSender);
+    assert.deepEqual(forwarded.at(-1), { type: 'tradeoff:set-theme', theme: 'light', target: 'offscreen' });
+    const bad = await send({ type: 'tradeoff:set-theme', theme: 'sepia' }, popupSender);
+    assert.match(bad.reply.error.message, /theme: expected one of/);
+    const extra = await send({ type: 'tradeoff:set-theme', theme: 'dark', css: 'body{}' }, popupSender);
+    assert.match(extra.reply.error.message, /css: not a field/);
+    const page = await send({ type: 'tradeoff:set-theme', theme: 'dark' }, contentSender);
+    assert.match(page.reply.error.message, /expected the popup/);
+  });
+
+  it('the theme synced from Firestore is stored on this device; only the offscreen document can set it', async () => {
+    const { reply } = await send({ type: 'tradeoff:theme-settings', theme: 'light' }, offscreen);
+    assert.equal(reply.ok, true, JSON.stringify(reply));
+    assert.equal((await chrome.storage.local.get('theme')).theme, 'light');
+    const pop = await send({ type: 'tradeoff:theme-settings', theme: 'dark' }, popupSender);
+    assert.match(pop.reply.error.message, /expected the offscreen document/);
+    const page = await send({ type: 'tradeoff:theme-settings', theme: 'dark' }, contentSender);
+    assert.match(page.reply.error.message, /expected the offscreen document/);
+    const bad = await send({ type: 'tradeoff:theme-settings', theme: null }, offscreen);
+    assert.match(bad.reply.error.message, /theme: expected one of/);
+    assert.equal((await chrome.storage.local.get('theme')).theme, 'light');
+  });
+});

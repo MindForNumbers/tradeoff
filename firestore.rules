@@ -127,10 +127,11 @@ service cloud.firestore {
     }
 
     // Only the fields the code writes (dashboard: monthlySavings, rules, agentCloudStores, checkin;
-    // extension: tone; every write: updatedAt, the server time of that write).
+    // extension: tone; both: theme (light / dark); every write: updatedAt, the server time of that write).
     function validUserDoc(d) {
       return d.keys().hasOnly(['tone', 'rules', 'monthlySavings', 'agentCloudStores', 'checkin', 'updatedAt',
-                               'setupDone', 'checklistDismissed'])
+                               'setupDone', 'checklistDismissed', 'theme'])
+        && (!('theme' in d) || d.theme in ['system', 'light', 'dark'])
         && (!('setupDone' in d) || d.setupDone is bool)
         && (!('checklistDismissed' in d) || d.checklistDismissed is bool)
         && (!('updatedAt' in d) || d.updatedAt == request.time)
