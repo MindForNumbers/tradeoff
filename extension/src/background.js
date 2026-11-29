@@ -72,6 +72,9 @@ import {
   MSG_SITE_DISABLED,
   MSG_STATUS,
   MSG_ENGINE_STATUS,
+  MSG_PING,
+  DASHBOARD_ORIGINS,
+  WELCOME_URL,
   MSG_AUTH_CHANGED,
   MSG_WARM,
   OFFSCREEN_PATH,
@@ -601,6 +604,11 @@ async function syncCheckin() {
 chrome.runtime.onStartup?.addListener(() => syncCheckin().catch(() => {}));
 chrome.runtime.onInstalled?.addListener(() => syncCheckin().catch(() => {}));
 
+// First install (not updates or reloads): open the dashboard's welcome page once.
+chrome.runtime.onInstalled?.addListener(({ reason } = {}) => {
+  if (reason === 'install') chrome.tabs.create({ url: WELCOME_URL }).catch(() => {});
+});
+
 chrome.alarms?.onAlarm.addListener((alarm) => {
   if (alarm.name !== CHECKIN_ALARM) return;
   // The next one, from the setting it was scheduled with (a minute on, so it's never this one again).
@@ -967,7 +975,24 @@ const fromSignInPage = (sender) =>
   Boolean(sender.tab) &&
   String(sender.url ?? '').split(/[?#]/)[0] === SIGN_IN_URL;
 
+// The dashboard (hosted, or the dev server) in a tab: it may only ask tradeoff:ping.
+const fromDashboard = (sender) => DASHBOARD_ORIGINS.includes(sender.origin) && Boolean(sender.tab);
+
+/** { installed, version, signedIn } for the dashboard's ping: no account details, no Firestore reads. */
+async function handlePing() {
+  const reply = await askOffscreenForStatus(MSG_ENGINE_STATUS);
+  const signedIn = reply?.ok && typeof reply.result?.account?.signedIn === 'boolean' ? reply.result.account.signedIn : null;
+  return { installed: true, version: chrome.runtime.getManifest?.().version ?? null, signedIn };
+}
+
 chrome.runtime.onMessageExternal.addListener((message, sender, sendResponse) => {
+  if (message?.type === MSG_PING && fromDashboard(sender)) {
+    if (!checkBareRequest(message, MSG_PING).ok) {
+      sendResponse({ ok: false, error: { name: 'InvalidMessage', message: 'Unexpected message' } });
+      return false;
+    }
+    return reply(sendResponse, handlePing().then((result) => ({ ok: true, result })), MSG_PING);
+  }
   if (!fromSignInPage(sender)) {
     console.warn(`${LOG} rejected an external message (sender: not the hosted sign-in page)`);
     return false;

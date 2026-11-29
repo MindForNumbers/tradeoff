@@ -37,6 +37,37 @@ The demo store needs the Chrome extension (below) to show the overlay.
 - **Build checks:** the extension build fails if the reCAPTCHA key gets into it. Hosted builds fail if the debug token gets in, or if the dashboard lacks the reCAPTCHA key.
 - **Without a key:** if the key isn't set, the hosted Engine Lab shows a note and skips the cloud route instead of erroring.
 
+## The dashboard
+
+The hosted dashboard (React, client-side routes; Firebase Hosting sends every path to `index.html`).
+
+- **Top nav:** Home, Activity, Goals, Coach and How it works, with the calm-streak chip and an account menu (sample data, extension setup, sign out). On phones the nav is a scrollable row under the logo.
+- **Home:** a greeting with a goal-runway line worked out in code (`src/lib/runway.js`: the unfinished goal closest to done at your monthly savings, "Lisbon trip is about 12 weeks away at $600 a month."), four shortcuts (Try a checkout → the demo store, Your Wrapped, Your goals, Your rules with their count), four tiles (Money held back, Changed your mind, Calm streak, Goal progress) and the 5 most recent decisions with **View all**. The cards and tiles open their detail pages.
+- **Detail pages:**
+  - **Activity:** all decisions, filtered by outcome (Waiting, Went ahead, Bought, Changed your mind), store, tag and period (`src/lib/activityFilters.js`).
+  - **Goals:** goals and monthly savings.
+  - **Coach:** your rules and the Coach's suggestions.
+  - **Wrapped:** weekly or monthly.
+  - **How it works:** the hybrid AI explained, what never leaves the device, what's saved to your account and what the cloud gets, the Firebase products, and the Engine Lab (with its Remote Config row).
+- **Ask TradeOff, the right rail:** always visible on desktop and laptop widths. Today's briefing (the daily check-in, kept for the day) on top, suggested questions, the Coach's suggestions as insight cards with Apply / Not now, the conversation, and the input at the bottom. Below 1024 px it becomes a floating **Ask TradeOff** button that opens a full-screen panel (Escape or Close shuts it).
+- **All-time totals:** Money held back, Changed your mind, went ahead and bought come from Firestore aggregation queries (`sum` and `count`, `loadAllTimeTotals` in `src/lib/intercepts.js`), so they count every decision, not just the newest 500. Two of the queries need the composite indexes in `firestore.indexes.json`; while those build, the totals fall back to the newest 500 and the tile says so.
+- **Checked at:** 1440×900, 1280×800, a 13" laptop (1470×830), 125% zoom (1176×664), a tablet (820×1180) and a phone (390×844): no sideways scrolling on any page, the rail on desktop and laptop widths, the floating button on tablet and phone.
+
+**Onboarding**
+
+- **First sign-in:** a 3-step setup (a goal, monthly savings, a tone), skippable at any point, or "Explore with sample data" instead. It's saved as `users/{uid}.setupDone`; accounts that already have goals skip it.
+- **Extension detection:** the hosted dashboard (and `npm run dev` on port 5173) is in the extension's `externally_connectable` list, so it sends the extension one message, `tradeoff:ping` with no fields (`src/lib/extensionLink.js`). The background answers only `{ installed, version, signedIn }`, and only to those pages in a tab. Without the extension, the page shows the install steps.
+- **Welcome page:** the extension opens `/welcome` once, right after it's installed (not on updates). It shows whether the extension is found and signed in, the install steps, and a sign-in button; it works signed out too.
+- **Get started checklist on Home:** add a goal, install and sign in to the extension, try a demo checkout, ask a question. Dismissible (`users/{uid}.checklistDismissed`).
+
+**Sample data**
+
+- **Explore with sample data** (Home, the account menu, or the setup) writes a made-up history: 46 checkouts over 6 weeks at invented `.example` stores, 3 goals, 2 rules and monthly savings (`src/lib/sampleData.js`, seeded so it's always the same).
+- **Kept apart:** it lives in `users/{uid}/sampleDecisions`, `sampleGoals` and `sampleSettings/main`, never in your real collections. The extension never reads it, and it's never added to your real totals.
+- **The Sample view:** a banner says so on every page, and everything carries a "Sample" label: the greeting, decisions, goals, Wrapped and every Ask TradeOff answer. Apply and the rule switches are off there, and the goal forms are read-only.
+- **Remove sample data** (the banner or the account menu) deletes all of it in one batch.
+- **Firestore rules:** sample documents are created and deleted, never updated. Their dates must be in the past (up to 400 days), decisions must carry `sample: true`, and goals, rules and monthly savings use the same checks as the real ones.
+
 ## Chrome extension
 
 The TradeOff Chrome extension lives in `extension/` and is built separately from the dashboard. On checkout pages it reads the cart total and shows a "Before you buy…" overlay that compares the purchase with one of your goals from the dashboard, and it pauses clicks on the place-order button until you choose "Wait 24 hours" or "Buy anyway".
@@ -152,7 +183,7 @@ When you're signed in, each choice in the overlay is saved to Firestore as `user
 
 The buttons never wait for the save. The offscreen document retries once and logs a failure. When you're signed out, nothing is saved.
 
-The dashboard keeps one live listener on your decisions (the newest 500). **Money held back** is the sum of the "Wait 24 hours" ones among them (stored as `saved`), and **Recent decisions** lists the last 10, each marked:
+**Money held back** and the other all-time totals come from Firestore aggregation queries (see **The dashboard** below); the dashboard's one live listener (the newest 500 decisions) feeds Recent decisions, Activity, Wrapped and the agent. Each decision is marked:
 - **Waiting**: "Wait 24 hours".
 - **Bought**: confirmed by an order confirmation page, or an old `bought` record.
 - **Went ahead**: "Buy anyway" (stored as `continued`), waiting up to 24 hours for an order confirmation.
@@ -233,7 +264,7 @@ Besides the built-in stores (the demo store and Amazon), TradeOff runs on any ht
   - **What the card shows:** the On-device, Cloud or "Written from your stats" badge, and what left this device.
   - **Caching:** the summary is cached for the browser session, so the cloud isn't asked again on every visit.
   - **Before there's data:** with no decisions in the period the card shows an empty state. With fewer than 3, it shows the stats without a written summary.
-  - **History:** the dashboard's one decision listener (the newest 500) feeds Wrapped, the streak, the totals, Recent decisions and the agent.
+  - **History:** the dashboard's one decision listener (the newest 500) feeds Wrapped, the streak, Recent decisions, Activity and the agent. The all-time totals use aggregation queries instead.
 
 **Ask TradeOff: the agent (I5)**
 

@@ -9,6 +9,7 @@ import { preloadOnDevice, runAgent } from '../lib/opportunityCostEngine';
 import { saveAgentCloudStores, saveCheckin, saveMonthlySavings, saveRules } from '../lib/userSettings';
 import { MIN_DECISIONS_FOR_SUMMARY } from '../lib/wrappedStats';
 import { SuggestedActions } from './CoachCard';
+import { SampleBadge } from './ui';
 
 /*
  * Ask TradeOff (iteration I5): the agent's chat. Questions go to runAgent (Gemini Nano on this
@@ -20,7 +21,8 @@ import { SuggestedActions } from './CoachCard';
 
 const SAMPLES = ['Where did my money go this month?', 'Why do I keep buying at night?', 'Help me reach my goal sooner.'];
 const WRITERS = { saveRules, saveMonthlySavings, createGoal, saveCheckin };
-const checkinKey = (uid) => `tradeoff:agent-checkin:${uid}`;
+// Today's briefing (the daily check-in), kept for the day on this device, per view.
+const briefingKey = (uid, sample) => `tradeoff:briefing:${uid}:${sample ? 'sample' : 'real'}`;
 const today = (now) => new Date(now).toDateString();
 const focusRing = 'focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400';
 
@@ -30,8 +32,25 @@ const ROUTE_UI = {
   code: { label: 'From your stats', cls: 'bg-white/10 text-zinc-300', dot: 'bg-zinc-400' },
 };
 
-export default function AgentPanel({ uid, history, goals, settings, now }) {
+function readBriefing(uid, sample, now) {
+  try {
+    const saved = JSON.parse(localStorage.getItem(briefingKey(uid, sample)) ?? 'null');
+    return saved && saved.date === today(now) ? saved : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Ask TradeOff, as the dashboard's right rail (a panel from a floating button on narrow screens):
+ * Today's briefing on top, suggested questions, the Coach's insight cards, the conversation, and
+ * the input at the bottom. In the Sample view it answers from the sample data, labels every answer
+ * "Sample", and Apply is off.
+ */
+export default function AgentPanel({ uid, history, goals, settings, now, sample = false, onAsked, onClose }) {
   const [messages, setMessages] = useState([]);
+  const [briefing, setBriefing] = useState(() => readBriefing(uid, sample, now)); // { date, result } | null
+  const [briefingBusy, setBriefingBusy] = useState(false);
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
   const inputRef = useRef(null);
@@ -53,9 +72,11 @@ export default function AgentPanel({ uid, history, goals, settings, now }) {
 
   async function ask(question, { checkin = false } = {}) {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    setBusy(true);
+    if (checkin) setBriefingBusy(true);
+    else setBusy(true);
     if (!checkin) {
       userAsked.current = true;
+      onAsked?.();
       setMessages((m) => [...m, { id: `${id}-q`, role: 'user', text: question }]);
     }
     const result = await runAgent(question, data, { showStores: settings.agentCloudStores === true, kind: checkin ? 'checkin' : 'question' });
@@ -65,7 +86,19 @@ export default function AgentPanel({ uid, history, goals, settings, now }) {
       const top = coachSuggestions(data.records, { rules: data.rules, now: data.now }).suggestions[0];
       if (top) proposals = [{ kind: 'rule', rule: { type: top.type, ...top.params } }];
     }
-    setMessages((m) => [...m, { id, role: 'agent', checkin, result: { ...result, proposals: proposals.slice(0, checkin ? 1 : 2) } }]);
+    const answer = { ...result, proposals: proposals.slice(0, checkin ? 1 : 2) };
+    if (checkin) {
+      const saved = { date: today(now), result: answer };
+      setBriefing(saved);
+      setBriefingBusy(false);
+      try {
+        localStorage.setItem(briefingKey(uid, sample), JSON.stringify(saved));
+      } catch {
+        // storage blocked: written again on the next visit
+      }
+      return;
+    }
+    setMessages((m) => [...m, { id, role: 'agent', checkin, result: answer }]);
     setBusy(false);
   }
 
@@ -90,23 +123,12 @@ export default function AgentPanel({ uid, history, goals, settings, now }) {
     inputRef.current?.focus({ preventScroll: true });
   }, []);
 
-  // The daily check-in: once a day, when there's enough history.
+  // Today's briefing (the daily check-in): once a day, when there's enough history.
   useEffect(() => {
     if (started.current || history.loading || !history.items || settings.loading) return;
     if (history.items.length < MIN_DECISIONS_FOR_SUMMARY) return;
-    let last = null;
-    try {
-      last = localStorage.getItem(checkinKey(uid));
-    } catch {
-      // storage blocked: once per page load instead
-    }
-    if (last === today(now)) return;
+    if (readBriefing(uid, sample, now)) return;
     started.current = true;
-    try {
-      localStorage.setItem(checkinKey(uid), today(now));
-    } catch {
-      // see above
-    }
     // After the Wrapped summary and the Coach reasons have settled (they start in the same render;
     // the grace lets them register). A question asked meanwhile still goes first in the Nano queue.
     nanoQueue.settled(['wrapped', 'coach'], { graceMs: 300, timeoutMs: 90_000 }).then(() => {
@@ -122,38 +144,77 @@ export default function AgentPanel({ uid, history, goals, settings, now }) {
     ask(q);
   }
 
+  const enoughForBriefing = (history.items?.length ?? 0) >= MIN_DECISIONS_FOR_SUMMARY;
   return (
-    <section ref={sectionRef} id="ask" aria-labelledby="agent-title" className="scroll-mt-6 rounded-3xl border border-white/10 bg-zinc-900/60 p-4 backdrop-blur-xl sm:p-6">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h2 id="agent-title" className="text-lg font-semibold tracking-tight text-white">
+    <section ref={sectionRef} id="ask" aria-labelledby="agent-title" className="flex h-full min-h-0 flex-col">
+      <header className="flex shrink-0 items-center justify-between gap-3 border-b border-white/10 px-4 py-3">
+        <div className="min-w-0">
+          <h2 id="agent-title" className="flex items-center gap-2 text-base font-semibold tracking-tight text-white">
             Ask TradeOff
+            {sample && <SampleBadge />}
           </h2>
-          <p className="mt-0.5 text-sm text-zinc-400">Your coach looks things up in your own data. Suggestions only change something when you press Apply.</p>
+          <p className="truncate text-xs text-zinc-500">Looks things up in {sample ? 'the sample data' : 'your own data'}. Nothing changes until you press Apply.</p>
         </div>
-        <CloudStoresSetting uid={uid} on={settings.agentCloudStores === true} disabled={settings.loading} />
-      </div>
-
-      <div role="log" aria-live="polite" aria-label="Conversation with TradeOff" className="mt-5 space-y-4">
-        {messages.length === 0 && !busy && <SuggestedActions uid={uid} history={history} rules={settings.rules ?? []} rulesLoading={settings.loading} now={now} />}
-        {messages.map((m) =>
-          m.role === 'user' ? (
-            <p key={m.id} className="ml-auto w-fit max-w-[85%] rounded-2xl rounded-br-md bg-emerald-500/15 px-4 py-2.5 text-sm text-emerald-50">
-              {m.text}
-            </p>
-          ) : (
-            <AgentMessage key={m.id} uid={uid} message={m} rules={settings.rules ?? []} busy={busy} onAsk={ask} />
-          )
+        {onClose && (
+          <button type="button" onClick={onClose} className={`rounded-lg px-2.5 py-1.5 text-sm text-zinc-300 hover:bg-white/5 lg:hidden ${focusRing}`}>
+            Close
+          </button>
         )}
-        {busy && (
-          <div aria-busy="true" className="w-fit rounded-2xl rounded-bl-md border border-white/10 bg-zinc-950/50 px-4 py-3 text-sm text-zinc-400">
-            Looking at your data…
-            <span aria-hidden="true" className="ml-2 inline-block h-2 w-8 rounded bg-white/10 align-middle motion-safe:animate-pulse" />
+      </header>
+
+      <div className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain px-4 py-4">
+        <section aria-labelledby="briefing-title" className="rounded-2xl border border-emerald-400/20 bg-linear-to-br from-emerald-500/10 to-zinc-950/40 p-3.5">
+          <h3 id="briefing-title" className="text-xs font-semibold uppercase tracking-wider text-emerald-300">
+            Today’s briefing
+          </h3>
+          <div aria-live="polite">
+            {briefing ? (
+              <AgentMessage uid={uid} message={{ result: briefing.result, checkin: true }} rules={settings.rules ?? []} busy={busy} onAsk={ask} sample={sample} bare />
+            ) : briefingBusy ? (
+              <p className="mt-2 text-sm text-zinc-400">Writing today’s briefing…</p>
+            ) : (
+              <p className="mt-2 text-sm text-zinc-400">
+                {enoughForBriefing ? 'Your briefing will be here shortly.' : `Your daily briefing starts after ${MIN_DECISIONS_FOR_SUMMARY} checkouts: a win, a pattern and one idea.`}
+              </p>
+            )}
           </div>
+        </section>
+
+        <div>
+          <h3 className="text-xs font-medium uppercase tracking-wider text-zinc-500">Try asking</h3>
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            {SAMPLES.map((q) => (
+              <button key={q} type="button" disabled={busy} onClick={() => ask(q)} className={`rounded-full border border-white/10 px-3 py-1 text-xs text-zinc-300 hover:border-emerald-400/30 hover:text-white disabled:opacity-50 ${focusRing}`}>
+                {q}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {messages.length === 0 && (
+          <SuggestedActions uid={uid} history={history} rules={settings.rules ?? []} rulesLoading={settings.loading} now={now} layout="stack" readOnly={sample} />
         )}
+
+        <div role="log" aria-live="polite" aria-label="Conversation with TradeOff" className="space-y-4">
+          {messages.map((m) =>
+            m.role === 'user' ? (
+              <p key={m.id} className="ml-auto w-fit max-w-[90%] rounded-2xl rounded-br-md bg-emerald-500/15 px-3.5 py-2 text-sm text-emerald-50">
+                {m.text}
+              </p>
+            ) : (
+              <AgentMessage key={m.id} uid={uid} message={m} rules={settings.rules ?? []} busy={busy} onAsk={ask} sample={sample} />
+            )
+          )}
+          {busy && (
+            <div aria-busy="true" className="w-fit rounded-2xl rounded-bl-md border border-white/10 bg-zinc-950/50 px-4 py-3 text-sm text-zinc-400">
+              Looking at {sample ? 'the sample data' : 'your data'}…
+              <span aria-hidden="true" className="ml-2 inline-block h-2 w-8 rounded bg-white/10 align-middle motion-safe:animate-pulse" />
+            </div>
+          )}
+        </div>
       </div>
 
-      <form onSubmit={submit} className="mt-5">
+      <form onSubmit={submit} className="shrink-0 border-t border-white/10 px-4 py-3">
         <div className="flex gap-2">
           <label htmlFor="agent-input" className="sr-only">
             Ask TradeOff
@@ -172,13 +233,7 @@ export default function AgentPanel({ uid, history, goals, settings, now }) {
             Ask
           </button>
         </div>
-        <div className="mt-2 flex flex-wrap gap-1.5">
-          {SAMPLES.map((q) => (
-            <button key={q} type="button" disabled={busy} onClick={() => ask(q)} className={`rounded-full border border-white/10 px-3 py-1 text-xs text-zinc-400 hover:border-white/20 hover:text-zinc-200 disabled:opacity-50 ${focusRing}`}>
-              {q}
-            </button>
-          ))}
-        </div>
+        <CloudStoresSetting uid={uid} on={settings.agentCloudStores === true} disabled={settings.loading || sample} />
       </form>
     </section>
   );
@@ -195,15 +250,11 @@ function CloudStoresSetting({ uid, on, disabled }) {
     }
   };
   return (
-    <div className="flex max-w-xs items-start gap-3 rounded-2xl border border-white/10 bg-zinc-950/40 px-3 py-2">
-      <div className="min-w-0">
-        <p id="cloud-stores-label" className="text-xs font-medium text-zinc-200">
-          Let the cloud coach see store names
-        </p>
-        <p className="text-[11px] text-zinc-500">
-          {on ? 'On: store names may go to the cloud.' : 'Off: the cloud gets totals, counts and labels only.'} Item names and dates never leave this device.
-        </p>
-      </div>
+    <div className="mt-2 flex items-center justify-between gap-3">
+      <p id="cloud-stores-label" className="text-[11px] leading-snug text-zinc-500">
+        <span className="text-zinc-300">Let the cloud coach see store names</span> ·{' '}
+        {on ? 'on: store names may go to the cloud' : 'off: totals, counts and labels only'}. Item names and dates never leave this device.
+      </p>
       <button
         type="button"
         role="switch"
@@ -211,21 +262,21 @@ function CloudStoresSetting({ uid, on, disabled }) {
         aria-labelledby="cloud-stores-label"
         disabled={disabled || saving}
         onClick={toggle}
-        className={`relative mt-0.5 h-6 w-11 shrink-0 rounded-full motion-safe:transition-colors ${focusRing} ${on ? 'bg-amber-500' : 'bg-zinc-700'} disabled:opacity-60`}
+        className={`relative h-5 w-9 shrink-0 rounded-full motion-safe:transition-colors ${focusRing} ${on ? 'bg-amber-500' : 'bg-zinc-700'} disabled:opacity-60`}
       >
-        <span aria-hidden="true" className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow motion-safe:transition-[left] ${on ? 'left-[1.375rem]' : 'left-0.5'}`} />
+        <span aria-hidden="true" className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow motion-safe:transition-[left] ${on ? 'left-[1.125rem]' : 'left-0.5'}`} />
       </button>
     </div>
   );
 }
 
-function AgentMessage({ uid, message, rules, busy, onAsk }) {
-  const { result, checkin } = message;
+function AgentMessage({ uid, message, rules, busy, onAsk, sample = false, bare = false }) {
+  const { result } = message;
   const ui = ROUTE_UI[result.route] ?? ROUTE_UI.code;
   return (
-    <div className="max-w-[92%] rounded-2xl rounded-bl-md border border-white/10 bg-zinc-950/50 p-4">
-      {checkin && <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-emerald-300">Today’s check-in</p>}
+    <div className={bare ? 'mt-2' : 'max-w-[96%] rounded-2xl rounded-bl-md border border-white/10 bg-zinc-950/50 p-3.5'}>
       <div className="flex flex-wrap items-center gap-2">
+        {sample && <SampleBadge />}
         <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ${ui.cls}`}>
           <span className={`h-1.5 w-1.5 rounded-full ${ui.dot}`} />
           {ui.label}
@@ -257,7 +308,7 @@ function AgentMessage({ uid, message, rules, busy, onAsk }) {
       {result.proposals.length > 0 && (
         <ul className="mt-3 space-y-2">
           {result.proposals.map((p, i) => (
-            <ActionCard key={i} uid={uid} proposal={p} rules={rules} />
+            <ActionCard key={i} uid={uid} proposal={p} rules={rules} readOnly={sample} />
           ))}
         </ul>
       )}
@@ -284,7 +335,7 @@ function AgentMessage({ uid, message, rules, busy, onAsk }) {
   );
 }
 
-function ActionCard({ uid, proposal, rules }) {
+function ActionCard({ uid, proposal, rules, readOnly = false }) {
   const [state, setState] = useState('open'); // open | saving | applied | dismissed | failed
   const { title, detail } = describeProposal(proposal);
   if (state === 'dismissed') return null;
@@ -303,13 +354,14 @@ function ActionCard({ uid, proposal, rules }) {
       <div className="min-w-0 flex-1">
         <p className="text-sm font-medium text-white">{title}</p>
         <p className="text-xs text-zinc-400">{detail}</p>
+        {readOnly && <p className="mt-1 text-[11px] text-amber-200/80">Sample data: switch to your data to apply suggestions.</p>}
         {state === 'failed' && <p role="alert" className="mt-1 text-xs text-rose-300">Couldn’t apply that. Try again.</p>}
       </div>
       {state === 'applied' ? (
         <span className="text-xs font-medium text-emerald-300">Applied ✓</span>
       ) : (
         <div className="flex gap-2">
-          <button type="button" onClick={apply} disabled={state === 'saving'} className={`rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-emerald-400 disabled:opacity-60 ${focusRing}`}>
+          <button type="button" onClick={apply} disabled={readOnly || state === 'saving'} className={`rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-emerald-400 disabled:cursor-not-allowed disabled:bg-zinc-700 disabled:text-zinc-400 disabled:shadow-none ${focusRing}`}>
             Apply
           </button>
           <button type="button" onClick={() => setState('dismissed')} className={`rounded-lg border border-white/10 px-3 py-1.5 text-xs text-zinc-300 hover:bg-white/5 ${focusRing}`}>

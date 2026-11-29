@@ -129,13 +129,57 @@ service cloud.firestore {
     // Only the fields the code writes (dashboard: monthlySavings, rules, agentCloudStores, checkin;
     // extension: tone; every write: updatedAt, the server time of that write).
     function validUserDoc(d) {
-      return d.keys().hasOnly(['tone', 'rules', 'monthlySavings', 'agentCloudStores', 'checkin', 'updatedAt'])
+      return d.keys().hasOnly(['tone', 'rules', 'monthlySavings', 'agentCloudStores', 'checkin', 'updatedAt',
+                               'setupDone', 'checklistDismissed'])
+        && (!('setupDone' in d) || d.setupDone is bool)
+        && (!('checklistDismissed' in d) || d.checklistDismissed is bool)
         && (!('updatedAt' in d) || d.updatedAt == request.time)
         && (!('tone' in d) || d.tone in ['gentle', 'direct', 'tough'])
         && (!('rules' in d) || validRules(d.rules))
         && (!('monthlySavings' in d) || (d.monthlySavings is number && d.monthlySavings > 0 && d.monthlySavings <= 1000000000))
         && (!('agentCloudStores' in d) || d.agentCloudStores is bool)
         && (!('checkin' in d) || validCheckin(d.checkin));
+    }
+
+    // "Explore with sample data": a made-up history kept apart from the real one, shown only in
+    // the dashboard's Sample view. Created and deleted, never updated; the extension never reads it.
+    // Dates are in the past (up to 400 days), not the write's time.
+    function pastTime(t) {
+      return t is timestamp && t <= request.time && t > request.time - duration.value(400, 'd');
+    }
+
+    function validSampleDecision(d) {
+      return d.keys().hasAll(['decision', 'amount', 'goalId', 'goalName', 'store', 'itemName', 'route',
+                              'validated', 'daysDelayed', 'percentOfRemaining', 'createdAt', 'sample'])
+        && d.keys().hasOnly(['decision', 'amount', 'goalId', 'goalName', 'store', 'itemName', 'route',
+                             'validated', 'daysDelayed', 'percentOfRemaining', 'createdAt', 'sample',
+                             'revisitAfter', 'intent', 'impulseLevel', 'confirmed'])
+        && d.sample == true
+        && d.decision in ['saved', 'continued']
+        && d.amount is number && d.amount > 0 && d.amount <= 100000
+        && d.goalId is string && d.goalId.size() <= 200 && d.goalName is string && d.goalName.size() <= 200
+        && d.store is string && d.store.size() <= 120
+        && d.itemName is string && d.itemName.size() <= 200
+        && d.route in ['on-device', 'cloud', 'pending', 'fallback']
+        && d.validated is bool
+        && (d.daysDelayed == null || (d.daysDelayed is int && d.daysDelayed >= 0 && d.daysDelayed <= 1000000))
+        && (d.percentOfRemaining == null || (d.percentOfRemaining is number && d.percentOfRemaining >= 0 && d.percentOfRemaining <= 1000000))
+        && (!('intent' in d) || d.intent == null || d.intent in ['planned', 'upgrade', 'stress', 'boredom', 'fomo'])
+        && (!('impulseLevel' in d) || d.impulseLevel == null || d.impulseLevel in ['low', 'medium', 'high'])
+        && pastTime(d.createdAt)
+        && (!('revisitAfter' in d) || (d.decision == 'saved' && d.revisitAfter is timestamp))
+        && (!('confirmed' in d) || (d.decision == 'continued' && d.confirmed is bool));
+    }
+
+    function validSampleGoal(d) {
+      return validGoal(d) && pastTime(d.createdAt) && pastTime(d.updatedAt);
+    }
+
+    function validSampleSettings(d) {
+      return d.keys().hasOnly(['rules', 'monthlySavings', 'createdAt']) && d.keys().hasAll(['rules', 'monthlySavings', 'createdAt'])
+        && validRules(d.rules)
+        && d.monthlySavings is number && d.monthlySavings > 0 && d.monthlySavings <= 1000000000
+        && d.createdAt == request.time;
     }
 
     match /users/{uid} {
@@ -146,6 +190,19 @@ service cloud.firestore {
         allow read, delete: if isOwner(uid);
         allow create: if isOwner(uid) && validGoalCreate(request.resource.data);
         allow update: if isOwner(uid) && validGoalUpdate(resource.data, request.resource.data);
+      }
+
+      match /sampleDecisions/{id} {
+        allow read, delete: if isOwner(uid);
+        allow create: if isOwner(uid) && id.size() <= 40 && validSampleDecision(request.resource.data);
+      }
+      match /sampleGoals/{id} {
+        allow read, delete: if isOwner(uid);
+        allow create: if isOwner(uid) && id.size() <= 40 && validSampleGoal(request.resource.data);
+      }
+      match /sampleSettings/{id} {
+        allow read, delete: if isOwner(uid);
+        allow create: if isOwner(uid) && id == 'main' && validSampleSettings(request.resource.data);
       }
 
       // Decisions are a log: created and deleted, and updated only once, to record whether

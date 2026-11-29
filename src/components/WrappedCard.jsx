@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { nanoQueue } from '../lib/nanoQueue';
 import { HOUR_BANDS, INTENTS, INTENT_LABELS, MIN_DECISIONS_FOR_SUMMARY, computeStats, streakCopy } from '../lib/wrappedStats';
 import { cloudVariables, fallbackSummary } from '../lib/wrappedSummary';
+import { SampleBadge } from './ui';
 
 // The engine (with firebase/ai) loads on demand, after the first paint.
 const loadEngine = () => import('../lib/opportunityCostEngine');
@@ -61,7 +62,7 @@ export function StreakChip({ streak, className = '' }) {
   );
 }
 
-export default function WrappedCard({ uid, history, now }) {
+export default function WrappedCard({ uid, history, now, sample = false }) {
   const [period, setPeriod] = useState('week');
   const stats = useMemo(() => (history.items ? computeStats(history.items, { period, now: new Date(now) }) : null), [history.items, period, now]);
 
@@ -69,8 +70,9 @@ export default function WrappedCard({ uid, history, now }) {
     <section aria-labelledby="wrapped-title" className="rounded-3xl border border-white/10 bg-zinc-900/60 p-4 backdrop-blur-xl sm:p-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 id="wrapped-title" className="text-lg font-semibold tracking-tight text-white">
-            Your Wrapped
+          <h2 id="wrapped-title" className="flex items-center gap-2 text-lg font-semibold tracking-tight text-white">
+            {sample ? 'Sample Wrapped' : 'Your Wrapped'}
+            {sample && <SampleBadge />}
           </h2>
           <p className="mt-0.5 text-sm text-zinc-400">{stats ? rangeLabel(stats) : 'Loading…'}</p>
         </div>

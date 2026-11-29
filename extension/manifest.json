@@ -58,7 +58,8 @@
   ],
   "externally_connectable": {
     "matches": [
-      "https://opportunity-cost-fe9d6.web.app/*"
+      "https://opportunity-cost-fe9d6.web.app/*",
+      "http://localhost:5173/*"
     ]
   },
   "web_accessible_resources": [

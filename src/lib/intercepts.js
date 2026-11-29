@@ -1,7 +1,8 @@
-import { collection, limit, onSnapshot, orderBy, query } from 'firebase/firestore';
-import { readRoute } from './decisionRoutes';
-import { db } from './firebase';
-import { normalizeDecision } from './wrappedStats';
+import { Timestamp, collection, count, getAggregateFromServer, limit, onSnapshot, orderBy, query, sum, where } from 'firebase/firestore';
+import { CONFIRM_WINDOW_MS } from './decisionStatus.js';
+import { readRoute } from './decisionRoutes.js';
+import { db } from './firebase.js';
+import { normalizeDecision } from './wrappedStats.js';
 
 /*
  * Checkout decisions saved by the Chrome extension: users/{uid}/intercepts/{id}
@@ -45,4 +46,43 @@ export function subscribeToDecisions(uid, onData, onError, max = HISTORY_LIMIT) 
     },
     onError
   );
+}
+
+const toCents = (n) => Math.round((Number(n) || 0) * 100);
+
+/**
+ * All-time totals with Firestore aggregation queries (sum and count on the server: one read per
+ * 1,000 decisions, not the decisions themselves), so they aren't limited to the newest 500:
+ *   heldBack     { amount, count }  "Wait 24 hours" (stored 'saved')
+ *   wentAhead    count               "Buy anyway" (stored 'continued')
+ *   bought       count               confirmed orders, plus old 'bought' records
+ *   changedMind  { amount, count }  went ahead, no order confirmation within 24 hours
+ *   waitingForOrder count            went ahead in the last 24 hours, not confirmed yet
+ * The two queries with a time range need the composite indexes in firestore.indexes.json.
+ */
+export async function loadAllTimeTotals(uid, now = Date.now()) {
+  const ref = interceptsRef(uid);
+  const cutoff = Timestamp.fromMillis(now - CONFIRM_WINDOW_MS);
+  const continued = where('decision', '==', 'continued');
+  const confirmed = where('confirmed', '==', true);
+  const old = where('createdAt', '<', cutoff);
+  const amountAndCount = { amount: sum('amount'), count: count() };
+  const [held, ahead, aheadConfirmed, legacy, oldAhead, oldConfirmed] = (
+    await Promise.all([
+      getAggregateFromServer(query(ref, where('decision', '==', 'saved')), amountAndCount),
+      getAggregateFromServer(query(ref, continued), { count: count() }),
+      getAggregateFromServer(query(ref, continued, confirmed), { count: count() }),
+      getAggregateFromServer(query(ref, where('decision', '==', 'bought')), { count: count() }),
+      getAggregateFromServer(query(ref, continued, old), amountAndCount),
+      getAggregateFromServer(query(ref, continued, confirmed, old), amountAndCount),
+    ])
+  ).map((snap) => snap.data());
+  const changedCount = oldAhead.count - oldConfirmed.count;
+  return {
+    heldBack: { amount: toCents(held.amount) / 100, count: held.count },
+    wentAhead: ahead.count,
+    bought: aheadConfirmed.count + legacy.count,
+    changedMind: { amount: Math.max(0, toCents(oldAhead.amount) - toCents(oldConfirmed.amount)) / 100, count: changedCount },
+    waitingForOrder: Math.max(0, ahead.count - aheadConfirmed.count - changedCount),
+  };
 }

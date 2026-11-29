@@ -36,7 +36,8 @@ before(async () => {
       getURL: (p) => `${ORIGIN}/${p}`,
       getContexts: async () => [{ documentUrl: `${ORIGIN}/offscreen.html` }],
       onMessage: { addListener: (fn) => { listener = fn; } },
-      onMessageExternal: { addListener: () => {} },
+      onMessageExternal: { addListener: (fn) => { globalThis.__external = fn; } },
+      getManifest: () => ({ version: '0.1.0' }),
       onStartup: { addListener: () => {} },
       onInstalled: { addListener: (fn) => (globalThis.__onInstalled ??= []).push(fn) },
       // The offscreen document: re-checks the run exactly as offscreen/main.js does.
@@ -643,5 +644,44 @@ describe('the overlay from its per-session URL (use_dynamic_url)', () => {
     }
     const otherExtension = await send({ type: 'tradeoff:context' }, { id: 'someotherextensionid', url: `${SESSION}/overlay.html`, tab, frameId: 4 });
     assert.equal(otherExtension.reply, undefined, 'another extension is ignored outright');
+  });
+});
+
+describe('the dashboard’s ping and the welcome page (onboarding)', () => {
+  const dashboardTab = (origin) => ({ id: ID, origin, url: `${origin}/`, tab: { id: 77, url: `${origin}/` } });
+  const ping = (message, sender) =>
+    new Promise((resolve) => {
+      const async = globalThis.__external(message, sender, resolve);
+      if (async !== true) setTimeout(() => resolve('no reply'), 20);
+    });
+
+  it('the hosted dashboard (or the dev server) learns only installed, version and signed in', async () => {
+    globalThis.__signedIn = true;
+    for (const origin of ['https://test-project.web.app', 'http://localhost:5173']) {
+      const reply = await ping({ type: 'tradeoff:ping' }, dashboardTab(origin));
+      assert.deepEqual(reply, { ok: true, result: { installed: true, version: '0.1.0', signedIn: true } }, origin);
+    }
+    globalThis.__signedIn = false;
+    assert.equal((await ping({ type: 'tradeoff:ping' }, dashboardTab('https://test-project.web.app'))).result.signedIn, false);
+    globalThis.__signedIn = true;
+  });
+
+  it('other sites, other messages and extra fields get nothing', async () => {
+    assert.equal(await ping({ type: 'tradeoff:ping' }, dashboardTab('https://evil.example')), 'no reply');
+    assert.equal(await ping({ type: 'tradeoff:ping' }, { ...dashboardTab('https://test-project.web.app'), tab: undefined }), 'no reply', 'not from a tab');
+    const extra = await ping({ type: 'tradeoff:ping', uid: 'x' }, dashboardTab('https://test-project.web.app'));
+    assert.equal(extra.ok, false);
+    const other = await ping({ type: 'tradeoff:status' }, dashboardTab('https://test-project.web.app'));
+    assert.equal(other?.ok ?? false, false, 'only the sign-in page may send anything else, and only a credential');
+  });
+
+  it('a first install opens the welcome page; an update or reload doesn’t', async () => {
+    const before = globalThis.__tabsCreated.length;
+    for (const fn of globalThis.__onInstalled) fn({ reason: 'update' });
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(globalThis.__tabsCreated.filter((t) => /\/welcome$/.test(t.url)).length, 0);
+    for (const fn of globalThis.__onInstalled) fn({ reason: 'install' });
+    await new Promise((r) => setTimeout(r, 10));
+    assert.deepEqual(globalThis.__tabsCreated.slice(before).filter((t) => /welcome/.test(t.url)), [{ url: 'https://test-project.web.app/welcome' }]);
   });
 });

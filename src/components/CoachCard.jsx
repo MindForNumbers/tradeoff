@@ -68,7 +68,7 @@ const ErrorLine = ({ error }) =>
  * The Coach's rule suggestions, shown as the agent's "Suggested actions" while the chat is empty
  * (I5). Apply saves the rule (users/{uid}.rules); "Not now" hides it here for 14 days.
  */
-export function SuggestedActions({ uid, history, rules, rulesLoading, now }) {
+export function SuggestedActions({ uid, history, rules, rulesLoading, now, layout = 'grid', readOnly = false }) {
   const [dismissed, setDismissed] = useState(() => readDismissed(uid, Date.now()));
   const { error, busy, write } = useRulesWriter();
   const result = useMemo(
@@ -88,8 +88,9 @@ export function SuggestedActions({ uid, history, rules, rulesLoading, now }) {
 
   return (
     <div>
-      <h3 className="text-xs font-medium uppercase tracking-wider text-zinc-500">Suggested actions</h3>
-      <p className="mt-0.5 text-xs text-zinc-500">Rules picked from your last 30 days. They only ever add a pause to Buy anyway; Wait 24 hours is never locked.</p>
+      <h3 className="text-xs font-medium uppercase tracking-wider text-zinc-500">{layout === 'stack' ? 'Insights from your checkouts' : 'Suggested rules'}</h3>
+      <p className="mt-0.5 text-xs text-zinc-500">Picked from the last 30 days. Rules only ever add a pause to Buy anyway; Wait 24 hours is never locked.</p>
+      {readOnly && <p className="mt-1 text-xs text-amber-200/80">Sample data: Apply is off. Switch to your data to apply a rule.</p>}
       <ErrorLine error={error} />
       <div className="mt-3">
         {history.loading || !result ? (
@@ -103,9 +104,9 @@ export function SuggestedActions({ uid, history, rules, rulesLoading, now }) {
             No new suggestions right now. Your checkouts look steady.
           </p>
         ) : (
-          <ul className="grid grid-cols-1 gap-3 md:grid-cols-3">
+          <ul className={layout === 'stack' ? 'space-y-3' : 'grid grid-cols-1 gap-3 md:grid-cols-3'}>
             {result.suggestions.map((s) => (
-              <Suggestion key={s.key} uid={uid} suggestion={s} full={rules.length >= MAX_RULES} busy={busy || rulesLoading} onApply={() => apply(s)} onNotNow={() => notNow(s)} />
+              <Suggestion key={s.key} uid={uid} suggestion={s} full={rules.length >= MAX_RULES} busy={busy || rulesLoading || readOnly} onApply={() => apply(s)} onNotNow={() => notNow(s)} />
             ))}
           </ul>
         )}
@@ -129,7 +130,7 @@ const Switch = ({ on, label, disabled, onToggle }) => (
 );
 
 /** "Your rules": the Coach rules and the weekly check-in reminder, each with on/off and Remove. */
-export function YourRules({ uid, rules, checkin }) {
+export function YourRules({ uid, rules, checkin, readOnly = false }) {
   const { error, busy, write } = useRulesWriter();
   const toggle = (id) => write(() => saveRules(uid, rules.map((r) => (r.id === id ? { ...r, enabled: !r.enabled } : r))), 'Couldn’t update that rule. Try again.');
   const remove = (id) => write(() => saveRules(uid, rules.filter((r) => r.id !== id)), 'Couldn’t remove that rule. Try again.');
@@ -158,11 +159,17 @@ export function YourRules({ uid, rules, checkin }) {
                 <p className={`text-sm font-medium ${r.enabled ? 'text-white' : 'text-zinc-500'}`}>{ruleName(r)}</p>
                 <p className="text-xs text-zinc-500">{describeRule(r)}</p>
               </div>
-              <Switch on={r.enabled} label={`${ruleName(r)}: ${r.enabled ? 'on' : 'off'}`} disabled={busy} onToggle={() => toggle(r.id)} />
-              {removeButton(() => remove(r.id))}
+              {readOnly ? (
+                <span className="text-xs text-zinc-500">{r.enabled ? 'On' : 'Off'}</span>
+              ) : (
+                <>
+                  <Switch on={r.enabled} label={`${ruleName(r)}: ${r.enabled ? 'on' : 'off'}`} disabled={busy} onToggle={() => toggle(r.id)} />
+                  {removeButton(() => remove(r.id))}
+                </>
+              )}
             </li>
           ))}
-          {checkin && (
+          {checkin && !readOnly && (
             <li className="flex flex-wrap items-center gap-3 px-4 py-3">
               <div className="min-w-0 flex-1">
                 <p className={`text-sm font-medium ${checkin.enabled ? 'text-white' : 'text-zinc-500'}`}>Weekly check-in</p>
@@ -221,7 +228,7 @@ function Suggestion({ uid, suggestion, full, busy, onApply, onNotNow }) {
           onClick={onApply}
           disabled={busy || full}
           title={full ? `You have ${MAX_RULES} rules, the most there can be. Remove one first.` : undefined}
-          className={`flex-1 rounded-xl bg-emerald-500 px-3 py-2 text-sm font-semibold text-zinc-950 hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50 ${focusRing}`}
+          className={`flex-1 rounded-xl bg-emerald-500 px-3 py-2 text-sm font-semibold text-zinc-950 hover:bg-emerald-400 disabled:cursor-not-allowed disabled:bg-zinc-700 disabled:text-zinc-400 ${focusRing}`}
         >
           Apply
         </button>

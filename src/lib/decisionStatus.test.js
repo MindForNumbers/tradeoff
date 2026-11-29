@@ -65,7 +65,7 @@ describe('one decision listener: everything the dashboard shows is derived from 
     const { readFileSync } = await import('node:fs');
     const intercepts = readFileSync(new URL('./intercepts.js', import.meta.url), 'utf8');
     assert.equal((intercepts.match(/onSnapshot\(/g) ?? []).length, 1);
-    const dashboard = readFileSync(new URL('../components/Dashboard.jsx', import.meta.url), 'utf8');
+    const dashboard = readFileSync(new URL('../components/DashboardData.jsx', import.meta.url), 'utf8');
     assert.equal((dashboard.match(/subscribeToDecisions\(/g) ?? []).length, 1);
     assert.doesNotMatch(dashboard, /subscribeToSavedTotal|subscribeToContinued|subscribeToRecentDecisions/);
   });

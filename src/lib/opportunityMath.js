@@ -53,3 +53,14 @@ export function fallbackMessage(facts) {
     'Close the tab and wait 24 hours before deciding.'
   );
 }
+
+/** A goal's time to go: days under a week, weeks under 3 months, else months to one decimal. */
+export function formatDuration(days) {
+  if (days < 7) return `${Math.max(1, Math.round(days))} ${Math.round(days) === 1 ? 'day' : 'days'}`;
+  const months = days / DAYS_PER_MONTH;
+  if (months < 3) {
+    const weeks = Math.max(1, Math.round(days / 7));
+    return `about ${weeks} ${weeks === 1 ? 'week' : 'weeks'}`;
+  }
+  return `about ${(Math.round(months * 10) / 10).toFixed(1)} months`;
+}

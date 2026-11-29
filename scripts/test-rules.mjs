@@ -26,16 +26,17 @@ const earlier = { ...continued, createdAt: at(-2 * H) }; // a decision made 2 ho
 const confirmedTrue = { ...earlier, confirmed: true, confirmedAt: NOW };
 
 const base = '/databases/(default)/documents/users';
-const tc = (name, expectation, { uid = 'u1', method = 'create', data, before, coll = 'intercepts', doc } = {}) => ({
+const sampleDecision = { ...saved, createdAt: at(-7 * 24 * H), revisitAfter: at(-6 * 24 * H), sample: true, intent: 'fomo', impulseLevel: 'high' };
+const tc = (name, expectation, { uid = 'u1', method = 'create', data, before, coll = 'intercepts', doc, docId = 'x' } = {}) => ({
   name,
   tc: {
     expectation,
     request: {
       auth: uid ? { uid } : null,
-      path: doc ? `${base}/u1` : `${base}/u1/${coll}/x`,
+      path: doc ? `${base}/u1` : `${base}/u1/${coll}/${docId}`,
       method,
       time: NOW,
-      ...(data ? { resource: { data } } : {}),
+      ...(data ? { resource: { data: JSON.parse(JSON.stringify(data)) } } : {}),
     },
     ...(before ? { resource: { data: before } } : {}),
   },
@@ -139,6 +140,25 @@ const cases = [
   tc('goal: update that moves createdAt', 'DENY', { coll: 'goals', method: 'update',
     before: { goalName: 'Trip', goalType: 'trip', goalTarget: 3000, goalCurrent: 0, createdAt: at(-24 * H), updatedAt: at(-24 * H) },
     data: { goalName: 'Trip', goalType: 'trip', goalTarget: 3000, goalCurrent: 100, createdAt: NOW, updatedAt: NOW } }),
+  // Onboarding flags on users/{uid}
+  tc('onboarding: setup done and checklist dismissed', 'ALLOW', { doc: true, method: 'update', before: {}, data: { setupDone: true, checklistDismissed: true, updatedAt: NOW } }),
+  tc('onboarding: setupDone not a bool', 'DENY', { doc: true, method: 'update', before: {}, data: { setupDone: 'yes' } }),
+  // Sample data: kept apart, created and deleted only
+  tc('sample decision (a week ago)', 'ALLOW', { coll: 'sampleDecisions', data: { ...sampleDecision } }),
+  tc('sample decision, confirmed purchase', 'ALLOW', { coll: 'sampleDecisions', data: { ...sampleDecision, decision: 'continued', confirmed: true, revisitAfter: undefined } }),
+  tc('sample decision without the sample flag', 'DENY', { coll: 'sampleDecisions', data: { ...sampleDecision, sample: false } }),
+  tc('sample decision in the future', 'DENY', { coll: 'sampleDecisions', data: { ...sampleDecision, createdAt: at(2 * H) } }),
+  tc('sample decision more than 400 days old', 'DENY', { coll: 'sampleDecisions', data: { ...sampleDecision, createdAt: at(-401 * 24 * H) } }),
+  tc('sample decision with an extra field', 'DENY', { coll: 'sampleDecisions', data: { ...sampleDecision, impulseScore: 80 } }),
+  tc('sample decision: confirmed on a wait', 'DENY', { coll: 'sampleDecisions', data: { ...sampleDecision, confirmed: true } }),
+  tc('sample decision can’t be updated', 'DENY', { coll: 'sampleDecisions', method: 'update', before: sampleDecision, data: { ...sampleDecision, amount: 1 } }),
+  tc('sample decision: another user', 'DENY', { uid: 'u2', coll: 'sampleDecisions', data: sampleDecision }),
+  tc('sample decision: owner deletes', 'ALLOW', { coll: 'sampleDecisions', method: 'delete', before: sampleDecision }),
+  tc('sample goal', 'ALLOW', { coll: 'sampleGoals', data: { goalName: 'Lisbon trip', goalType: 'trip', goalTarget: 3000, goalCurrent: 1350, createdAt: NOW, updatedAt: NOW } }),
+  tc('sample goal without timestamps', 'DENY', { coll: 'sampleGoals', data: { goalName: 'Lisbon trip', goalType: 'trip', goalTarget: 3000, goalCurrent: 1350 } }),
+  tc('sample settings', 'ALLOW', { coll: 'sampleSettings', docId: 'main', data: { rules: [{ id: 'sample-night', type: 'night_pause', enabled: true, seconds: 30, startHour: 23, endHour: 4 }], monthlySavings: 600, createdAt: NOW } }),
+  tc('sample settings: another doc id', 'DENY', { coll: 'sampleSettings', docId: 'other', data: { rules: [], monthlySavings: 600, createdAt: NOW } }),
+  tc('sample settings: a bad rule', 'DENY', { coll: 'sampleSettings', docId: 'main', data: { rules: [{ id: 'x', type: 'block_checkout', enabled: true, seconds: 30 }], monthlySavings: 600, createdAt: NOW } }),
 ];
 
 const res = await fetch(`https://firebaserules.googleapis.com/v1/projects/${PROJECT}:test`, {

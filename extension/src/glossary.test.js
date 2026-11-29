@@ -29,8 +29,10 @@ describe('the glossary is used everywhere', () => {
     const overlay = readFileSync(new URL('extension/overlay/Overlay.jsx', ROOT), 'utf8');
     assert.match(overlay, />\s*Wait 24 hours\s*</);
     assert.match(overlay, /\n\s*Buy anyway\n/);
-    const dashboard = readFileSync(new URL('src/components/Dashboard.jsx', ROOT), 'utf8');
-    for (const word of ["label: 'Waiting'", "label: 'Went ahead'", "label: 'Bought'", "label: 'Changed your mind'", 'Money held back']) assert.ok(dashboard.includes(word), word);
+    const statuses = readFileSync(new URL('src/lib/format.js', ROOT), 'utf8');
+    for (const word of ["label: 'Waiting'", "label: 'Went ahead'", "label: 'Bought'", "label: 'Changed your mind'"]) assert.ok(statuses.includes(word), word);
+    const home = readFileSync(new URL('src/pages/Home.jsx', ROOT), 'utf8');
+    for (const word of ['label="Money held back"', 'label="Changed your mind"']) assert.ok(home.includes(word), word);
     const popup = readFileSync(new URL('extension/popup/Popup.jsx', ROOT), 'utf8');
     assert.match(popup, /label="Money held back"/);
     const toast = readFileSync(new URL('extension/src/toast.js', ROOT), 'utf8');

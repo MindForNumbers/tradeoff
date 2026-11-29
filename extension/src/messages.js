@@ -135,6 +135,16 @@ export const SIGN_IN_ORIGIN = `https://${import.meta.env.VITE_FIREBASE_PROJECT_I
 export const SIGN_IN_PATH = '/extension-sign-in.html';
 export const SIGN_IN_URL = `${SIGN_IN_ORIGIN}${SIGN_IN_PATH}`;
 
+/*
+ * The dashboard asks "is TradeOff installed and signed in?" (tradeoff:ping, no fields), from the
+ * hosted dashboard or the dev server (both in externally_connectable). The answer is only
+ * { installed: true, version, signedIn }.
+ */
+export const MSG_PING = 'tradeoff:ping';
+export const DASHBOARD_ORIGINS = [...new Set([SIGN_IN_ORIGIN, 'http://localhost:5173', new URL(DASHBOARD_URL).origin])];
+/** The welcome page the extension opens once, right after it's installed. */
+export const WELCOME_URL = new URL('welcome', DASHBOARD_URL.endsWith('/') ? DASHBOARD_URL : `${DASHBOARD_URL}/`).href;
+
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const isText = (v, max) => typeof v === 'string' && v.length <= max;
 const isNumber = (v, min, max) => typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max;
