@@ -284,8 +284,9 @@ enum AgentEngine {
 
 // MARK: - Guided generation (Apple's structured output, in place of the web's JSON schemas)
 
+/// nonisolated: Foundation Models builds it from generated content on its own thread.
 @Generable
-struct ComposeReply {
+nonisolated struct ComposeReply {
     @Guide(description: "The numbers of the facts that answer the question.")
     var factIds: [Int]
     @Guide(description: "1 or 2 short sentences of advice or encouragement. No numbers, amounts or store names.")
@@ -293,7 +294,7 @@ struct ComposeReply {
 }
 
 @Generable
-struct AgentStep {
+nonisolated struct AgentStep {
     @Guide(description: "tool to call a tool, answer to answer", .anyOf(["tool", "answer"]))
     var kind: String
     @Guide(description: "The tool to call, or none when answering", .anyOf(AgentTools.names + ["none"]))

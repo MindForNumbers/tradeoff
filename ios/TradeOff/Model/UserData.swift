@@ -40,7 +40,7 @@ final class UserData {
         let db = Firestore.firestore()
         let user = db.collection("users").document(uid)
 
-        listeners.append(user.addSnapshotListener { [weak self] snap, error in
+        listeners.append(user.addSnapshotListener { @Sendable [weak self] snap, error in
             let message = error.map(Self.friendly)
             let data = snap?.data() ?? [:]
             let monthly = Self.positiveNumber(data["monthlySavings"])
@@ -61,7 +61,7 @@ final class UserData {
             }
         })
 
-        listeners.append(user.collection("goals").order(by: "createdAt", descending: true).addSnapshotListener { [weak self] snap, error in
+        listeners.append(user.collection("goals").order(by: "createdAt", descending: true).addSnapshotListener { @Sendable [weak self] snap, error in
             let message = error.map(Self.friendly)
             let goals = snap?.documents.map(Self.goal(from:)) ?? []
             Task { @MainActor in
@@ -72,7 +72,7 @@ final class UserData {
             }
         })
 
-        listeners.append(user.collection("intercepts").order(by: "createdAt", descending: true).limit(to: Self.historyLimit).addSnapshotListener { [weak self] snap, error in
+        listeners.append(user.collection("intercepts").order(by: "createdAt", descending: true).limit(to: Self.historyLimit).addSnapshotListener { @Sendable [weak self] snap, error in
             let message = error.map(Self.friendly)
             let decisions = snap?.documents.map(Self.decision(from:)) ?? []
             Task { @MainActor in
@@ -107,7 +107,7 @@ final class UserData {
         Firestore.firestore().collection("users").document(uid).setData(
             ["theme": theme.rawValue, "updatedAt": FieldValue.serverTimestamp()],
             merge: true
-        ) { error in
+        ) { @Sendable error in
             #if DEBUG
             if let error { print("[TradeOff] saving the theme failed:", error) }
             #endif
@@ -137,40 +137,19 @@ final class UserData {
         if let revisit = record.revisitAfter(now: now) { data["revisitAfter"] = Timestamp(date: revisit) }
         let ref = Firestore.firestore().collection("users").document(uid).collection("intercepts").document()
         for attempt in 1...2 {
-            switch await Self.write(ref, data, timeout: 15) {
-            case .none:
-                return .queued
-            case .some(nil):
-                return .saved
-            case .some(let error?):
+            switch await Self.settle({ ref.setData($0, completion: $1) }, data) {
+            case .saved: return .saved
+            case .queued: return .queued
+            case .signedOut: return .signedOut
+            case .failed(let message):
                 #if DEBUG
-                print("[TradeOff] saving the decision failed (attempt \(attempt)):", error)
+                print("[TradeOff] saving the decision failed (attempt \(attempt)):", message)
                 #endif
-                if attempt == 2 { return .failed(Self.friendly(error)) }
+                if attempt == 2 { return .failed(message) }
                 try? await Task.sleep(for: .seconds(1))
             }
         }
         return .failed("Couldn’t save the decision.")
-    }
-
-    /// setData with a time limit: nil if Firestore hasn't answered in time (the write stays
-    /// queued), else the error or nil. Firestore calls back on the main queue.
-    private static func write(_ ref: DocumentReference, _ data: [String: Any], timeout: TimeInterval) async -> Error?? {
-        await withCheckedContinuation { (continuation: CheckedContinuation<Error??, Never>) in
-            var finished = false
-            ref.setData(data) { error in
-                MainActor.assumeIsolated {
-                    guard !finished else { return }
-                    finished = true
-                    continuation.resume(returning: .some(error))
-                }
-            }
-            DispatchQueue.main.asyncAfter(deadline: .now() + timeout) {
-                guard !finished else { return }
-                finished = true
-                continuation.resume(returning: .none)
-            }
-        }
     }
 
     // MARK: - Confirming a purchase ("I bought it" / "I didn't buy it")
@@ -225,22 +204,13 @@ final class UserData {
         }
     }
 
-    /// A write with a 15 s limit: saved, queued (no answer yet, Firestore keeps it) or failed.
-    private static func settle(_ write: ([String: Any], @escaping ((any Error)?) -> Void) -> Void, _ data: [String: Any]) async -> WriteOutcome {
+    /// A write with a 15 s limit: saved, queued (no answer yet: Firestore keeps the write and sends
+    /// it when back online) or failed. Safe whichever thread Firestore calls back on.
+    private static func settle(_ write: ([String: Any], @escaping @Sendable ((any Error)?) -> Void) -> Void, _ data: [String: Any]) async -> WriteOutcome {
         await withCheckedContinuation { (continuation: CheckedContinuation<WriteOutcome, Never>) in
-            var finished = false
-            write(data) { error in
-                MainActor.assumeIsolated {
-                    guard !finished else { return }
-                    finished = true
-                    continuation.resume(returning: error.map { .failed(friendly($0)) } ?? .saved)
-                }
-            }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 15) {
-                guard !finished else { return }
-                finished = true
-                continuation.resume(returning: .queued)
-            }
+            let once = ResumeOnce(continuation)
+            write(data) { @Sendable error in once.resume(error.map { .failed(friendly($0)) } ?? .saved) }
+            DispatchQueue.global().asyncAfter(deadline: .now() + 15) { once.resume(.queued) }
         }
     }
 
@@ -333,5 +303,22 @@ final class UserData {
         case .unavailable: return "You’re offline. Your data will appear when you reconnect."
         default: return "Couldn’t load your data. Try again in a moment."
         }
+    }
+}
+
+/// Resumes a continuation once, from any thread (a write's answer or its time limit, whichever
+/// comes first).
+nonisolated final class ResumeOnce<T: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<T, Never>?
+
+    init(_ continuation: CheckedContinuation<T, Never>) { self.continuation = continuation }
+
+    func resume(_ value: T) {
+        lock.lock()
+        let c = continuation
+        continuation = nil
+        lock.unlock()
+        c?.resume(returning: value)
     }
 }

@@ -72,7 +72,7 @@ final class ShareViewController: UIViewController {
                 typealias Open = @convention(c) (AnyObject, Selector, NSURL, NSDictionary, (@convention(block) (Bool) -> Void)?) -> Void
                 let open = unsafeBitCast(app.method(for: selector), to: Open.self)
                 return await withCheckedContinuation { continuation in
-                    open(app, selector, url as NSURL, NSDictionary(), { ok in continuation.resume(returning: ok) })
+                    open(app, selector, url as NSURL, NSDictionary(), { @Sendable ok in continuation.resume(returning: ok) })
                 }
             }
             responder = current.next

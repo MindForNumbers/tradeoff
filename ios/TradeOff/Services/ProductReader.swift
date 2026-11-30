@@ -5,7 +5,9 @@ import FoundationModels
 /// and price from its structured data (ProductPage), and only if that finds no price, asks
 /// Apple's on-device model (when Apple Intelligence is available) about a few short snippets.
 /// The page never goes to TradeOff's cloud or any other server.
-enum ProductReader {
+/// nonisolated + @concurrent: the fetch, the parsing and the model run off the main thread; only
+/// the result (a Sendable ProductInfo) comes back to the Check tab.
+nonisolated enum ProductReader {
     enum Failure: Error, Equatable {
         case notAWebLink
         case unreachable
@@ -15,6 +17,7 @@ enum ProductReader {
     static let maxBytes = 3_000_000
     static let onDeviceTimeout: Duration = .seconds(8)
 
+    @concurrent
     static func read(_ link: URL) async throws(Failure) -> ProductInfo? {
         guard CheckLink.productLink(link) != nil else { throw .notAWebLink }
         let html = try await fetch(link)

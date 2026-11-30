@@ -8,7 +8,7 @@ import UIKit
 /// so the app sees the same account and the same users/{uid} data.
 @Observable
 final class Session {
-    enum State: Equatable {
+    nonisolated enum State: Equatable, Sendable {
         case loading
         case signedOut
         case signedIn(uid: String, name: String?)
@@ -21,7 +21,7 @@ final class Session {
     @ObservationIgnored private var handle: AuthStateDidChangeListenerHandle?
 
     init() {
-        handle = Auth.auth().addStateDidChangeListener { [weak self] _, user in
+        handle = Auth.auth().addStateDidChangeListener { @Sendable [weak self] _, user in
             let next: State = user.map { .signedIn(uid: $0.uid, name: $0.displayName) } ?? .signedOut
             Task { @MainActor in self?.state = next }
         }

@@ -19,6 +19,8 @@ settings:
     SWIFT_VERSION: "6.0"
     SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
     SWIFT_APPROACHABLE_CONCURRENCY: "YES"
+    # Swift 6 checks concurrency completely already; stated so it stays on if the version changes.
+    SWIFT_STRICT_CONCURRENCY: complete
     ENABLE_USER_SCRIPT_SANDBOXING: "YES"
     CODE_SIGN_STYLE: Automatic
 
@@ -108,12 +110,29 @@ targets:
     dependencies:
       - target: TradeOff
 
+  # UI tests: drive the real app in the Simulator (the paste button can only be tapped this way).
+  TradeOffUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: TradeOffUITests
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.mindfornumbers.tradeoff.uitests
+        GENERATE_INFOPLIST_FILE: "YES"
+        SWIFT_DEFAULT_ACTOR_ISOLATION: nonisolated # XCTestCase is nonisolated
+        TEST_TARGET_NAME: TradeOff
+    dependencies:
+      - target: TradeOff
+
 schemes:
   TradeOff:
     build:
       targets:
         TradeOff: all
         TradeOffTests: [test]
+        TradeOffUITests: [test]
     test:
       targets:
         - TradeOffTests
+        - TradeOffUITests

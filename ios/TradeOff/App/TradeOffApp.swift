@@ -43,6 +43,7 @@ struct TradeOffApp: App {
                 }
                 if args.contains("-TradeOffActivity") { router.tab = .activity }
                 if args.contains("-TradeOffAsk") { router.tab = .ask }
+                if args.contains("-TradeOffCheck") { router.tab = .check }
             }
             #endif
             // tradeoff://check?url=… (Share to TradeOff) opens the Check tab; anything else is

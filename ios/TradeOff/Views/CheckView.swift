@@ -68,16 +68,10 @@ struct CheckView: View {
                     .autocorrectionDisabled()
                     .submitLabel(.go)
                     .focused($focus, equals: .link)
+                    .accessibilityIdentifier("check.link")
                     .onSubmit { readLink() }
                     .fieldStyle()
-                PasteButton(payloadType: String.self) { strings in
-                    guard let text = strings.first else { return }
-                    Task { @MainActor in
-                        let found = URL(string: text.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap(CheckLink.productLink) ?? CheckLink.firstLink(in: text)
-                        linkText = found?.absoluteString ?? text
-                        readLink()
-                    }
-                }
+                PasteButton(payloadType: String.self, onPaste: onPaste)
                 .labelStyle(.iconOnly)
                 .buttonBorderShape(.roundedRectangle(radius: 10))
                 .tint(Palette.accent)
@@ -116,6 +110,7 @@ struct CheckView: View {
             labeled("Item") {
                 TextField("For example, wireless earbuds", text: $item)
                     .focused($focus, equals: .item)
+                    .accessibilityIdentifier("check.item")
                     .submitLabel(.next)
                     .onSubmit { focus = .store }
                     .fieldStyle()
@@ -132,6 +127,7 @@ struct CheckView: View {
                 TextField("0.00", text: $priceText)
                     .keyboardType(.decimalPad)
                     .focused($focus, equals: .price)
+                    .accessibilityIdentifier("check.price")
                     .fieldStyle()
             }
         }
@@ -184,6 +180,15 @@ struct CheckView: View {
     }
 
     // MARK: actions
+
+    /// The paste button's action. SwiftUI calls it on whichever thread loaded the pasted text, so it
+    /// is @Sendable: it only reads the text, then hops to the main actor (PasteInput).
+    private var onPaste: @Sendable ([String]) -> Void {
+        PasteInput.handler { text in
+            linkText = text
+            readLink()
+        }
+    }
 
     private func takeIncomingLink() {
         guard let incoming = router.incomingLink else { return }

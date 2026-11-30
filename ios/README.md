@@ -89,5 +89,17 @@ The `TradeOffShare` Share Extension takes one web link, or text containing one (
 - `-TradeOffOpen tradeoff://check?url=…`: the same hand-off as Share to TradeOff.
 - `-TradeOffAutoCheck`: goes straight to the check after reading the page.
 - `-TradeOffActivity`: opens the Activity tab.
+- `-TradeOffCheck`: opens the Check tab (the UI tests use it).
 - `-TradeOffAsk "a question"`: opens Ask and asks it.
 - `-TradeOffCloudOnly`: skips the on-device model for Ask, to test the cloud route on a Mac with Apple Intelligence.
+
+## Threads and the main actor
+
+The app builds in Swift 6 with complete concurrency checking, and code defaults to the main actor. Anything the system may call on another thread must not be main-actor isolated, or Swift's runtime check stops the app (`_dispatch_assert_queue_fail`). That includes SwiftUI's async renderer resolving colors, the paste button's action, Firestore and Auth callbacks, and Foundation Models building `@Generable` values. So:
+
+- `Palette` and the `@Generable` types are `nonisolated`.
+- The paste action (`PasteInput`) and the Firebase callbacks are `@Sendable`. They hop to the main actor only to update state.
+- Firestore writes settle through `ResumeOnce`, which is safe from any thread.
+- Reading a product page runs off the main thread (`@concurrent`).
+
+`ThreadSafetyTests` call these from background threads. `TradeOffUITests` tap the real paste button and Read the page.

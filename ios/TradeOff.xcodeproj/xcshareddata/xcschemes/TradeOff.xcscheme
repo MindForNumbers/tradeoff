@@ -36,6 +36,20 @@
                ReferencedContainer = "container:TradeOff.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
+         <BuildActionEntry
+            buildForTesting = "YES"
+            buildForRunning = "NO"
+            buildForProfiling = "NO"
+            buildForArchiving = "NO"
+            buildForAnalyzing = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "2E1599F8BE6630BC0714867D"
+               BuildableName = "TradeOffUITests.xctest"
+               BlueprintName = "TradeOffUITests"
+               ReferencedContainer = "container:TradeOff.xcodeproj">
+            </BuildableReference>
+         </BuildActionEntry>
       </BuildActionEntries>
    </BuildAction>
    <TestAction
@@ -62,6 +76,17 @@
                BlueprintIdentifier = "8A7BC411E2EB9381C83CA8F0"
                BuildableName = "TradeOffTests.xctest"
                BlueprintName = "TradeOffTests"
+               ReferencedContainer = "container:TradeOff.xcodeproj">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "2E1599F8BE6630BC0714867D"
+               BuildableName = "TradeOffUITests.xctest"
+               BlueprintName = "TradeOffUITests"
                ReferencedContainer = "container:TradeOff.xcodeproj">
             </BuildableReference>
          </TestableReference>

@@ -19,7 +19,11 @@ nonisolated enum ThemePreference: String, CaseIterable, Identifiable, Sendable {
 /// TradeOff's design tokens, the same values as the web app (src/theme.css): dark is zinc-950
 /// with emerald accents; light is a soft off-white page with white cards and darker greens, so
 /// text keeps WCAG AA contrast.
-enum Palette {
+///
+/// nonisolated: SwiftUI resolves these colors on its async render thread
+/// (com.apple.SwiftUI.AsyncRenderer), for example while a ProgressView animates. A trait provider
+/// isolated to the main actor traps there (_dispatch_assert_queue_fail), so nothing here may be.
+nonisolated enum Palette {
     static let page = dynamic(light: 0xF5F6F3, dark: 0x09090B)
     static let card = dynamic(light: 0xFFFFFF, dark: 0x141417)
     static let inset = dynamic(light: 0xF1F2EF, dark: 0x0E0E11)
@@ -54,9 +58,18 @@ enum Palette {
     static let indigoSoft = dynamic(light: 0x4F46E5, lightAlpha: 0.12, dark: 0x6366F1, darkAlpha: 0.15)
 
     private static func dynamic(light: UInt32, lightAlpha: Double = 1, dark: UInt32, darkAlpha: Double = 1) -> Color {
-        Color(uiColor: UIColor { traits in
-            traits.userInterfaceStyle == .dark ? uiColor(dark, darkAlpha) : uiColor(light, lightAlpha)
+        let lightColor = uiColor(light, lightAlpha)
+        let darkColor = uiColor(dark, darkAlpha)
+        // @Sendable: called by UIKit on whichever thread is rendering.
+        return Color(uiColor: UIColor { @Sendable traits in
+            traits.userInterfaceStyle == .dark ? darkColor : lightColor
         })
+    }
+
+    /// Every token, for the test that resolves them off the main thread.
+    static var all: [Color] {
+        [page, card, inset, border, text, secondary, tertiary, accent, accentText, accentSoft, glow, barStart, barEnd, track, warn,
+         buttonFill, buttonText, danger, amberText, amberSoft, skyText, skySoft, tealText, tealSoft, indigoText, indigoSoft]
     }
 
     private static func uiColor(_ hex: UInt32, _ alpha: Double) -> UIColor {
