@@ -34,7 +34,7 @@ import { DEFAULT_MONTHLY_SAVINGS, sanitizeText } from '../../src/lib/opportunity
 import { computeStreak, normalizeDecision } from '../../src/lib/wrappedStats.js';
 import { parseRules } from '../../src/lib/coachRules.js';
 import { parseCheckin } from '../../src/lib/checkin.js';
-import { MSG_CHECKIN_SETTINGS, MSG_THEME_SETTINGS, THEMES, TONES } from '../src/messages.js';
+import { MSG_CHECKIN_SETTINGS, MSG_DECISION_SETTLED, MSG_THEME_SETTINGS, THEMES, TONES } from '../src/messages.js';
 import { pickDecisionToConfirm } from '../src/confirmations.js';
 import { followQueuedWrite, reportLostDecision, writeErrorCode } from './decisionLog.js';
 import { writeWithOneRetry } from './retry.js';
@@ -389,7 +389,10 @@ export async function recordDecision(record) {
     // Still queued in this document: it's sent when Firestore answers, and lost if this document
     // closes first. How it ends is logged (saved late, or lost).
     console.warn(`${LOG} decision queued (${data.decision}): Firestore hasn't answered yet; it will be sent when back online.`, { id: ref.id });
-    followQueuedWrite(result.pending, { id: ref.id, decision: data.decision });
+    // The background shows how it ended (store-page toast, popup): tradeoff:decision-settled.
+    followQueuedWrite(result.pending, { id: ref.id, decision: data.decision }).then(({ saved, code }) =>
+      chrome.runtime.sendMessage({ type: MSG_DECISION_SETTLED, id: ref.id, saved, code }).catch(() => {})
+    );
     return { saved: false, reason: 'queued', id: ref.id };
   }
   const code = writeErrorCode(result.error);

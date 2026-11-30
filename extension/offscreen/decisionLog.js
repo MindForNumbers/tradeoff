@@ -32,17 +32,18 @@ export function writeErrorCode(error) {
 
 /**
  * A decision write that hadn't answered within the timeout (still queued in this document): logs
- * how it ended. Resolves to 'saved' or 'lost'; never rejects.
+ * how it ended. Resolves to { saved: true } or { saved: false, code }; never rejects.
  */
 export function followQueuedWrite(pending, { id, decision }, { info = console.info, warn = console.warn } = {}) {
   return Promise.resolve(pending).then(
     () => {
       info(`${LOG} decision saved late (${decision}): Firestore answered after the timeout`, { id });
-      return 'saved';
+      return { saved: true, code: null };
     },
     (error) => {
-      reportLostDecision('Firestore', `refused after it was queued (${writeErrorCode(error)})`, { log: warn, detail: { id } });
-      return 'lost';
+      const code = writeErrorCode(error);
+      reportLostDecision('Firestore', `refused after it was queued (${code})`, { log: warn, detail: { id } });
+      return { saved: false, code };
     }
   );
 }

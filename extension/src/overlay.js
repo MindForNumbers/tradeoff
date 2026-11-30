@@ -54,7 +54,7 @@ function frameDisplayed(frame) {
  * open({ ..., onShown }) calls onShown() once, when the overlay page has loaded (its "ready"
  * message, from our own frame and origin) and the frame is still in the page and visible.
  * That, not open() returning true, is when the overlay counts as shown.
- * onDecision(decision, { goalName }) is called with 'save' or 'buy' after verifying the
+ * onDecision(decision, { goalName, sent }) is called with 'save' or 'buy' after verifying the
  * sender. goalName (save only, may be null) is for the page's "Held back $X for …" toast.
  * onFailed() is called if the overlay never loads; the frame is already gone by then.
  * open() returns false (and shows nothing) if any TradeOff overlay is already on the page.
@@ -81,7 +81,8 @@ export function createOverlay({ onDecision, onFailed }) {
       shownCallback = null;
       if (onShown && frameDisplayed(frame)) onShown();
     } else if (data.type === MSG_DECISION && DECISIONS.includes(data.decision)) {
-      onDecision(data.decision, { goalName: data.decision === 'save' ? parseToastGoalName(data.goalName) : null });
+      // sent: false when the overlay knew the user was signed out, so nothing was sent to be saved.
+      onDecision(data.decision, { goalName: data.decision === 'save' ? parseToastGoalName(data.goalName) : null, sent: data.sent !== false });
     } else if (data.type === MSG_CLOSE) {
       close();
     }

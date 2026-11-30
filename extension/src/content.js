@@ -19,6 +19,8 @@ import {
 } from './detect.js';
 import { createGoalBar, goalBarView } from './goalBar.js';
 import {
+  MSG_CHECKOUT_SKIPPED,
+  MSG_DECISION_STATUS,
   MSG_DESCRIBE_URGENCY,
   MSG_GOAL_PREVIEW,
   MSG_ORDER_CONFIRMED,
@@ -35,7 +37,6 @@ import { confirmationPageKey, rememberedPages, shouldReportConfirmation } from '
 import { readConfirmationTotal } from './orderPage.js';
 import { startContentTheme } from './contentTheme.js';
 import { createOverlay } from './overlay.js';
-import { parsePrice } from './price.js';
 import {
   buyControlFromEvent,
   cardBuyFromEvent,
@@ -58,7 +59,9 @@ import {
 } from './shopifyCheckout.js';
 import { UPDATED_NOTICE, createStaleGate, guard, isContextInvalidated } from './stale.js';
 import { BUILT_IN_HOSTS, findStore } from './stores.js';
-import { hideSavedToast, showNotice, showSavedToast } from './toast.js';
+import { hideSavedToast, showNotice, showStatusToast } from './toast.js';
+import { KIND_LABEL, SKIP_REASONS, parseEntry, statusText } from './decisionOutcome.js';
+import { formatPrice, parsePrice } from './price.js';
 import { findUrgency } from './urgency.js';
 import { createUrgencyPill } from './urgencyPill.js';
 
@@ -524,19 +527,66 @@ function start() {
   const nanoTotals = createNanoTotals(() => active() && realStore());
   watchers.push(() => shopifyCart.stop());
 
+  /*
+   * What the toast says about the last decision on this page: "Saving…" at once, then the
+   * background's answer (decisionOutcome.js): "Saved ✓" once Firestore confirms the write, or
+   * "Not saved: <reason>". The title stays the one shown at the choice.
+   */
+  let decisionToast = null; // { title, extra, timer } while waiting for this page's status
+  const NO_ANSWER_MS = 40_000;
+
+  function showDecisionStatus(entry) {
+    const fresh = decisionToast;
+    clearTimeout(fresh?.timer);
+    decisionToast = null;
+    const title = fresh?.title ?? `Your choice: ${KIND_LABEL[entry.kind] ?? 'Decision'}`;
+    const saved = entry.status === 'saved';
+    const sub = saved && fresh?.extra ? `${statusText(entry)} · ${fresh.extra}` : statusText(entry);
+    showStatusToast({ title, sub, state: saved ? 'ok' : entry.status === 'pending' ? 'pending' : 'bad' });
+    // Still queued in Firestore: its final status follows (tradeoff:decision-settled), same title.
+    if (entry.status === 'pending') decisionToast = { title, extra: fresh?.extra ?? null, timer: null };
+    logInfo(`${LOG} decision status: ${entry.status}${entry.reason ? ` (${entry.reason})` : ''}`);
+  }
+
+  function showDecisionPending({ title, extra = null, sent }) {
+    clearTimeout(decisionToast?.timer);
+    decisionToast = null;
+    if (!sent) {
+      showStatusToast({ title, sub: 'Not saved: signed out', state: 'bad' });
+      return;
+    }
+    const timer = setTimeout(
+      safe(() => {
+        if (decisionToast?.timer === timer) showDecisionStatus({ at: Date.now(), kind: 'unknown', status: 'not-saved', reason: 'no-answer' });
+      }),
+      NO_ANSWER_MS
+    );
+    decisionToast = { title, extra, timer };
+    showStatusToast({ title, sub: extra ? `Saving your choice… · ${extra}` : 'Saving your choice…', state: 'pending' });
+  }
+
+  /** "TradeOff skipped this checkout: <reason>", and a line in the popup's log. */
+  function reportSkipped(reason) {
+    if (!Object.hasOwn(SKIP_REASONS, reason)) return;
+    console.info(`${LOG} checkout skipped: ${reason}`);
+    if (!decisionToast) showStatusToast({ title: 'TradeOff skipped this checkout', sub: SKIP_REASONS[reason], state: 'bad', showMs: 5000 });
+    if (reason !== 'extension-updated') send({ type: MSG_CHECKOUT_SKIPPED, reason });
+  }
+
   const overlay = createOverlay({
-    onDecision: safe((choice, { goalName }) => {
+    onDecision: safe((choice, { goalName, sent }) => {
       decision = choice;
       decisionTotal = total;
       logInfo(`${LOG} decision`, { decision: choice, total, store: store?.name });
       overlay.close();
+      const heldBack = goalName ? `Held back ${formatPrice(total)} for ${goalName}` : `Held back ${formatPrice(total)}`;
       // "Wait 24 hours": the order stays unplaced (place-order reopens the overlay).
       if (choice === 'save') {
         sendSignal({ signal: 'saved' }); // coming back within 24 hours raises the next score
         if (onPaymentPage()) {
           // Last chance on the checkout page: leave the checkout by going back to the cart.
           // Nothing in the checkout form is touched; this is an ordinary navigation.
-          showSavedToast({ total, goalName, sub: 'Taking you back to your cart…' });
+          showDecisionPending({ title: heldBack, extra: 'Taking you back to your cart…', sent });
           const cartUrl = new URL('/cart', location.origin).href;
           setTimeout(
             safe(() => {
@@ -545,10 +595,12 @@ function start() {
             BACK_TO_CART_DELAY_MS
           );
         } else {
-          showSavedToast({ total, goalName });
+          showDecisionPending({ title: heldBack, extra: 'Come back in 24 hours if you still want it.', sent });
         }
+      } else {
+        // "Buy anyway" closes the overlay; the toast shows whether the choice was saved.
+        showDecisionPending({ title: 'Buy anyway', sent });
       }
-      // "Buy anyway" just closes the overlay.
     }),
     onFailed() {
       overlayBroken = true;
@@ -700,7 +752,10 @@ function start() {
       stopAll(); // a newer copy of the script runs this page
       return;
     }
-    if (!active() || (pageType !== 'checkout' && !store.interceptAnywhere)) return;
+    if (!active() || (pageType !== 'checkout' && !store.interceptAnywhere)) {
+      if (store && pageType === 'checkout') reportSkipped(paused ? 'paused' : overlayBroken ? 'overlay-failed' : 'extension-updated');
+      return;
+    }
     const onControl = amountOnControl(control);
     // Read now: it may have changed. With the button's amount, the items still come from the
     // cart (Shopify's /cart.js), so the decision doesn't say just "A purchase".
@@ -710,6 +765,7 @@ function start() {
     if (!result.total) {
       logDetectionFailed(result, `place order (${how})`);
       nanoTotals.maybeRun(); // maybe ready next time
+      reportSkipped('no-total');
       return;
     }
     if (decision === 'buy' && result.total === decisionTotal) return; // after "Buy anyway", let it through
@@ -729,7 +785,10 @@ function start() {
       }
       console.warn(`${LOG} couldn't open the overlay; checkout continues`, err);
     }
-    if (!opened) return;
+    if (!opened) {
+      if (!stale) reportSkipped('overlay-busy');
+      return;
+    }
     block(event);
     logInfo(`${LOG} place order (${how}) intercepted`, { total: result.total, store: store.name, source: result.source });
   }
@@ -797,7 +856,13 @@ function start() {
 
   // The user turned TradeOff off on this site in the popup: stop now, not at the next reload.
   const onExtensionMessage = (message, sender) => {
-    if (sender?.id !== chrome.runtime.id || message?.type !== MSG_SITE_DISABLED) return;
+    if (sender?.id !== chrome.runtime.id) return;
+    if (message?.type === MSG_DECISION_STATUS) {
+      const entry = parseEntry(message.entry);
+      if (entry && !stale && ownsPage()) safe(showDecisionStatus)(entry);
+      return;
+    }
+    if (message?.type !== MSG_SITE_DISABLED) return;
     console.info(`${LOG} turned off on ${location.host}`);
     try {
       overlay.close();
@@ -1419,8 +1484,21 @@ function start() {
     }
   });
 
+  // A decision made just before this page loaded (Buy anyway, then Place order): its status
+  // couldn't reach the page that was navigating away, so it's shown here.
+  function askMissedStatus() {
+    if (!resolveStore(new URL(location.href))) return;
+    send({ type: MSG_DECISION_STATUS }).then(
+      safe((reply) => {
+        const entries = Array.isArray(reply?.result?.entries) ? reply.result.entries.map(parseEntry).filter(Boolean) : [];
+        if (entries.length && !decisionToast) showDecisionStatus(entries[0]);
+      })
+    );
+  }
+
   readPaused().then(
     safe((value) => {
+      askMissedStatus();
       paused = value;
       if (paused) console.info(`${LOG} paused on ${location.host} (turn it back on in the TradeOff toolbar popup)`);
       onRoute();

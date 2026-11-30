@@ -32,7 +32,7 @@ describe('a write that timed out is followed to the end', () => {
     const info = [];
     const ended = followQueuedWrite(result.pending, { id: 'doc1', decision: 'saved' }, { info: (...a) => info.push(a), warn: () => assert.fail('not lost') });
     finish();
-    assert.equal(await ended, 'saved');
+    assert.deepEqual(await ended, { saved: true, code: null });
     assert.match(info[0][0], /decision saved late \(saved\)/);
     assert.deepEqual(info[0][1], { id: 'doc1' });
   });
@@ -43,7 +43,7 @@ describe('a write that timed out is followed to the end', () => {
     const warned = [];
     const ended = followQueuedWrite(result.pending, { id: 'doc2', decision: 'continued' }, { info: () => {}, warn: (...a) => warned.push(a) });
     refuse(firestoreError('permission-denied'));
-    assert.equal(await ended, 'lost');
+    assert.deepEqual(await ended, { saved: false, code: 'permission-denied' });
     assert.equal(warned[0][0], '[TradeOff engine] decision lost (Firestore): refused after it was queued (permission-denied)');
     assert.doesNotMatch(JSON.stringify(warned), /S3CRET/);
   });

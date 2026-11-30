@@ -1,3 +1,4 @@
+import { KIND_LABEL, statusText } from '../src/decisionOutcome.js';
 import { useEffect, useRef, useState } from 'react';
 import { money } from '../../src/lib/opportunityMath.js';
 import { streakCopy } from '../../src/lib/wrappedStats.js';
@@ -58,6 +59,7 @@ export default function Popup() {
               <Account popup={popup} />
               {data.engine ? <Engine engine={data.engine} online={online} /> : <NotResponding onRetry={popup.reload} compact />}
               {data.account?.signedIn && <Tone popup={popup} />}
+              <RecentDecisions decisions={data.decisions} />
               <Site popup={popup} />
               <EnabledSites popup={popup} />
             </>
@@ -75,6 +77,36 @@ export default function Popup() {
         </button>
       </div>
     </div>
+  );
+}
+
+/* ---------- the last 5 decisions (this browser session; no amounts or names) ---------- */
+
+const timeFormat = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
+
+function RecentDecisions({ decisions }) {
+  if (!decisions?.length) return null;
+  return (
+    <section aria-labelledby="popup-decisions" className={card}>
+      <h2 id="popup-decisions" className="text-sm font-medium text-white">
+        Last {decisions.length === 1 ? 'decision' : `${decisions.length} decisions`}
+      </h2>
+      <ul className="mt-2 space-y-1.5">
+        {decisions.map((d, i) => {
+          const ok = d.status === 'saved';
+          const pending = d.status === 'pending';
+          return (
+            <li key={`${d.at}-${i}`} className="flex items-baseline gap-2 text-xs">
+              <time dateTime={new Date(d.at).toISOString()} className="w-14 shrink-0 tabular-nums text-zinc-500">
+                {timeFormat.format(d.at)}
+              </time>
+              <span className="w-24 shrink-0 text-zinc-200">{KIND_LABEL[d.kind] ?? 'Decision'}</span>
+              <span className={`min-w-0 ${ok ? 'text-emerald-300' : pending ? 'text-zinc-400' : 'text-amber-200'}`}>{statusText(d)}</span>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
   );
 }
 

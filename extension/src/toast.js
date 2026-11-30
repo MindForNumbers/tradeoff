@@ -28,7 +28,8 @@ const CSS = `
     flex: none; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 999px;
     background: var(--to-accent-bg); color: var(--to-accent);
   }
-  .info .check { background: var(--to-warn-bg); color: var(--to-warn); }
+  .info .check, .bad .check { background: var(--to-warn-bg); color: var(--to-warn); }
+  .pending .check { background: var(--to-hover); color: var(--to-muted); }
   .text { min-width: 0; }
   .title { font-weight: 600; overflow-wrap: anywhere; }
   .sub { color: var(--to-muted); font-size: 12px; margin-top: 2px; }
@@ -129,4 +130,15 @@ export function showSavedToast({ total, goalName, sub = 'Come back in 24 hours i
 /** For an old content script after an extension update. Uses no chrome.* APIs. */
 export function showNotice({ title, sub, actionLabel, onAction }) {
   return showToast({ title, sub, actionLabel, onAction, icon: '↻', tone: 'info', showMs: 15_000 });
+}
+
+/**
+ * A decision's status, or a skipped checkout: "Held back $249.99 for Stocks" / "Saving…", then
+ * "Saved ✓" or "Not saved: signed out". state: 'pending' | 'ok' | 'bad'. Non-blocking: it never
+ * covers the checkout button's area for long, and a pending one stays until its status arrives.
+ */
+export function showStatusToast({ title, sub, state = 'ok', showMs }) {
+  const icon = state === 'ok' ? '✓' : state === 'pending' ? '…' : '!';
+  const tone = state === 'ok' ? 'ok' : state === 'pending' ? 'pending' : 'bad';
+  return showToast({ title, sub, icon, tone, showMs: showMs ?? (state === 'pending' ? 45_000 : 8000) });
 }

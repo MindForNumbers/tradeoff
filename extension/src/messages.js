@@ -57,6 +57,7 @@
 
 import { MAX_URGENCY_CANDIDATES, MAX_URGENCY_PHRASE, MAX_URGENCY_TEXT, URGENCY_KINDS } from '../../src/lib/urgencyReview.js';
 import { INTENTS } from '../../src/lib/wrappedStats.js';
+import { DECISION_LOG_SIZE, SKIP_REASONS, parseEntry } from './decisionOutcome.js';
 import { MAX_RULES, parseRules } from '../../src/lib/coachRules.js';
 import { parseCheckin } from '../../src/lib/checkin.js';
 import { THEMES, THEME_PARAM, THEME_STORAGE_KEY } from '../../src/lib/theme.js';
@@ -118,6 +119,13 @@ export const MSG_THEME_SETTINGS = 'tradeoff:theme-settings'; // offscreen -> bac
 // background -> offscreen: a decision the background couldn't pass on, so the offscreen console,
 // where every lost decision is logged, says why. Only the rejection's field and reason, no values.
 export const MSG_DECISION_LOST = 'tradeoff:decision-lost';
+// background -> content script: what became of a decision made in this tab ({ entry }); and
+// content script -> background (no fields): any status this tab missed while it was navigating.
+export const MSG_DECISION_STATUS = 'tradeoff:decision-status';
+// content script -> background: a Place order click went through without the overlay ({ reason }).
+export const MSG_CHECKOUT_SKIPPED = 'tradeoff:checkout-skipped';
+// offscreen -> background: a queued decision write ended ({ id, saved, code }).
+export const MSG_DECISION_SETTLED = 'tradeoff:decision-settled';
 export const OFFSCREEN_TARGET = 'offscreen';
 export const OFFSCREEN_PATH = 'offscreen.html';
 export const OVERLAY_PATH = 'overlay.html';
@@ -523,6 +531,32 @@ export function checkBareRequest(message, type) {
   return extra.length ? fail(extra[0], 'unexpected field (this message takes none)') : pass({ type });
 }
 
+/** Validates a tradeoff:checkout-skipped message: { reason } (a SKIP_REASONS code). */
+export function checkCheckoutSkipped(message) {
+  if (!isObject(message)) return fail('message', needObject(message));
+  const extra = Object.keys(message).filter((k) => k !== 'type' && k !== 'reason');
+  return (
+    firstFailure([
+      ['reason', needOneOf(message.reason, Object.keys(SKIP_REASONS))],
+      [extra[0], extra.length ? 'unexpected field' : null],
+    ]) ?? pass({ reason: message.reason })
+  );
+}
+
+/** Validates a tradeoff:decision-settled message (offscreen -> background): { id, saved, code }. */
+export function checkDecisionSettled(message) {
+  if (!isObject(message)) return fail('message', needObject(message));
+  const extra = Object.keys(message).filter((k) => !['type', 'id', 'saved', 'code'].includes(k));
+  return (
+    firstFailure([
+      ['id', needText(message.id, 64, 1)],
+      ['saved', needBoolean(message.saved)],
+      ['code', orNull(needText(message.code, 80), message.code)],
+      [extra[0], extra.length ? 'unexpected field' : null],
+    ]) ?? pass({ id: message.id, saved: message.saved, code: message.code })
+  );
+}
+
 /** Validates a tradeoff:decision-lost note (background -> offscreen): { type, reason }. */
 export function checkDecisionLost(message) {
   if (!isObject(message)) return fail('message', needObject(message));
@@ -634,9 +668,14 @@ export function parseStatus(reply) {
     sites.push({ host: s.host, paused: s.paused });
   }
   const cleanSite = Object.fromEntries([['host', site.host], ['origin', site.origin], ...flags.map((f) => [f, site[f]])]);
-  if (reply.engine === null && reply.account === null) return { site: cleanSite, sites, engine: null, account: null };
+  // The "Last 5 decisions" log (decisionOutcome.js): times, choices and outcomes only.
+  const rawDecisions = reply.decisions ?? [];
+  if (!Array.isArray(rawDecisions) || rawDecisions.length > DECISION_LOG_SIZE) return null;
+  const decisions = rawDecisions.map(parseEntry);
+  if (decisions.includes(null)) return null;
+  if (reply.engine === null && reply.account === null) return { site: cleanSite, sites, decisions, engine: null, account: null };
   const rest = parseEngineAccountStatus(reply);
-  return rest ? { site: cleanSite, sites, ...rest } : null;
+  return rest ? { site: cleanSite, sites, decisions, ...rest } : null;
 }
 
 /* ---------- enabled sites ---------- */

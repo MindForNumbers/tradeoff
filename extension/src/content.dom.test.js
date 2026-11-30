@@ -30,6 +30,7 @@ async function loadCheckout({ html = CHECKOUT_HTML, paused = false } = {}) {
   const window = installBrowser(html, PAGE);
   const local = paused ? { pausedSites: { 'localhost:5173': true } } : {};
   const sent = [];
+  const listeners = []; // chrome.runtime.onMessage: the background's messages to this tab
   runtime = {
     id: ID,
     getURL: (p) => `${ORIGIN}/${p}`,
@@ -37,7 +38,7 @@ async function loadCheckout({ html = CHECKOUT_HTML, paused = false } = {}) {
       sent.push(message);
       return { ok: true, result: null };
     },
-    onMessage: { addListener: () => {}, removeListener: () => {} },
+    onMessage: { addListener: (fn) => listeners.push(fn), removeListener: () => {} },
   };
   globalThis.chrome = {
     runtime,
@@ -52,7 +53,8 @@ async function loadCheckout({ html = CHECKOUT_HTML, paused = false } = {}) {
   button.addEventListener('click', () => reached.push('store handler'));
   await import(`./content.js?page=${Math.random()}`);
   await new Promise((r) => setTimeout(r, 50)); // readPaused, then the first route
-  return { window, button, reached, sent };
+  const fromBackground = (message) => listeners.forEach((fn) => fn(message, { id: ID }));
+  return { window, button, reached, sent, fromBackground };
 }
 
 const frameOf = (window) => window.document.querySelector('iframe');
@@ -132,6 +134,29 @@ describe('content.js holds the checkout click until a choice, then releases it',
     const event = press(window, button);
     assert.equal(event.defaultPrevented, true, 'held: this checkout gets its own decision');
     assert.deepEqual(reached, ['store handler'], 'only the first Place order reached the store');
+  });
+
+  it('the toast says "Saving…" at the choice, then what the background reports', async () => {
+    const { window, fromBackground } = await loadCheckout();
+    await until(() => frameOf(window), 2000, 'the overlay');
+    fromOverlay(window, { type: 'tradeoff:ready' });
+    const start = logged.length;
+    fromOverlay(window, { type: 'tradeoff:decision', decision: 'buy', sent: true });
+    assert.ok(window.document.getElementById('tradeoff-toast-host'), 'a toast at once');
+    fromBackground({ type: 'tradeoff:decision-status', entry: { at: Date.now(), kind: 'continued', status: 'not-saved', reason: 'rules' } });
+    fromBackground({ type: 'tradeoff:decision-status', entry: { at: Date.now(), kind: 'continued', status: 'weird', reason: '<b>x</b>' } }); // ignored
+    const lines = logged.slice(start).map((a) => String(a[0]));
+    assert.deepEqual(lines.filter((l) => l.includes('decision status')), ['[TradeOff] decision status: not-saved (rules)']);
+    assert.ok(window.document.getElementById('tradeoff-toast-host'), 'the toast now says why');
+  });
+
+  it('a Place order click that goes through without the overlay says so, and tells the popup', async () => {
+    const html = CHECKOUT_HTML.replace(/\$\d[\d,]*\.\d\d/g, '—');
+    const { window, button, sent } = await loadCheckout({ html });
+    await new Promise((r) => setTimeout(r, 300));
+    press(window, button);
+    assert.ok(window.document.getElementById('tradeoff-toast-host'), '"TradeOff skipped this checkout"');
+    assert.ok(sent.some((m) => m.type === 'tradeoff:checkout-skipped' && m.reason === 'no-total'));
   });
 
   it('messages from anything but our overlay frame are ignored (the page can’t release the click)', async () => {

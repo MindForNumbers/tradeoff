@@ -125,12 +125,12 @@ export default function Overlay() {
 
   function decide(choice) {
     if (choice === 'buy' && buyLocked) return; // the button says why
-    if (user.status !== 'signed-out') {
-      recordDecision({ choice, total: TOTAL, store: STORE, item: ITEM, goal, facts, engine, intent, impulse });
-    }
+    const sent = user.status !== 'signed-out';
+    if (sent) recordDecision({ choice, total: TOTAL, store: STORE, item: ITEM, goal, facts, engine, intent, impulse });
     // 'save': the content script closes the overlay and shows "Held back $X for …".
     // 'buy': it closes the overlay and lets the order through.
-    post({ type: MSG_DECISION, decision: choice, ...(choice === 'save' && facts ? { goalName: facts.goalName } : {}) });
+    // Both: its toast says "Saving…", then whether it was saved (sent: false shows "signed out").
+    post({ type: MSG_DECISION, decision: choice, sent, ...(choice === 'save' && facts ? { goalName: facts.goalName } : {}) });
   }
 
   return (

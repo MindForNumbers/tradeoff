@@ -69,6 +69,11 @@ import {
   MSG_SET_THEME,
   MSG_THEME_SETTINGS,
   MSG_DECISION_LOST,
+  MSG_DECISION_STATUS,
+  MSG_CHECKOUT_SKIPPED,
+  MSG_DECISION_SETTLED,
+  checkCheckoutSkipped,
+  checkDecisionSettled,
   THEME_STORAGE_KEY,
   checkThemeRequest,
   checkThemeSettings,
@@ -109,6 +114,16 @@ import {
   serializeError,
 } from './messages.js';
 import { siteKey } from './engineStatus.js';
+import {
+  DECISION_LOG_KEY,
+  addEntry,
+  decisionOutcome,
+  newEntryKey,
+  publicEntry,
+  settledOutcome,
+  undeliveredFor,
+  updateEntry,
+} from './decisionOutcome.js';
 import { enabledSitePageType, genericPageType, shopifyPageType } from './adapters.js';
 import { canEnableUrl, enabledOriginsFrom, isBuiltInUrl, originFromPattern, originPattern, scriptIdFor } from './sites.js';
 import { findStore, storeNameFor } from './stores.js';
@@ -750,8 +765,8 @@ async function engineAndAccount() {
 
 /** Sign-in, engine, saves and tone from the offscreen document (or the cache), plus this tab's site. */
 async function handleStatus() {
-  const [site, sites, rest] = await Promise.all([activeSite(), enabledSiteList(), engineAndAccount()]);
-  return { site, sites, ...(rest ?? { engine: null, account: null }) };
+  const [site, sites, rest, log] = await Promise.all([activeSite(), enabledSiteList(), engineAndAccount(), readDecisionLog()]);
+  return { site, sites, decisions: log.map(publicEntry), ...(rest ?? { engine: null, account: null }) };
 }
 
 // What changes the popup's account part: the cache is cleared when one of these is accepted.
@@ -771,6 +786,86 @@ async function handlePauseSite({ paused }) {
   });
   console.info(`${LOG} TradeOff ${paused ? 'paused' : 'resumed'} on ${site.host}`);
   return { ...site, paused };
+}
+
+/* ---------- what became of each decision (store-page toast, popup) ---------- */
+
+/*
+ * The last 5 decisions and skipped checkouts (decisionOutcome.js), in chrome.storage.session:
+ * this browser session only, never on disk, and no amounts or names. Each outcome is also sent
+ * to the tab it was made in, for the store-page toast; a tab that was navigating gets it from
+ * its next page (tradeoff:decision-status from the content script).
+ */
+const readDecisionLog = () => getOne('session', DECISION_LOG_KEY, []);
+const changeDecisionLog = (change) =>
+  serially(DECISION_LOG_KEY, async () => {
+    const next = change(await readDecisionLog());
+    await chrome.storage.session.set({ [DECISION_LOG_KEY]: next });
+    return next;
+  });
+
+/** Adds an entry; returns its key. */
+async function logDecisionEntry({ kind, status, reason = null, tabId = null }) {
+  const key = newEntryKey();
+  await changeDecisionLog((log) => addEntry(log, { key, at: Date.now(), kind, status, reason, tabId, id: null, delivered: false }));
+  return key;
+}
+
+/** Sends entry `key` to its tab (top frame) if it can; remembers whether it arrived. */
+async function notifyTab(key) {
+  const entry = (await readDecisionLog()).find((e) => e.key === key);
+  if (!entry || entry.tabId === null) return;
+  try {
+    await chrome.tabs.sendMessage(entry.tabId, { type: MSG_DECISION_STATUS, entry: publicEntry(entry) }, { frameId: 0 });
+    await changeDecisionLog((log) => updateEntry(log, key, { delivered: true }));
+  } catch {
+    // the tab is navigating (or closed): its next page asks for it
+  }
+}
+
+/** tradeoff:decision from the overlay: saved by the offscreen document; the outcome is shown. */
+async function handleDecision(payload, sender) {
+  const key = await logDecisionEntry({ kind: payload.decision, status: 'pending', tabId: senderTabId(sender) });
+  let reply = null;
+  let sendError = null;
+  try {
+    reply = await sendToOffscreen({ type: MSG_DECISION, payload });
+  } catch (err) {
+    sendError = err;
+    console.warn(`${LOG} ${MSG_DECISION} failed`, err);
+    decisionLost(`couldn't reach the offscreen document (${String(err?.name ?? 'Error').slice(0, 60)})`);
+  }
+  const { status, reason, id } = decisionOutcome(reply, sendError);
+  await changeDecisionLog((log) => updateEntry(log, key, { status, reason, id }));
+  await notifyTab(key);
+  if (sendError) throw sendError;
+  return reply.ok ? reply.result : Promise.reject(Object.assign(new Error(reply.error?.message ?? 'not saved'), { name: reply.error?.name ?? 'Error' }));
+}
+
+/** A decision the background rejected: shown as "Not saved: rejected by checks". */
+async function logRejectedDecision(message, sender) {
+  const kind = message?.payload?.decision === 'saved' || message?.payload?.decision === 'continued' ? message.payload.decision : 'unknown';
+  const key = await logDecisionEntry({ kind, status: 'not-saved', reason: 'checks', tabId: senderTabId(sender) });
+  await notifyTab(key);
+}
+
+/** A queued write ended (offscreen): the entry with that document id is updated and re-sent. */
+async function handleDecisionSettled({ id, saved, code }) {
+  const entry = (await readDecisionLog()).find((e) => e.id === id);
+  if (!entry) return { updated: false };
+  await changeDecisionLog((log) => updateEntry(log, entry.key, { ...settledOutcome({ saved, code }), delivered: false }));
+  await notifyTab(entry.key);
+  return { updated: true };
+}
+
+/** This tab's outcomes it missed while navigating (marked as delivered now). */
+async function handleDecisionStatusRequest(tabId) {
+  const missed = undeliveredFor(await readDecisionLog(), tabId);
+  if (missed.length) {
+    const keys = new Set(missed.map((e) => e.key));
+    await changeDecisionLog((log) => log.map((e) => (keys.has(e.key) ? { ...e, delivered: true, repeated: true } : e)));
+  }
+  return { entries: missed.map(publicEntry) };
 }
 
 /* ---------- routing ---------- */
@@ -859,8 +954,26 @@ const ROUTES = {
       : wrongSender('the popup', sender),
   [MSG_DECISION]: (message, sender) =>
     fromOverlay(sender)
-      ? orReject(checkDecisionRecord(message.payload), (payload) => onSite({ forward: { type: MSG_DECISION, payload } }))
+      ? orReject(checkDecisionRecord(message.payload), (payload) => onSite({ handle: () => handleDecision(payload, sender) }))
       : wrongSender('the overlay', sender),
+  // A Place order click went through without the overlay: logged for the popup.
+  [MSG_CHECKOUT_SKIPPED]: (message, sender) =>
+    fromContentScript(sender)
+      ? orReject(checkCheckoutSkipped(message), ({ reason }) =>
+          onSite({ handle: () => logDecisionEntry({ kind: 'skipped', status: 'skipped', reason, tabId: senderTabId(sender) }).then(() => ({ logged: true })) })
+        )
+      : wrongSender('a content script', sender),
+  // A new page in a tab asks for the decision status it missed while the tab was navigating.
+  [MSG_DECISION_STATUS]: (message, sender) => {
+    if (!fromContentScript(sender)) return wrongSender('a content script', sender);
+    const tabId = senderTabId(sender);
+    if (tabId === null) return { reject: { field: 'sender.tab', reason: 'no tab id' } };
+    return orReject(checkBareRequest(message, MSG_DECISION_STATUS), () => onSite({ handle: () => handleDecisionStatusRequest(tabId) }));
+  },
+  [MSG_DECISION_SETTLED]: (message, sender) =>
+    fromOffscreen(sender)
+      ? orReject(checkDecisionSettled(message), (settled) => ({ handle: () => handleDecisionSettled(settled) }))
+      : wrongSender('the offscreen document', sender),
   [MSG_ORDER_CONFIRMED]: (message, sender) => {
     if (!fromContentScript(sender)) return wrongSender('a content script', sender);
     const store = confirmationStore(sender);
@@ -957,7 +1070,6 @@ function reply(sendResponse, work, type) {
     .then(sendResponse)
     .catch((err) => {
       console.warn(`${LOG} ${type} failed`, err);
-      if (type === MSG_DECISION) decisionLost(`couldn't reach the offscreen document (${String(err?.name ?? 'Error').slice(0, 60)})`);
       sendResponse({ ok: false, error: serializeError(err, 'OffscreenUnavailable') });
     });
   return true; // reply asynchronously
@@ -992,7 +1104,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (action.reject) {
     const { field, reason } = action.reject;
     console.warn(`${LOG} rejected ${message.type} (${field}: ${reason})`);
-    if (message.type === MSG_DECISION) decisionLost(`rejected by the background (${field}: ${reason})`);
+    if (message.type === MSG_DECISION) {
+      decisionLost(`rejected by the background (${field}: ${reason})`);
+      logRejectedDecision(message, sender).catch(() => {});
+    }
     sendResponse({ ok: false, error: { name: 'InvalidMessage', message: `Rejected ${message.type} (${field}: ${reason})` } });
     return false;
   }
@@ -1004,7 +1119,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       : sendToOffscreen(action.forward);
   const work = action.site
     ? checkSite(sender, message.type).then((rejection) => {
-        if (rejection && message.type === MSG_DECISION) decisionLost(`rejected by the background (${rejection.error.message})`);
+        if (rejection && message.type === MSG_DECISION) {
+          decisionLost(`rejected by the background (${rejection.error.message})`);
+          logRejectedDecision(message, sender).catch(() => {});
+        }
         return rejection ?? run();
       })
     : run();

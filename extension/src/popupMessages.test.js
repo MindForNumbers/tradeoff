@@ -36,7 +36,7 @@ describe('tradeoff:status request', () => {
 describe('parseStatus', () => {
   it('accepts a signed-in status and drops unknown fields', () => {
     const reply = { site: { ...site, extra: 1 }, sites, engine: { ...engine, raw: 'x' }, account: { ...signedIn, uid: 'secret' } };
-    assert.deepEqual(parseStatus(reply), { site, sites, engine, account: signedIn });
+    assert.deepEqual(parseStatus(reply), { site, sites, decisions: [], engine, account: signedIn });
   });
 
   it('accepts signed out, missing saves, the default tone and pages that are not sites', () => {
@@ -50,7 +50,27 @@ describe('parseStatus', () => {
   });
 
   it('accepts the background-only reply when the offscreen document did not answer', () => {
-    assert.deepEqual(parseStatus({ site, sites, engine: null, account: null }), { site, sites, engine: null, account: null });
+    assert.deepEqual(parseStatus({ site, sites, engine: null, account: null }), { site, sites, decisions: [], engine: null, account: null });
+  });
+
+  it('"Last 5 decisions": times, choices and outcomes only; anything else rejects the reply', () => {
+    const decisions = [
+      { at: 1_800_000_000_000, kind: 'continued', status: 'not-saved', reason: 'rules' },
+      { at: 1_799_999_000_000, kind: 'saved', status: 'saved', reason: null },
+      { at: 1_799_998_000_000, kind: 'skipped', status: 'skipped', reason: 'no-total' },
+    ];
+    assert.deepEqual(parseStatus({ site, sites, decisions, engine, account: signedIn }).decisions, decisions);
+    const withExtras = decisions.map((d) => ({ ...d, amount: 249.99, itemName: 'Earbuds' }));
+    assert.doesNotMatch(JSON.stringify(parseStatus({ site, sites, decisions: withExtras, engine, account: signedIn }).decisions), /249|Earbuds/);
+    for (const bad of [
+      [{ ...decisions[0], reason: 'because' }],
+      [{ ...decisions[0], kind: 'bought' }],
+      [{ ...decisions[0], at: 'today' }],
+      Array(6).fill(decisions[1]),
+      'none',
+    ]) {
+      assert.equal(parseStatus({ site, sites, decisions: bad, engine, account: signedIn }), null, JSON.stringify(bad));
+    }
   });
 
   it('rejects bad shapes and values', () => {

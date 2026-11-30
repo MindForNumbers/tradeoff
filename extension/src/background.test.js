@@ -55,6 +55,7 @@ before(async () => {
           if (message.type === 'tradeoff:engine-status' || !signedIn) return { ok: true, result: { engine, account: { signedIn, defaultTone: 'direct' } } };
           return { ok: true, result: { engine, account: { signedIn: true, displayName: 'Ana', goalsCount: 2, defaultTone: 'direct', tone: 'gentle', streak: null, saves: { today: { count: 1, amount: 10 }, total: { count: globalThis.__saves ?? 3, amount: 30 } } } } };
         }
+        if (message.type === 'tradeoff:decision') return globalThis.__decisionReply ?? { ok: true, result: {} };
         if (message.type !== 'tradeoff:run') return { ok: true, result: {} };
         const again = checkRunPayload(message.payload);
         return again.ok ? { ok: true, result: { route: 'cloud' } } : { ok: false, error: { name: 'InvalidMessage', message: again.field } };
@@ -62,7 +63,7 @@ before(async () => {
     },
     offscreen: { createDocument: async () => {} },
     storage: { session: store(), local: store(), onChanged: { addListener: () => {} } },
-    tabs: { onRemoved: { addListener: () => {} }, query: async ({ active } = {}) => (active && globalThis.__activeTab ? [globalThis.__activeTab] : []), sendMessage: async () => {}, create: async (o) => globalThis.__tabsCreated.push(o) },
+    tabs: { onRemoved: { addListener: () => {} }, query: async ({ active } = {}) => (active && globalThis.__activeTab ? [globalThis.__activeTab] : []), sendMessage: async (tabId, message, options) => { if (globalThis.__tabsFail) throw new Error('Could not establish connection. Receiving end does not exist.'); (globalThis.__tabMessages ??= []).push({ tabId, message, options }); }, create: async (o) => globalThis.__tabsCreated.push(o) },
     alarms: {
       create: async (name, info) => { globalThis.__alarms[name] = info; },
       clear: async (name) => { delete globalThis.__alarms[name]; return true; },
@@ -766,5 +767,78 @@ describe('lost decisions: the offscreen console hears about every one the backgr
     assert.equal(reasons.length, 2, JSON.stringify(reasons));
     assert.match(reasons[0], /sender: expected the overlay, got a content script/);
     assert.match(reasons[1], /sender\.tab\.url: the tab is not on a built-in or enabled site/);
+  });
+});
+
+describe('decision status on screen: the store-page toast and the popup log', () => {
+  const decision = {
+    decision: 'continued', amount: 249.99, goalId: 'g1', goalName: 'Trip', store: 'amazon.com', itemName: 'Earbuds',
+    route: 'pending', validated: false, daysDelayed: 16, percentOfRemaining: 16, intent: 'planned', impulseLevel: 'high',
+  };
+  const offscreen = { id: ID, url: `${ORIGIN}/offscreen.html` };
+  const tabStatuses = () => (globalThis.__tabMessages ?? []).filter((m) => m.message.type === 'tradeoff:decision-status');
+  const popupLog = async () => (await send({ type: 'tradeoff:status' }, popupSender)).reply.result.decisions;
+
+  it('saved: the tab hears "saved" (top frame only), and the popup lists it with no amounts or names', async () => {
+    globalThis.__decisionReply = { ok: true, result: { saved: true, id: 'doc1' } };
+    const before = tabStatuses().length;
+    await send({ type: 'tradeoff:decision', payload: decision }, overlaySender);
+    const [sent] = tabStatuses().slice(before);
+    assert.equal(sent.tabId, 7);
+    assert.deepEqual(sent.options, { frameId: 0 });
+    assert.deepEqual(Object.keys(sent.message.entry).sort(), ['at', 'kind', 'reason', 'status']);
+    assert.deepEqual([sent.message.entry.kind, sent.message.entry.status], ['continued', 'saved']);
+    const [latest] = await popupLog();
+    assert.deepEqual([latest.kind, latest.status, latest.reason], ['continued', 'saved', null]);
+    assert.doesNotMatch(JSON.stringify(await popupLog()), /249|Earbuds|Trip|amazon|doc1/);
+  });
+
+  it('signed out, rules refused, rejected by checks: each shown with its reason', async () => {
+    globalThis.__decisionReply = { ok: true, result: { saved: false, reason: 'signed-out' } };
+    await send({ type: 'tradeoff:decision', payload: decision }, overlaySender);
+    assert.equal(tabStatuses().at(-1).message.entry.reason, 'signed-out');
+    globalThis.__decisionReply = { ok: true, result: { saved: false, reason: 'error', error: 'permission-denied' } };
+    await send({ type: 'tradeoff:decision', payload: decision }, overlaySender);
+    assert.equal(tabStatuses().at(-1).message.entry.reason, 'rules');
+    await send({ type: 'tradeoff:decision', payload: { ...decision, impulseLevel: 'extreme' } }, overlaySender);
+    await new Promise((r) => setTimeout(r, 20));
+    assert.deepEqual([tabStatuses().at(-1).message.entry.status, tabStatuses().at(-1).message.entry.reason], ['not-saved', 'checks']);
+    assert.deepEqual((await popupLog()).slice(0, 3).map((d) => d.reason), ['checks', 'rules', 'signed-out']);
+  });
+
+  it('a timeout shows "still trying", then the end of the write when the offscreen document reports it', async () => {
+    globalThis.__decisionReply = { ok: true, result: { saved: false, reason: 'queued', id: 'late1' } };
+    await send({ type: 'tradeoff:decision', payload: decision }, overlaySender);
+    assert.deepEqual([tabStatuses().at(-1).message.entry.status, tabStatuses().at(-1).message.entry.reason], ['pending', 'timeout']);
+    const { reply } = await send({ type: 'tradeoff:decision-settled', id: 'late1', saved: true, code: null }, offscreen);
+    assert.deepEqual(reply.result, { updated: true });
+    assert.equal(tabStatuses().at(-1).message.entry.status, 'saved');
+    const page = await send({ type: 'tradeoff:decision-settled', id: 'late1', saved: true, code: null }, contentSender);
+    assert.match(page.reply.error.message, /expected the offscreen document/);
+  });
+
+  it('a tab that was navigating gets the status from its next page, once', async () => {
+    await send({ type: 'tradeoff:decision-status' }, contentSender); // earlier tests' Buy anyway, shown once more
+    globalThis.__decisionReply = { ok: true, result: { saved: true, id: 'doc2' } };
+    globalThis.__tabsFail = true;
+    await send({ type: 'tradeoff:decision', payload: { ...decision, decision: 'saved' } }, overlaySender);
+    globalThis.__tabsFail = false;
+    const first = await send({ type: 'tradeoff:decision-status' }, contentSender);
+    assert.deepEqual(first.reply.result.entries.map((e) => [e.kind, e.status]), [['saved', 'saved']]);
+    const again = await send({ type: 'tradeoff:decision-status' }, contentSender);
+    assert.deepEqual(again.reply.result.entries, []);
+    const other = await send({ type: 'tradeoff:decision-status' }, { ...contentSender, tab: { id: 9, url: AMAZON_CART } });
+    assert.deepEqual(other.reply.result.entries, []);
+  });
+
+  it('a skipped checkout is logged for the popup; unknown reasons are rejected', async () => {
+    await send({ type: 'tradeoff:checkout-skipped', reason: 'no-total' }, contentSender);
+    const [latest] = await popupLog();
+    assert.deepEqual([latest.kind, latest.status, latest.reason], ['skipped', 'skipped', 'no-total']);
+    const bad = await send({ type: 'tradeoff:checkout-skipped', reason: 'because' }, contentSender);
+    assert.equal(bad.reply.ok, false);
+    const fromOverlayFrame = await send({ type: 'tradeoff:checkout-skipped', reason: 'no-total' }, overlaySender);
+    assert.match(fromOverlayFrame.reply.error.message, /expected a content script/);
+    globalThis.__decisionReply = undefined;
   });
 });
