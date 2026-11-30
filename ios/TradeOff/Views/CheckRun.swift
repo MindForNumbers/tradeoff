@@ -39,6 +39,10 @@ final class CheckRun {
     private(set) var engine: Engine
     private(set) var choice: Choice?
     private(set) var saving: Saving = .idle
+    /// "Still want it?" after Wait 24 hours: nil until the decision is saved.
+    private(set) var reminder: RevisitScheduler.Outcome?
+    /// The decision's document id, the same for every attempt and for its reminder.
+    let decisionId = DecisionRecord.newId()
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var record: DecisionRecord?
 
@@ -109,18 +113,26 @@ final class CheckRun {
         }
     }
 
-    func decide(_ choice: Choice, data: UserData) async {
+    func decide(_ choice: Choice, data: UserData, revisitMinutes: Int = RevisitReminder.defaultMinutes) async {
         guard self.choice == nil else { return }
         self.choice = choice
         task?.cancel() // the answer no longer matters: the decision records what was showing
         record = DecisionRecord(choice: choice, amount: amount, store: store, itemName: item, goal: goal, facts: facts, engine: engineState, impulseLevel: level)
-        await save(data: data)
+        await save(data: data, revisitMinutes: revisitMinutes)
     }
 
     /// Saves the decision (and again, for Retry after a failure).
-    func save(data: UserData) async {
+    func save(data: UserData, revisitMinutes: Int = RevisitReminder.defaultMinutes) async {
         guard let record, saving != .saving else { return }
         saving = .saving
-        saving = .finished(await data.recordDecision(record))
+        let decidedAt = Date()
+        let outcome = await data.recordDecision(record, id: decisionId, now: decidedAt)
+        saving = .finished(outcome)
+        // Saved, or queued (Firestore sends it when back online): remind once, on this iPhone.
+        guard choice == .wait, outcome == .saved || outcome == .queued, reminder == nil else { return }
+        reminder = await RevisitScheduler.schedule(RevisitReminder.Item(
+            decisionId: decisionId, itemName: item, store: store, amount: amount, link: link,
+            goalId: goal?.id, goalName: facts?.goalName, goalRemaining: facts?.remaining
+        ), decidedAt: decidedAt, minutes: revisitMinutes)
     }
 }

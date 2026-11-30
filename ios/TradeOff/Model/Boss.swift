@@ -312,4 +312,23 @@ nonisolated enum StoreName {
         if host == demoHost, url.path().hasPrefix("/demo-store/") { return "Northwind Supply (demo)" }
         return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
     }
+
+    /// The store to show and record for a check: what the user typed, unless it's a link (then
+    /// the link's domain); if nothing was typed, the product link's domain. Never a full URL.
+    static func forCheck(typed: String, link: URL?) -> String {
+        let text = sanitizeText(typed, max: 2_048)
+        if text.isEmpty { return forURL(link) }
+        if let url = linkLike(text) { return sanitizeText(forURL(url), max: 120) }
+        return sanitizeText(text, max: 120)
+    }
+
+    /// "https://www.amazon.com/dp/…", "amazon.com/dp/…" or "www.amazon.com" read as a link.
+    private static func linkLike(_ text: String) -> URL? {
+        guard !text.contains(" ") else { return nil }
+        let lower = text.lowercased()
+        if lower.hasPrefix("http://") || lower.hasPrefix("https://") { return URL(string: text) }
+        // A bare domain with a path or a www. prefix ("amazon.com" alone stays as typed).
+        if lower.hasPrefix("www.") || (lower.contains(".") && lower.contains("/")) { return URL(string: "https://" + text) }
+        return nil
+    }
 }

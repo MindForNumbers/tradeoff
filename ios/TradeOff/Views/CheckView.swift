@@ -16,6 +16,8 @@ struct CheckView: View {
     @State private var readNote: ReadNote?
     @State private var readTask: Task<Void, Never>?
     @State private var run: CheckRun?
+    @State private var fromReminder = false
+    @State private var backFailed: String?
     @FocusState private var focus: Field?
 
     enum Field { case link, item, store, price }
@@ -36,10 +38,17 @@ struct CheckView: View {
             Backdrop()
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
+                    backToApp
                     if let run {
                         CheckRunView(run: run, onDone: reset)
                     } else {
                         PageHeader(title: "Check", subtitle: "Thinking of buying something? See what it costs your goals first.")
+                        if fromReminder {
+                            Label("You waited. Still want it? Check it again with today’s numbers.", systemImage: "bell")
+                                .font(.footnote)
+                                .foregroundStyle(Palette.accentText)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                         linkCard
                         detailsCard
                         goalCard
@@ -51,8 +60,40 @@ struct CheckView: View {
             }
             .scrollDismissesKeyboard(.interactively)
         }
-        .onAppear(perform: takeIncomingLink)
+        .onAppear {
+            takeIncomingLink()
+            takePrefill()
+        }
         .onChange(of: router.incomingLink) { takeIncomingLink() }
+        .onChange(of: router.prefill) { takePrefill() }
+    }
+
+    // MARK: back to the shopping app
+
+    /// "Back to Amazon" after "Check a purchase" on the always-on card. Opening the app gives it
+    /// a launch pass, so the trigger that causes doesn't show the card again.
+    @ViewBuilder
+    private var backToApp: some View {
+        if let app = router.cameFrom, let name = app.name, let url = app.openURL {
+            VStack(alignment: .leading, spacing: 4) {
+                Button {
+                    AlwaysOnStore().grantPass(app.rawValue)
+                    Task {
+                        // The async UIApplication.open answers on the main actor.
+                        if await UIApplication.shared.open(url) { router.cameFrom = nil } else { backFailed = "Couldn’t open \(name). Swipe back to it from the bottom of the screen." }
+                    }
+                } label: {
+                    Label("Back to \(name)", systemImage: "arrow.uturn.backward")
+                        .font(.subheadline.weight(.medium))
+                }
+                .foregroundStyle(Palette.accentText)
+                .accessibilityIdentifier("check.backToApp")
+                if let backFailed {
+                    Text(backFailed).font(.caption).foregroundStyle(Palette.tertiary)
+                }
+            }
+            .padding(.top, 8)
+        }
     }
 
     // MARK: link
@@ -190,6 +231,19 @@ struct CheckView: View {
         }
     }
 
+    /// "Still want it" on a reminder: the same item, store, price and goal, ready to check again.
+    private func takePrefill() {
+        guard let prefill = router.prefill else { return }
+        router.prefill = nil
+        reset()
+        item = prefill.itemName
+        store = prefill.store
+        priceText = String(format: "%.2f", prefill.amount)
+        linkText = prefill.link?.absoluteString ?? ""
+        if let goalId = prefill.goalId, goals.contains(where: { $0.id == goalId }) { self.goalId = goalId }
+        fromReminder = true
+    }
+
     private func takeIncomingLink() {
         guard let incoming = router.incomingLink else { return }
         router.incomingLink = nil
@@ -247,7 +301,10 @@ struct CheckView: View {
     private func startCheck() {
         guard let price else { return }
         focus = nil
-        let next = CheckRun(amount: price, item: sanitizeText(item, max: 200), store: sanitizeText(store, max: 120), link: link, goal: selectedGoal, data: data, boss: remote.boss)
+        // The store as the extension names it: what was typed, or the link's domain; never a URL.
+        let shownStore = StoreName.forCheck(typed: store, link: link)
+        store = shownStore
+        let next = CheckRun(amount: price, item: sanitizeText(item, max: 200), store: shownStore, link: link, goal: selectedGoal, data: data, boss: remote.boss)
         next.start(remote: remote, tone: data.tone)
         run = next
     }
@@ -261,6 +318,8 @@ struct CheckView: View {
         priceText = ""
         readNote = nil
         reading = false
+        fromReminder = false
+        backFailed = nil
     }
 }
 

@@ -43,10 +43,36 @@ nonisolated func computeFacts(cartTotal: Double, goal: Goal, monthlySavings: Dou
 }
 
 /// The sentence built only from the facts: shown when a model can't be trusted or reached.
+/// The web's sentence says "Close the tab and wait 24 hours"; an iPhone has no tab to close,
+/// and its button is Wait 24 hours.
 nonisolated func fallbackMessage(_ facts: Facts) -> String {
     "This \(Money.format(facts.cartTotal)) purchase delays your \(facts.goalName) goal by "
         + "\(facts.daysDelayed) days and uses \(facts.percentOfRemaining)% of what you still need. "
-        + "Close the tab and wait 24 hours before deciding."
+        + "Wait 24 hours before deciding."
+}
+
+/// iPhone wording for a model's sentence: the cloud template is shared with the browser
+/// extension and may say "Close the tab and wait 24 hours". "Close the tab and wait" becomes
+/// "Wait"; a lone "Close the tab." becomes "Wait 24 hours before deciding." The facts (amount,
+/// days, goal name) are untouched, so a validated message stays valid.
+nonisolated func iPhoneWording(_ text: String) -> String {
+    var out = text
+    let joined = "\\b([Cc])lose (?:the|this|that) (?:browser )?(?:tab|page)(?:,)? (?:and |then |and then |, then )?([Ww])ait"
+    if let regex = try? NSRegularExpression(pattern: joined) {
+        let ns = out as NSString
+        var result = ""
+        var last = 0
+        for match in regex.matches(in: out, range: NSRange(location: 0, length: ns.length)) {
+            result += ns.substring(with: NSRange(location: last, length: match.range.location - last))
+            let capital = ns.substring(with: match.range(at: 1)) == "C"
+            result += capital ? "Wait" : "wait"
+            last = match.range.location + match.range.length
+        }
+        result += ns.substring(from: last)
+        out = result
+    }
+    out = out.replacingOccurrences(of: "\\b[Cc]lose (?:the|this|that) (?:browser )?(?:tab|page)[.!]", with: "Wait 24 hours before deciding.", options: .regularExpression)
+    return out
 }
 
 /// Unfinished goals with a name, newest first: the ones a purchase can be compared with (as the
@@ -110,7 +136,7 @@ nonisolated func validateMessage(_ text: String, facts: Facts) -> Bool {
 
 /// The model's message if it passes the fact check, else the facts-only sentence.
 nonisolated func finalizeMessage(_ text: String, facts: Facts) -> (message: String, validated: Bool) {
-    validateMessage(text, facts: facts) ? (text, true) : (fallbackMessage(facts), false)
+    validateMessage(text, facts: facts) ? (iPhoneWording(text), true) : (fallbackMessage(facts), false)
 }
 
 // MARK: - Tone

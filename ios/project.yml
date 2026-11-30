@@ -57,6 +57,13 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         ENABLE_PREVIEWS: "YES"
+    # The App Group holds the always-on card's text, launch passes and quiet periods
+    # (AlwaysOnStore). App Groups work with a free Personal Team.
+    entitlements:
+      path: TradeOff/Resources/TradeOff.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.com.mindfornumbers.tradeoff
     dependencies:
       - package: Firebase
         product: FirebaseAuth

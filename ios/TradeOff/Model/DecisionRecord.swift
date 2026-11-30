@@ -34,6 +34,14 @@ nonisolated struct DecisionRecord: Sendable {
     var impulseLevel: String?
 
     static let source = "ios"
+
+    /// A new document id, chosen before the first write (Firestore's own form: 20 letters and
+    /// digits), so every retry and the "Still want it?" reminder refer to the same decision.
+    static func newId() -> String {
+        let chars = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789")
+        var rng = SystemRandomNumberGenerator()
+        return String((0..<20).map { _ in chars.randomElement(using: &rng)! })
+    }
     /// "Wait 24 hours": when to check back. No money moved, so the goal's amount is unchanged.
     static let revisitAfter: TimeInterval = 24 * 60 * 60
 

@@ -19,6 +19,10 @@ final class RemoteSettings {
 
     private(set) var engine = Engine()
     private(set) var boss = BossConfig.defaults
+    /// ios_revisit_minutes: when "Still want it?" arrives after Wait 24 hours (1 to 10,080; 1440
+    /// by default). Only the notification moves: the decision's revisitAfter stays 24 hours, as
+    /// firestore.rules require.
+    private(set) var revisitMinutes = RevisitReminder.defaultMinutes
     @ObservationIgnored private var loading: Task<Void, Never>?
 
     static let defaults: [String: NSObject] = [
@@ -32,6 +36,7 @@ final class RemoteSettings {
         "boss_medium_cooldown_seconds": 10 as NSNumber,
         "boss_high_cooldown_seconds": 30 as NSNumber,
         "boss_max_cooldown_seconds": 60 as NSNumber,
+        "ios_revisit_minutes": RevisitReminder.defaultMinutes as NSNumber,
     ]
 
     /// Fetches and activates once; later calls wait for the same fetch. Never throws.
@@ -77,6 +82,12 @@ final class RemoteSettings {
             let raw = rc.configValue(forKey: key).stringValue.trimmingCharacters(in: .whitespaces)
             return raw.range(of: "^-?\\d+$", options: .regularExpression) != nil ? Int(raw) : nil
         }
+        revisitMinutes = RevisitReminder.clampMinutes(int("ios_revisit_minutes"))
+        #if DEBUG
+        // Simulator runs: -TradeOffRevisitMinutes 1 brings the reminder forward without Remote Config.
+        let args = ProcessInfo.processInfo.arguments
+        if let i = args.firstIndex(of: "-TradeOffRevisitMinutes"), i + 1 < args.count { revisitMinutes = RevisitReminder.clampMinutes(Int(args[i + 1])) }
+        #endif
         boss = BossConfig.parse(
             medium: int("boss_medium_threshold"),
             high: int("boss_high_threshold"),

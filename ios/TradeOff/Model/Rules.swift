@@ -56,16 +56,20 @@ nonisolated func yourGoal(_ name: String) -> String {
     return "Your \(trimmed)\(trimmed.lowercased().hasSuffix(" goal") || trimmed.lowercased() == "goal" ? "" : " goal")"
 }
 
+/// The unfinished goal closest to done at `monthly` savings, and how many days away it is.
+nonisolated func nearestOpenGoal(_ goals: [Goal], monthly: Double) -> (goal: Goal, days: Double)? {
+    goals
+        .filter { $0.target > 0 && $0.target - $0.current > 0 }
+        .map { (goal: $0, days: ($0.target - $0.current) / monthly * Money.daysPerMonth) }
+        .min { $0.days < $1.days }
+}
+
 /// The goal-runway line: the unfinished goal closest to done at the monthly savings.
 nonisolated func goalRunway(goals: [Goal], monthlySavings: Double?) -> String {
     let monthly = (monthlySavings ?? 0) > 0 ? monthlySavings! : Money.defaultMonthlySavings
     let list = goals.filter { $0.target > 0 }
     if list.isEmpty { return "Add a goal to see how far away it is." }
-    let open = list
-        .filter { $0.target - $0.current > 0 }
-        .map { (goal: $0, days: ($0.target - $0.current) / monthly * Money.daysPerMonth) }
-        .sorted { $0.days < $1.days }
-    guard let nearest = open.first else {
+    guard let nearest = nearestOpenGoal(list, monthly: monthly) else {
         return list.count == 1 ? "\(yourGoal(list[0].name)) is fully funded." : "All \(list.count) of your goals are fully funded."
     }
     let suffix = (monthlySavings ?? 0) > 0 ? "" : " (the default until you set yours)"

@@ -83,6 +83,31 @@ The `TradeOffShare` Share Extension takes one web link, or text containing one (
   - Every number in the summary is checked against the stats.
 - **Two checks found in iPhone testing, now in `src/lib/agent.js` too:** an answer may not call a goal a store ("at the store Lisbon trip"), or name a hidden store by its cloud rank ("rank 4").
 
+## What's in M4: always-on check, reminders, polish
+
+- **TradeOff Check (App Intent):** for Shortcuts automations such as "When Amazon is opened → TradeOff Check" with Run Immediately.
+  - It runs in the background in TradeOff's process and shows an interactive card over the shopping app.
+  - The card shows the goal runway ("Your Stocks goal is about 6 weeks away", the same goal as Home's line) with two buttons:
+    - "Check a purchase" brings TradeOff forward on the Check tab (`.foreground(.dynamic)`, then `continueInForeground`).
+    - "Just browsing" quiets that app for 30 minutes. The card then says so; iOS gives a snippet no way to close itself, so the system's Done button closes it.
+  - An App Shortcut lists TradeOff Check under TradeOff in Shortcuts and in the action search.
+  - The card's text is computed by the app whenever goals or monthly savings change and kept in the App Group (`AlwaysOnStore`). The card never waits for the network, and nothing is sent when an app opens.
+- **Loop guard:**
+  - "Back to Amazon" on the Check tab saves a 60-second launch pass first, so the trigger that return causes stays silent.
+  - The card also shows at most once per app every 30 minutes.
+  - The action's "Shopping app" parameter picks the app (iPhone doesn't tell an action which app opened). "Any shopping app" shares one quiet period.
+- **App Group:** `group.com.mindfornumbers.tradeoff` (`TradeOff.entitlements`). A free Personal Team can use App Groups.
+- **"Make TradeOff always on":** why a shortcut is needed, a preview of the card, 4 illustrated steps and Open Shortcuts. It's on Home and in the account menu.
+- **"Still want it?"** After Wait 24 hours, a local notification is scheduled (`RevisitReminders.swift`).
+  - Its text: "Still want the Aurora Wireless Earbuds? Your Stocks goal is $1,600 away."
+  - "Still want it" opens Check filled in with the same item, store, price and goal.
+  - "Skip it" writes nothing. The decision is already Waiting (held back), and `firestore.rules` allow no update to a "saved" decision.
+  - The reminder is cancelled when the decision is deleted or the same item is decided again: from the dashboard, the extension or this iPhone, as seen by the decisions listener. Signing out also cancels it.
+  - Remote Config `ios_revisit_minutes` (1440 by default, 1 to 10,080) sets when the reminder arrives. Only the notification moves: the stored `revisitAfter` stays 24 hours, as the rules require.
+- **Polish:**
+  - The facts-only sentence ends "Wait 24 hours before deciding." A model's "Close the tab and wait…" becomes "Wait…" after the fact check passes (`iPhoneWording`).
+  - A check's store is what you typed, or the link's domain if you typed a link or nothing (`StoreName.forCheck`). It's never a full URL.
+
 ### Debug launch arguments (Debug builds only)
 
 - `-TradeOffDemo`: made-up data; decisions aren't written.
@@ -92,6 +117,10 @@ The `TradeOffShare` Share Extension takes one web link, or text containing one (
 - `-TradeOffCheck`: opens the Check tab (the UI tests use it).
 - `-TradeOffAsk "a question"`: opens Ask and asks it.
 - `-TradeOffCloudOnly`: skips the on-device model for Ask, to test the cloud route on a Mac with Apple Intelligence.
+- `-TradeOffAlwaysOn`: opens "Make TradeOff always on".
+- `-TradeOffFromApp amazon`: as if "Check a purchase" was tapped on Amazon's card (Check tab with Back to Amazon).
+- `-TradeOffResetAlwaysOn`: forgets the launch passes and quiet periods, so the next trigger shows the card.
+- `-TradeOffRevisitMinutes 1`: brings "Still want it?" forward without Remote Config.
 
 ## Threads and the main actor
 
@@ -101,5 +130,6 @@ The app builds in Swift 6 with complete concurrency checking, and code defaults 
 - The paste action (`PasteInput`) and the Firebase callbacks are `@Sendable`. They hop to the main actor only to update state.
 - Firestore writes settle through `ResumeOnce`, which is safe from any thread.
 - Reading a product page runs off the main thread (`@concurrent`).
+- The notification delegate (`NotificationHandler`) is the opposite case: UIKit requires the system's completion on the main thread. So it is main-actor isolated, and its async methods finish there. A nonisolated version crashed with an `NSAssertionHandler` abort when "Still want it" was tapped.
 
 `ThreadSafetyTests` call these from background threads. `TradeOffUITests` tap the real paste button and Read the page.

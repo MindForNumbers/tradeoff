@@ -31,7 +31,7 @@ struct FactsTests {
 
     @Test func factsOnlySentence() {
         let f = computeFacts(cartTotal: 249.99, goal: goal(), monthlySavings: 500)
-        #expect(fallbackMessage(f) == "This $249.99 purchase delays your Lisbon trip goal by 16 days and uses 14% of what you still need. Close the tab and wait 24 hours before deciding.")
+        #expect(fallbackMessage(f) == "This $249.99 purchase delays your Lisbon trip goal by 16 days and uses 14% of what you still need. Wait 24 hours before deciding.")
         // The facts-only sentence always passes its own check.
         #expect(validateMessage(fallbackMessage(f), facts: f))
     }

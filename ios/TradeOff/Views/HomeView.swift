@@ -5,6 +5,7 @@ import SwiftUI
 struct HomeView: View {
     @Environment(Session.self) private var session
     @Environment(UserData.self) private var data
+    @Environment(AppRouter.self) private var router
     @AppStorage("theme") private var storedTheme = ThemePreference.system.rawValue
     let name: String?
     let onTheme: (ThemePreference) -> Void
@@ -24,6 +25,7 @@ struct HomeView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .card(radius: 14)
                     }
+                    alwaysOnCard
                     numbers
                     WrappedCard()
                     goalsSection
@@ -62,6 +64,7 @@ struct HomeView: View {
                 ForEach(ThemePreference.allCases) { Text($0.label).tag($0) }
             }
             .pickerStyle(.menu)
+            Button("Make TradeOff always on", systemImage: "bolt.shield") { router.showAlwaysOn = true }
             Button("Sign out", systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) { session.signOut() }
         } label: {
             Text(initials)
@@ -77,6 +80,32 @@ struct HomeView: View {
     private var initials: String {
         let parts = (name ?? "?").split(separator: " ").prefix(2)
         return parts.compactMap { $0.first.map(String.init) }.joined().uppercased()
+    }
+
+    // MARK: always on
+
+    private var alwaysOnCard: some View {
+        Button {
+            router.showAlwaysOn = true
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "bolt.shield.fill").font(.title2).foregroundStyle(Palette.accent)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Make TradeOff always on").font(.subheadline.weight(.semibold)).foregroundStyle(Palette.text)
+                    Text("See your goal when you open Amazon, Instagram, TikTok or Shop.")
+                        .font(.caption)
+                        .foregroundStyle(Palette.secondary)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(Palette.tertiary)
+            }
+            .padding(14)
+            .card(radius: 16)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("home.alwaysOn")
     }
 
     // MARK: greeting
@@ -243,4 +272,5 @@ private extension String {
     HomeView(name: "Ana Rivera", onTheme: { _ in })
         .environment(PreviewSupport.session)
         .environment(UserData())
+        .environment(AppRouter())
 }

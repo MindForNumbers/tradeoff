@@ -143,12 +143,12 @@ struct CheckRunView: View {
 
     private var buttons: some View {
         VStack(spacing: 10) {
-            Button("Wait 24 hours") { Task { await run.decide(.wait, data: data) } }
+            Button("Wait 24 hours") { Task { await run.decide(.wait, data: data, revisitMinutes: remote.revisitMinutes) } }
                 .buttonStyle(PrimaryButtonStyle())
             TimelineView(.periodic(from: .now, by: 0.5)) { context in
                 let left = max(0, Int(run.cooldownEndsAt.timeIntervalSince(context.date).rounded(.up)))
                 Button {
-                    Task { await run.decide(.buy, data: data) }
+                    Task { await run.decide(.buy, data: data, revisitMinutes: remote.revisitMinutes) }
                 } label: {
                     Text(left > 0 ? "Buy anyway (\(left) s)" : "Buy anyway").monospacedDigit()
                 }
@@ -170,6 +170,7 @@ struct CheckRunView: View {
                 Text("It’s in Activity as Waiting. If you still want it tomorrow, it’ll still be there.")
                     .font(.subheadline)
                     .foregroundStyle(Palette.secondary)
+                reminderStatus
             } else {
                 Label("Went ahead", systemImage: "arrow.up.right")
                     .font(.headline)
@@ -190,6 +191,24 @@ struct CheckRunView: View {
     }
 
     @ViewBuilder
+    private var reminderStatus: some View {
+        switch run.reminder {
+        case .scheduled(let date)?:
+            Label("TradeOff will ask “Still want it?” \(date.formatted(.relative(presentation: .named))) (\(date.formatted(date: .omitted, time: .shortened))).", systemImage: "bell")
+                .font(.footnote)
+                .foregroundStyle(Palette.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        case .notAllowed?:
+            Label("Turn on notifications for TradeOff in Settings to get a “Still want it?” reminder.", systemImage: "bell.slash")
+                .font(.footnote)
+                .foregroundStyle(Palette.tertiary)
+                .fixedSize(horizontal: false, vertical: true)
+        case nil:
+            EmptyView()
+        }
+    }
+
+    @ViewBuilder
     private var saveStatus: some View {
         switch run.saving {
         case .idle, .saving:
@@ -203,7 +222,7 @@ struct CheckRunView: View {
         case .finished(.failed(let message)):
             VStack(alignment: .leading, spacing: 6) {
                 Label("Not saved. \(message)", systemImage: "exclamationmark.circle").font(.footnote).foregroundStyle(Palette.danger)
-                Button("Try again") { Task { await run.save(data: data) } }.font(.footnote.weight(.semibold)).foregroundStyle(Palette.accentText)
+                Button("Try again") { Task { await run.save(data: data, revisitMinutes: remote.revisitMinutes) } }.font(.footnote.weight(.semibold)).foregroundStyle(Palette.accentText)
             }
         }
     }

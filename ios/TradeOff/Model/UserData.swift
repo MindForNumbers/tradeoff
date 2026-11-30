@@ -58,6 +58,7 @@ final class UserData {
                 self.rules = rules
                 self.checkin = checkin
                 self.agentCloudStores = stores
+                self.shareRunway()
             }
         })
 
@@ -69,6 +70,7 @@ final class UserData {
                 if let message { self.errorMessage = message; return }
                 self.goals = goals
                 self.goalsLoaded = true
+                self.shareRunway()
             }
         })
 
@@ -80,13 +82,21 @@ final class UserData {
                 if let message { self.errorMessage = message; return }
                 self.decisions = decisions
                 self.decisionsLoaded = true
+                // A waited decision deleted or decided again elsewhere: cancel its reminder.
+                Task { await RevisitScheduler.reconcile(with: decisions) }
             }
         })
     }
 
     func stop() {
+        let wasSignedIn = uid != nil
         listeners.forEach { $0.remove() }
         listeners = []
+        if wasSignedIn {
+            // Nothing about this account stays behind: the card's text, the reminders.
+            AlwaysOnStore().clearAll()
+            Task { await RevisitScheduler.cancelAll() }
+        }
         uid = nil
         monthlySavings = nil
         theme = nil
@@ -99,6 +109,13 @@ final class UserData {
         decisions = []
         decisionsLoaded = false
         errorMessage = nil
+    }
+
+    /// The always-on card's text (AlwaysOnStore), kept current on this iPhone as goals and
+    /// monthly savings change, so the card never waits for the network.
+    private func shareRunway() {
+        guard goalsLoaded else { return }
+        AlwaysOnStore().saveRunway(RunwaySnapshot.make(goals: goals, monthlySavings: monthlySavings))
     }
 
     /// Saves the theme to users/{uid}.theme, which the dashboard and the extension follow too.
@@ -125,9 +142,10 @@ final class UserData {
 
     /// Saves one decision to users/{uid}/intercepts/{new id}: the extension's fields
     /// (DecisionRecord) with createdAt in server time and, for "Wait 24 hours", revisitAfter.
-    /// One document id for both attempts, so a retry never makes a second record. Rejected:
-    /// retried once after a second. No answer in 15 s: queued (as the extension's writeWithOneRetry).
-    func recordDecision(_ record: DecisionRecord, now: Date = Date()) async -> WriteOutcome {
+    /// One document id (`id`, chosen by the caller so a reminder can refer to it) for every
+    /// attempt, so a retry never makes a second record. Rejected: retried once after a second.
+    /// No answer in 15 s: queued (as the extension's writeWithOneRetry).
+    func recordDecision(_ record: DecisionRecord, id: String, now: Date = Date()) async -> WriteOutcome {
         guard let uid else { return .signedOut }
         #if DEBUG
         if uid == Self.demoUID { return .saved }
@@ -135,7 +153,7 @@ final class UserData {
         var data = record.fields
         data["createdAt"] = FieldValue.serverTimestamp()
         if let revisit = record.revisitAfter(now: now) { data["revisitAfter"] = Timestamp(date: revisit) }
-        let ref = Firestore.firestore().collection("users").document(uid).collection("intercepts").document()
+        let ref = Firestore.firestore().collection("users").document(uid).collection("intercepts").document(id)
         for attempt in 1...2 {
             switch await Self.settle({ ref.setData($0, completion: $1) }, data) {
             case .saved: return .saved
@@ -248,6 +266,7 @@ final class UserData {
         }
         data.decisions = decisions
         data.decisionsLoaded = true
+        data.shareRunway()
         return data
     }
     #endif
