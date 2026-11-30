@@ -7,7 +7,7 @@
 | **Dashboard** | https://opportunity-cost-fe9d6.web.app/ |
 | **Demo store: sponsored post (start here)** | https://opportunity-cost-fe9d6.web.app/demo-store/sponsored.html |
 | **Demo store: checkout ($249.99)** | https://opportunity-cost-fe9d6.web.app/demo-store/checkout.html |
-| **Chrome extension (judge build)** | [Release v1.0.1: `tradeoff-extension-v1.0.1.zip`](https://github.com/MindForNumbers/tradeoff/releases/tag/v1.0.1) |
+| **Chrome extension (judge build)** | [Release v1.0.2: `tradeoff-extension-v1.0.2.zip`](https://github.com/MindForNumbers/tradeoff/releases/tag/v1.0.2) |
 | **How it works, in the app** | https://opportunity-cost-fe9d6.web.app/how-it-works |
 
 ![The dashboard: goal runway, money held back, recent decisions and Ask TradeOff](docs/screenshots/dashboard.png)
@@ -23,7 +23,7 @@ The screenshots use made-up sample data. The demo store is fictional, and nothin
 You need desktop Chrome and a Google account.
 
 1. **Get the extension.**
-   - Download `tradeoff-extension-v1.0.1.zip` from [release v1.0.1](https://github.com/MindForNumbers/tradeoff/releases/tag/v1.0.1) and unzip it.
+   - Download `tradeoff-extension-v1.0.2.zip` from [release v1.0.2](https://github.com/MindForNumbers/tradeoff/releases/tag/v1.0.2) and unzip it.
    - Open `chrome://extensions`, turn on **Developer mode** and click **Load unpacked**. Choose the unzipped `tradeoff-extension` folder.
    - TradeOff's welcome page opens.
 2. **Sign in on the dashboard.**
