@@ -14,6 +14,7 @@
  *   tradeoff:set-tone    -> save the user's tone to users/{uid}.tone (overrides the Remote Config default)
  *   tradeoff:set-theme   -> save light / dark to users/{uid}.theme ({ saved: false } when signed out)
  *   tradeoff:pick-total  -> Gemini Nano picks an unknown store's total from page snippets (on this device only)
+ *   tradeoff:decision-lost -> the background couldn't pass a decision on: log why (decisionLog.js)
  *   tradeoff:confirm-decision -> an order confirmation page was seen: mark the matching
  *                           "Buy anyway" decision confirmed (confirmed: true, confirmedAt)
  *   tradeoff:goal-preview -> the hover goal bar's selected goal and monthly savings (read only;
@@ -73,6 +74,8 @@ import {
   checkToneRequest,
   checkThemeRequest,
   MSG_SET_THEME,
+  MSG_DECISION_LOST,
+  checkDecisionLost,
   formatRejection,
   serializeError,
 } from '../src/messages.js';
@@ -93,6 +96,7 @@ import {
   signOutUser,
   isSignedIn,
 } from './userData.js';
+import { reportLostDecision } from './decisionLog.js';
 
 const LOG = '[TradeOff engine]';
 const extensionOrigin = chrome.runtime.getURL('').replace(/\/$/, '');
@@ -244,7 +248,8 @@ function fromBackground(sender) {
 /** Validated again here (never trust the hop). On failure, logs which check failed and replies. */
 function checked(result, type, sendResponse) {
   if (result.ok) return result.value;
-  console.warn(`${LOG} rejected ${type} (${formatRejection(result)})`);
+  if (type === MSG_DECISION) reportLostDecision('offscreen', `failed the checks (${formatRejection(result)})`);
+  else console.warn(`${LOG} rejected ${type} (${formatRejection(result)})`);
   sendResponse({ ok: false, error: { name: 'InvalidMessage', message: `Rejected ${type} (${formatRejection(result)})` } });
   return null;
 }
@@ -293,6 +298,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     const record = checked(checkDecisionRecord(message.payload), message.type, sendResponse);
     if (!record) return false;
     work = recordDecision(record);
+  } else if (message.type === MSG_DECISION_LOST) {
+    const note = checked(checkDecisionLost(message), message.type, sendResponse);
+    if (!note) return false;
+    reportLostDecision('background', note.reason);
+    work = Promise.resolve({ logged: true });
   } else if (message.type === MSG_CONFIRM_DECISION) {
     const request = checked(checkConfirmDecision(message), message.type, sendResponse);
     if (!request) return false;

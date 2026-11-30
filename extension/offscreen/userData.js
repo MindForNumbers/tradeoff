@@ -36,6 +36,7 @@ import { parseRules } from '../../src/lib/coachRules.js';
 import { parseCheckin } from '../../src/lib/checkin.js';
 import { MSG_CHECKIN_SETTINGS, MSG_THEME_SETTINGS, THEMES, TONES } from '../src/messages.js';
 import { pickDecisionToConfirm } from '../src/confirmations.js';
+import { followQueuedWrite, reportLostDecision, writeErrorCode } from './decisionLog.js';
 import { writeWithOneRetry } from './retry.js';
 
 const auth = getAuth(app);
@@ -354,7 +355,7 @@ export async function recordDecision(record) {
   await authReady;
   const user = auth.currentUser;
   if (!user) {
-    console.info(`${LOG} decision not saved: signed out`);
+    reportLostDecision('offscreen', `signed out in the extension (${record.decision})`);
     return { saved: false, reason: 'signed-out' };
   }
 
@@ -385,11 +386,15 @@ export async function recordDecision(record) {
     return { saved: true, id: ref.id };
   }
   if (result.queued) {
-    console.warn(`${LOG} decision queued: Firestore hasn't answered yet; it will be sent when back online.`, { id: ref.id });
+    // Still queued in this document: it's sent when Firestore answers, and lost if this document
+    // closes first. How it ends is logged (saved late, or lost).
+    console.warn(`${LOG} decision queued (${data.decision}): Firestore hasn't answered yet; it will be sent when back online.`, { id: ref.id });
+    followQueuedWrite(result.pending, { id: ref.id, decision: data.decision });
     return { saved: false, reason: 'queued', id: ref.id };
   }
-  console.error(`${LOG} couldn't save the decision after ${result.attempts} attempts`, result.error);
-  return { saved: false, reason: 'error', error: String(result.error?.code ?? result.error?.message ?? result.error) };
+  const code = writeErrorCode(result.error);
+  reportLostDecision('Firestore', `refused after ${result.attempts} attempts (${code}, ${data.decision})`, { log: console.error, detail: { id: ref.id } });
+  return { saved: false, reason: 'error', error: code };
 }
 
 /* ---------- order confirmations ---------- */

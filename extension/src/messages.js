@@ -115,6 +115,9 @@ export const MSG_CHECKIN_GET = 'tradeoff:checkin-get'; // background -> offscree
 export const MSG_DEVILS_ADVOCATE = 'tradeoff:devils-advocate'; // overlay -> background -> offscreen
 export const MSG_SET_THEME = 'tradeoff:set-theme'; // popup -> background -> offscreen: save users/{uid}.theme
 export const MSG_THEME_SETTINGS = 'tradeoff:theme-settings'; // offscreen -> background: users/{uid}.theme changed
+// background -> offscreen: a decision the background couldn't pass on, so the offscreen console,
+// where every lost decision is logged, says why. Only the rejection's field and reason, no values.
+export const MSG_DECISION_LOST = 'tradeoff:decision-lost';
 export const OFFSCREEN_TARGET = 'offscreen';
 export const OFFSCREEN_PATH = 'offscreen.html';
 export const OVERLAY_PATH = 'overlay.html';
@@ -518,6 +521,19 @@ export function checkBareRequest(message, type) {
   if (message.type !== type) return fail('type', `expected ${type}`);
   const extra = Object.keys(message).filter((k) => k !== 'type');
   return extra.length ? fail(extra[0], 'unexpected field (this message takes none)') : pass({ type });
+}
+
+/** Validates a tradeoff:decision-lost note (background -> offscreen): { type, reason }. */
+export function checkDecisionLost(message) {
+  if (!isObject(message)) return fail('message', needObject(message));
+  const extra = Object.keys(message).filter((k) => k !== 'type' && k !== 'reason' && k !== 'target');
+  return (
+    firstFailure([
+      ['type', message.type === MSG_DECISION_LOST ? null : `expected ${MSG_DECISION_LOST}`],
+      ['reason', needText(message.reason, 300, 1)],
+      [extra[0], extra.length ? 'unexpected field' : null],
+    ]) ?? pass({ reason: message.reason })
+  );
 }
 
 /** Validates a tradeoff:set-tone message. Returns { tone } or null. */

@@ -116,14 +116,16 @@ export default function Overlay() {
     return () => window.removeEventListener('focus', onWindowFocus);
   }, []);
 
-  // Both buttons act instantly. When signed in, the choice is also sent off to be
-  // saved (fire and forget: a failed write never blocks checkout or "Save").
+  // Both buttons act instantly. Unless known to be signed out, the choice is also sent off to be
+  // saved (fire and forget: a failed write never blocks checkout or "Save"). Still loading the
+  // goals, or couldn't load them: sent anyway (without a goal), so a slow or failed goals read
+  // never loses the decision; the offscreen document checks the sign-in and logs any loss.
   // The optional "What's behind this one?" tag. Never required; the buttons never wait for it.
   const [intent, setIntent] = useState(null);
 
   function decide(choice) {
     if (choice === 'buy' && buyLocked) return; // the button says why
-    if (user.status === 'ready') {
+    if (user.status !== 'signed-out') {
       recordDecision({ choice, total: TOTAL, store: STORE, item: ITEM, goal, facts, engine, intent, impulse });
     }
     // 'save': the content script closes the overlay and shows "Held back $X for …".

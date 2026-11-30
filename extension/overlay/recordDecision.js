@@ -7,7 +7,7 @@ const LOG = '[TradeOff overlay]';
  * Builds the decision record (no impulse or browsing signals) and sends it to the
  * background, which forwards it to the offscreen document to save in Firestore.
  * Fire and forget: never awaited, and the overlay may be gone before it's saved.
- * Only call this when signed in.
+ * Not called when the overlay knows the user is signed out (the offscreen document checks again).
  */
 export function buildDecisionRecord({ choice, total, store, item, goal, facts, engine, intent = null, impulse = null }) {
   const level = impulse?.status === 'ready' ? impulse.assessment?.level : null;

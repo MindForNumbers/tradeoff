@@ -113,6 +113,27 @@ describe('content.js holds the checkout click until a choice, then releases it',
     assert.ok(frameOf(window), 'the overlay reopened');
   });
 
+  it('Buy anyway, Place order, then Back: the restored checkout asks again (the decisions were being lost)', async () => {
+    const { window, button, reached } = await loadCheckout();
+    await until(() => frameOf(window), 2000, 'the overlay');
+    fromOverlay(window, { type: 'tradeoff:ready' });
+    fromOverlay(window, { type: 'tradeoff:decision', decision: 'buy' });
+    assert.equal(press(window, button).defaultPrevented, false, 'Place order goes through after Buy anyway');
+    // The confirmation page, then Back: Chrome restores this page from its back/forward cache,
+    // this script's memory and all. A plain pageshow (the first load) changes nothing.
+    window.dispatchEvent(new window.Event('pageshow'));
+    await new Promise((r) => setTimeout(r, 100));
+    assert.equal(frameOf(window), null);
+    const restored = new window.Event('pageshow');
+    Object.defineProperty(restored, 'persisted', { value: true });
+    window.dispatchEvent(restored);
+    await until(() => frameOf(window), 2000, 'the overlay, opened again by itself');
+    fromOverlay(window, { type: 'tradeoff:ready' });
+    const event = press(window, button);
+    assert.equal(event.defaultPrevented, true, 'held: this checkout gets its own decision');
+    assert.deepEqual(reached, ['store handler'], 'only the first Place order reached the store');
+  });
+
   it('messages from anything but our overlay frame are ignored (the page can’t release the click)', async () => {
     const { window, button, reached } = await loadCheckout();
     await until(() => frameOf(window), 2000, 'the overlay');

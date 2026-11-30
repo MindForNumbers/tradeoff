@@ -1362,6 +1362,24 @@ function start() {
     }
   }
 
+  /*
+   * Back / Forward can restore this page from Chrome's back/forward cache, with this copy's memory
+   * intact: the overlay already opened by itself here, and "Buy anyway" already chosen for this
+   * total. Kept, that memory let "Place your order" go straight through with no overlay and no
+   * decision saved (Buy anyway, Place order, Back, Place order again). A restored page is a new
+   * visit: forget the earlier choice and handle the page again, so the overlay asks again.
+   */
+  const onPageShow = safe((event) => {
+    if (!event.persisted || stale || !ownsPage()) return;
+    decision = null;
+    decisionTotal = null;
+    autoOpened.clear();
+    logInfo(`${LOG} page restored by Back / Forward: TradeOff treats it as a new visit`, { store: store?.name ?? null });
+    onRoute();
+  });
+  window.addEventListener('pageshow', onPageShow);
+  watchers.push(() => window.removeEventListener('pageshow', onPageShow));
+
   watchers.push(watchTabSwitches(active));
   watchers.push(watchUrl(onRoute));
   watchers.push(watchCarts());

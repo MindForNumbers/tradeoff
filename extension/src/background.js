@@ -68,6 +68,7 @@ import {
   MSG_SET_TONE,
   MSG_SET_THEME,
   MSG_THEME_SETTINGS,
+  MSG_DECISION_LOST,
   THEME_STORAGE_KEY,
   checkThemeRequest,
   checkThemeSettings,
@@ -956,9 +957,22 @@ function reply(sendResponse, work, type) {
     .then(sendResponse)
     .catch((err) => {
       console.warn(`${LOG} ${type} failed`, err);
+      if (type === MSG_DECISION) decisionLost(`couldn't reach the offscreen document (${String(err?.name ?? 'Error').slice(0, 60)})`);
       sendResponse({ ok: false, error: serializeError(err, 'OffscreenUnavailable') });
     });
   return true; // reply asynchronously
+}
+
+/**
+ * A checkout decision the background rejected or couldn't pass on: the offscreen console, where
+ * every lost decision is logged (decisionLog.js), says why. Only the field and reason, no values.
+ */
+function decisionLost(reason) {
+  const text = String(reason).slice(0, 300) || 'no reason given';
+  console.warn(`${LOG} decision lost: ${text}`);
+  sendToOffscreen({ type: MSG_DECISION_LOST, reason: text }).catch(() => {
+    // the offscreen document can't be reached: this background log is all there is
+  });
 }
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
@@ -978,6 +992,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (action.reject) {
     const { field, reason } = action.reject;
     console.warn(`${LOG} rejected ${message.type} (${field}: ${reason})`);
+    if (message.type === MSG_DECISION) decisionLost(`rejected by the background (${field}: ${reason})`);
     sendResponse({ ok: false, error: { name: 'InvalidMessage', message: `Rejected ${message.type} (${field}: ${reason})` } });
     return false;
   }
@@ -987,7 +1002,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     action.handle
       ? Promise.resolve().then(action.handle).then((result) => ({ ok: true, result }))
       : sendToOffscreen(action.forward);
-  const work = action.site ? checkSite(sender, message.type).then((rejection) => rejection ?? run()) : run();
+  const work = action.site
+    ? checkSite(sender, message.type).then((rejection) => {
+        if (rejection && message.type === MSG_DECISION) decisionLost(`rejected by the background (${rejection.error.message})`);
+        return rejection ?? run();
+      })
+    : run();
   return reply(sendResponse, work, message.type);
 });
 

@@ -728,3 +728,43 @@ describe('light / dark', () => {
     assert.equal((await chrome.storage.local.get('theme')).theme, 'light');
   });
 });
+
+describe('lost decisions: the offscreen console hears about every one the background drops', () => {
+  const decision = {
+    decision: 'saved', amount: 249.99, goalId: 'g1', goalName: 'Trip', store: 'amazon.com', itemName: 'Earbuds',
+    route: 'cloud', validated: true, daysDelayed: 16, percentOfRemaining: 16, intent: 'fomo', impulseLevel: 'high',
+  };
+  const notes = (start) => forwarded.slice(start).filter((m) => m.type === 'tradeoff:decision-lost');
+
+  it('a good decision is passed on, with no lost note', async () => {
+    const start = forwarded.length;
+    const { reply } = await send({ type: 'tradeoff:decision', payload: decision }, overlaySender);
+    assert.equal(reply.ok, true, JSON.stringify(reply));
+    assert.deepEqual(forwarded.at(-1), { type: 'tradeoff:decision', payload: decision, target: 'offscreen' });
+    assert.deepEqual(notes(start), []);
+  });
+
+  it('a decision that fails the checks: a note with the field and reason, never the values', async () => {
+    const start = forwarded.length;
+    const { reply } = await send({ type: 'tradeoff:decision', payload: { ...decision, impulseLevel: 'S3CRET', goalName: 'S3CRET trip' } }, overlaySender);
+    assert.equal(reply.ok, false);
+    await new Promise((r) => setTimeout(r, 0));
+    const [note] = notes(start);
+    assert.equal(note.target, 'offscreen');
+    assert.match(note.reason, /^rejected by the background \(impulseLevel: expected one of low, medium, high, got another value\)$/);
+    assert.doesNotMatch(JSON.stringify(notes(start)), /S3CRET|249/);
+    assert.equal(forwarded.slice(start).some((m) => m.type === 'tradeoff:decision'), false, 'not saved');
+  });
+
+  it('from the wrong sender, or an overlay in a tab off the built-in and enabled sites: noted too', async () => {
+    const start = forwarded.length;
+    await send({ type: 'tradeoff:decision', payload: decision }, contentSender);
+    const offSite = { ...overlaySender, tab: { id: 8, url: 'https://elsewhere.example.org/cart' } };
+    await send({ type: 'tradeoff:decision', payload: decision }, offSite);
+    await new Promise((r) => setTimeout(r, 0));
+    const reasons = notes(start).map((n) => n.reason);
+    assert.equal(reasons.length, 2, JSON.stringify(reasons));
+    assert.match(reasons[0], /sender: expected the overlay, got a content script/);
+    assert.match(reasons[1], /sender\.tab\.url: the tab is not on a built-in or enabled site/);
+  });
+});

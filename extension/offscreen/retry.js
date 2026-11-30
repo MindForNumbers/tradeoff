@@ -29,16 +29,18 @@ const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
  * Runs write() and retries it once if it's rejected.
- * Returns { ok: true, attempts } | { ok: false, queued: true, attempts } | { ok: false, error, attempts }.
+ * Returns { ok: true, attempts } | { ok: false, queued: true, attempts, pending } | { ok: false, error, attempts }.
+ * pending (queued only): the write still waiting for Firestore, so the caller can log how it ends.
  * Never throws.
  */
 export async function writeWithOneRetry(write, { timeoutMs = 15_000, retryDelayMs = 1_000 } = {}) {
   for (let attempt = 1; ; attempt += 1) {
+    const pending = Promise.resolve().then(write);
     try {
-      await withTimeout(Promise.resolve().then(write), timeoutMs);
+      await withTimeout(pending, timeoutMs);
       return { ok: true, attempts: attempt };
     } catch (error) {
-      if (error instanceof WriteTimeoutError) return { ok: false, queued: true, attempts: attempt, error };
+      if (error instanceof WriteTimeoutError) return { ok: false, queued: true, attempts: attempt, error, pending };
       if (attempt >= 2) return { ok: false, attempts: attempt, error };
       await wait(retryDelayMs);
     }
