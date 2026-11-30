@@ -37,3 +37,6 @@ ios/build
 ios/DerivedData
 xcuserdata/
 *.xcuserstate
+
+# Judge build of the extension (attached to the GitHub release, not committed)
+release/
